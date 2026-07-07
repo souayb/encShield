@@ -1,0 +1,23 @@
+node_modules/
+dist/
+build/
+.env
+.env.*
+!.env.example
+
+# Rust
+target/
+
+# React Native / Xcode / Gradle
+ios/Pods/
+ios/build/
+android/.gradle/
+android/app/build/
+*.xcworkspace
+*.xcuserstate
+
+# Editors
+.vscode/
+.idea/
+*.log
+.DS_Store

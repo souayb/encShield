@@ -1,0 +1,42 @@
+use axum::{
+    extract::{Path, State},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::Serialize;
+use uuid::Uuid;
+
+use crate::error::AppError;
+use crate::state::AppState;
+
+use super::entity::Report;
+use super::service;
+
+#[derive(Debug, Serialize)]
+pub struct ReportWithUrl {
+    #[serde(flatten)]
+    pub report: Report,
+    pub url: String,
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/scans/:id/report", post(generate))
+        .route("/reports/:id", get(find_one))
+}
+
+async fn generate(
+    State(state): State<AppState>,
+    Path(scan_id): Path<Uuid>,
+) -> Result<Json<ReportWithUrl>, AppError> {
+    let report = service::generate(&state.db, scan_id).await?;
+    let url = service::signed_url_for(&report).await?;
+    Ok(Json(ReportWithUrl { report, url }))
+}
+
+async fn find_one(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Report>, AppError> {
+    Ok(Json(service::find_by_id(&state.db, id).await?))
+}

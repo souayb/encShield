@@ -1,0 +1,7 @@
+{
+  "name": "phone-connected",
+  "private": true,
+  "workspaces": [
+    "apps/mobile"
+  ]
+}
