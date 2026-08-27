@@ -1,0 +1,185 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, "Segoe UI", system-ui, sans-serif;
+  background: #1e1e24;
+  color: #e6e6ea;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid #33333d;
+}
+
+.tab {
+  background: transparent;
+  border: none;
+  color: #9a9aa5;
+  padding: 8px 16px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.tab.active {
+  background: #33333d;
+  color: #fff;
+}
+
+main {
+  flex: 1;
+  overflow: auto;
+  padding: 16px;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.panel.error,
+.error {
+  color: #ff6b6b;
+}
+
+.info {
+  color: #6bcb77;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 6px 10px;
+  border-bottom: 1px solid #2a2a32;
+}
+
+.core-bars {
+  display: flex;
+  gap: 4px;
+  align-items: flex-end;
+  height: 60px;
+}
+
+.core-bar {
+  width: 16px;
+  height: 100%;
+  background: #2a2a32;
+  border-radius: 3px;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+
+.core-bar-fill {
+  width: 100%;
+  background: #5b8dee;
+}
+
+.meter-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.meter-label {
+  width: 48px;
+  font-size: 13px;
+  color: #9a9aa5;
+}
+
+.meter {
+  flex: 1;
+  height: 10px;
+  background: #2a2a32;
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  background: #5b8dee;
+}
+
+.meter-value {
+  font-size: 12px;
+  color: #9a9aa5;
+  white-space: nowrap;
+}
+
+.scan-form {
+  display: flex;
+  gap: 8px;
+}
+
+.scan-form input {
+  flex: 1;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #33333d;
+  background: #2a2a32;
+  color: #e6e6ea;
+}
+
+button {
+  padding: 8px 14px;
+  border-radius: 6px;
+  border: 1px solid #33333d;
+  background: #33333d;
+  color: #e6e6ea;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.dir-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+
+.dir-tree-icon {
+  width: 14px;
+  color: #6a6a75;
+}
+
+.dir-tree-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dir-tree-size {
+  color: #9a9aa5;
+}
+
+.cleaner-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}

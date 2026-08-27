@@ -16,6 +16,10 @@ android/app/build/
 *.xcworkspace
 *.xcuserstate
 
+# Tauri
+src-tauri/gen/
+src-tauri/target/
+
 # Editors
 .vscode/
 .idea/

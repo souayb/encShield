@@ -1,0 +1,15 @@
+mod commands;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::system_monitor::get_system_snapshot,
+            commands::disk_analyzer::scan_directory,
+            commands::cleaner::scan_cleaner_candidates,
+            commands::cleaner::clean_items,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
