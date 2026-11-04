@@ -12,7 +12,14 @@ pub struct DirEntryNode {
     pub size_bytes: u64,
     pub is_dir: bool,
     pub children: Vec<DirEntryNode>,
+    /// Children dropped from `children` to bound the payload (their sizes
+    /// are still included in `size_bytes`).
+    pub omitted_children: usize,
 }
+
+/// Largest children kept per directory node; a folder like `node_modules` can
+/// otherwise turn one scan into a multi-megabyte IPC payload.
+const MAX_CHILDREN_PER_NODE: usize = 200;
 
 /// Scans `path` up to `max_depth` levels deep, building a size-sorted tree.
 /// Below `max_depth`, sizes are still summed (via `dir_size`) but no further
@@ -47,12 +54,15 @@ fn build_tree(path: &Path, depth: usize, max_depth: usize) -> std::io::Result<Di
         }
 
         children.sort_by(|a, b| b.size_bytes.cmp(&a.size_bytes));
+        let omitted_children = children.len().saturating_sub(MAX_CHILDREN_PER_NODE);
+        children.truncate(MAX_CHILDREN_PER_NODE);
         Ok(DirEntryNode {
             name,
             path: path.to_string_lossy().to_string(),
             size_bytes: total_size,
             is_dir: true,
             children,
+            omitted_children,
         })
     } else {
         Ok(DirEntryNode {
@@ -61,6 +71,7 @@ fn build_tree(path: &Path, depth: usize, max_depth: usize) -> std::io::Result<Di
             size_bytes: metadata.len(),
             is_dir: false,
             children: vec![],
+            omitted_children: 0,
         })
     }
 }

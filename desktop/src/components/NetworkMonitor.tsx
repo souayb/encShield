@@ -1,0 +1,431 @@
+import { useEffect, useMemo, useState } from "react";
+import { getNetworkSnapshot, ListenerView, NetworkSnapshot, Severity } from "../lib/tauri";
+import { buildGraph, FlowEntry, FlowGraph, maxSeverity, mergeSnapshot } from "../lib/network";
+import { errorMessage } from "../lib/format";
+import InvestigatePanel from "./InvestigatePanel";
+
+const POLL_INTERVAL_MS = 3000;
+
+type Selection = { kind: "app" | "host"; id: string } | null;
+
+export default function NetworkMonitor({ active }: { active: boolean }) {
+  const [flows, setFlows] = useState<Map<string, FlowEntry>>(new Map());
+  const [latest, setLatest] = useState<NetworkSnapshot | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [includeLocal, setIncludeLocal] = useState(false);
+  const [flaggedOnly, setFlaggedOnly] = useState(false);
+  const [liveOnly, setLiveOnly] = useState(false);
+  const [search, setSearch] = useState("");
+  const [selection, setSelection] = useState<Selection>(null);
+  const [sessionStart, setSessionStart] = useState(() => Date.now());
+  const [investigating, setInvestigating] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!active || paused) return;
+    let cancelled = false;
+
+    async function poll() {
+      try {
+        const snapshot = await getNetworkSnapshot();
+        if (cancelled) return;
+        setLatest(snapshot);
+        setError(snapshot.error);
+        setFlows((prev) => mergeSnapshot(prev, snapshot.connections, snapshot.capturedAtMs));
+      } catch (e) {
+        if (!cancelled) setError(errorMessage(e));
+      }
+    }
+
+    poll();
+    const interval = setInterval(poll, POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [active, paused]);
+
+  const visible = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return [...flows.values()].filter((f) => {
+      if (!includeLocal && f.scope !== "public") return false;
+      if (flaggedOnly && maxSeverity(f.flags.values()) === null) return false;
+      if (liveOnly && f.liveCount === 0) return false;
+      if (needle) {
+        const haystack = [f.app, f.hostLabel, ...f.hostNames, ...f.addresses, String(f.remotePort), f.signature?.signer ?? ""]
+          .join(" ")
+          .toLowerCase();
+        if (!haystack.includes(needle)) return false;
+      }
+      return true;
+    });
+  }, [flows, includeLocal, flaggedOnly, liveOnly, search]);
+
+  const graph = useMemo(() => buildGraph(visible), [visible]);
+
+  const tableRows = useMemo(() => {
+    const rank = (s: Severity | null) => (s === "high" ? 3 : s === "medium" ? 2 : s === "info" ? 1 : 0);
+    return visible
+      .filter((f) => !selection || (selection.kind === "app" ? f.app === selection.id : f.hostKey === selection.id))
+      .sort((a, b) => rank(maxSeverity(b.flags.values())) - rank(maxSeverity(a.flags.values())) || b.lastSeen - a.lastSeen);
+  }, [visible, selection]);
+
+  const stats = useMemo(() => {
+    const apps = new Set(visible.map((f) => f.app));
+    const hosts = new Set(visible.map((f) => f.hostKey));
+    const flagged = visible.filter((f) => {
+      const sev = maxSeverity(f.flags.values());
+      return sev === "high" || sev === "medium";
+    });
+    return { apps: apps.size, hosts: hosts.size, flagged: flagged.length, flaggedApps: new Set(flagged.map((f) => f.app)).size };
+  }, [visible]);
+
+  const selectedExe =
+    selection?.kind === "app" ? ([...flows.values()].find((f) => f.app === selection.id && f.exePath)?.exePath ?? null) : null;
+
+  function toggleSelection(next: Selection) {
+    setSelection((prev) => (prev && next && prev.kind === next.kind && prev.id === next.id ? null : next));
+  }
+
+  function clearSession() {
+    setFlows(new Map());
+    setSelection(null);
+    setSessionStart(Date.now());
+  }
+
+  if (latest && !latest.supported) {
+    return (
+      <div className="panel">
+        <h1>Network</h1>
+        <div className="card">{latest.error ?? "Network monitoring is not available on this platform."}</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="panel">
+      <header className="view-header">
+        <div>
+          <h1>Network</h1>
+          <p className="muted">
+            Which app is talking to which server. Recorded since {new Date(sessionStart).toLocaleTimeString()}, sampled every{" "}
+            {POLL_INTERVAL_MS / 1000}s{latest ? ` · ${latest.dnsNamesKnown} DNS names learned` : ""}.
+          </p>
+        </div>
+        <div className="button-row">
+          <button onClick={() => setPaused((p) => !p)}>{paused ? "Resume" : "Pause"}</button>
+          <button onClick={clearSession}>Clear session</button>
+        </div>
+      </header>
+
+      {error && <div className="error">{error}</div>}
+
+      <div className="stat-grid four">
+        <div className="stat card">
+          <span className="stat-label">Apps online</span>
+          <span className="stat-value">{stats.apps}</span>
+        </div>
+        <div className="stat card">
+          <span className="stat-label">Remote hosts</span>
+          <span className="stat-value">{stats.hosts}</span>
+        </div>
+        <div className={`stat card ${stats.flagged ? "stat-alert" : ""}`}>
+          <span className="stat-label">Flagged connections</span>
+          <span className="stat-value">{stats.flagged}</span>
+          <span className="muted small">{stats.flagged ? `from ${stats.flaggedApps} app(s)` : "nothing suspicious so far"}</span>
+        </div>
+        <div className="stat card">
+          <span className="stat-label">Open ports</span>
+          <span className="stat-value">{latest?.listeners.filter((l) => l.allInterfaces).length ?? "–"}</span>
+          <span className="muted small">listening on all interfaces</span>
+        </div>
+      </div>
+
+      <section className="card">
+        <div className="card-header wrap">
+          <h2>App → server map</h2>
+          <div className="filter-row">
+            <input className="search" type="search" placeholder="Filter app, host, IP, port" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <label className="check">
+              <input type="checkbox" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} /> Flagged only
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={liveOnly} onChange={(e) => setLiveOnly(e.target.checked)} /> Open now
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={includeLocal} onChange={(e) => setIncludeLocal(e.target.checked)} /> Include local network
+            </label>
+          </div>
+        </div>
+        {graph.edges.length === 0 ? (
+          <p className="muted">{latest ? "No connections match these filters yet." : "Collecting connections…"}</p>
+        ) : (
+          <FlowGraphView graph={graph} selection={selection} onSelect={toggleSelection} />
+        )}
+        <div className="legend muted small">
+          <span>
+            <i className="swatch high" /> high risk
+          </span>
+          <span>
+            <i className="swatch medium" /> worth a look
+          </span>
+          <span>
+            <i className="swatch normal" /> normal
+          </span>
+          <span>solid = open now, dashed = seen earlier</span>
+          <span>Click an app or server to filter the list.</span>
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="card-header">
+          <h2>
+            Connections{selection ? ` — ${selection.kind === "app" ? selection.id : graph.hosts.find((h) => h.id === selection.id)?.label ?? ""}` : ""}
+          </h2>
+          {selection && (
+            <div className="button-row">
+              {selectedExe && <button onClick={() => setInvestigating(selectedExe)}>Investigate {selection.id}…</button>}
+              <button className="link" onClick={() => setSelection(null)}>
+                Show all
+              </button>
+            </div>
+          )}
+        </div>
+        <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>App</th>
+              <th>Server</th>
+              <th>Port</th>
+              <th>Publisher</th>
+              <th>Seen</th>
+              <th>Findings</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {tableRows.slice(0, 300).map((f) => (
+              <tr key={f.key}>
+                <td className="nowrap" title={f.exePath ?? undefined}>
+                  <span className={`live-dot ${f.liveCount > 0 ? "on" : ""}`} title={f.liveCount > 0 ? `${f.liveCount} open now` : "closed"} />
+                  {f.app}
+                </td>
+                <td className="ellipsis server-cell" title={[...f.hostNames, ...f.addresses].join("\n")}>
+                  {[...f.hostNames][0] ?? f.hostLabel}
+                  {f.hostNames.size > 0 && <span className="muted small"> {[...f.addresses][0]}</span>}
+                </td>
+                <td className="nowrap">
+                  {f.remotePort}
+                  {f.service && <span className="muted small"> {f.service}</span>}
+                </td>
+                <td className="nowrap">
+                  {f.signature ? (
+                    f.signature.status === "Valid" ? (
+                      f.signature.signer ?? "Signed"
+                    ) : (
+                      <span className="text-fail">{f.signature.status === "NotSigned" ? "Unsigned" : f.signature.status}</span>
+                    )
+                  ) : (
+                    <span className="muted">—</span>
+                  )}
+                </td>
+                <td className="muted small nowrap">{formatSeen(f)}</td>
+                <td className="findings">
+                  {[...f.flags.values()].map((flag) => (
+                    <span key={flag.code} className={`badge sev-${flag.severity}`} title={flag.message}>
+                      {FLAG_LABEL[flag.code] ?? flag.code}
+                    </span>
+                  ))}
+                </td>
+                <td className="row-actions">
+                  {f.exePath && (
+                    <button className="link" onClick={() => setInvestigating(f.exePath)}>
+                      Investigate
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        </div>
+        {tableRows.length === 0 && <p className="muted">Nothing to show.</p>}
+        <p className="muted small">
+          Connections are sampled, so calls shorter than a few seconds may be missed. Host names come from the Windows DNS cache: an IP with no
+          name means the app connected without a normal DNS lookup.
+        </p>
+      </section>
+
+      {latest && latest.listeners.length > 0 && <Listeners listeners={latest.listeners} />}
+      {investigating && <InvestigatePanel path={investigating} onClose={() => setInvestigating(null)} />}
+    </div>
+  );
+}
+
+const FLAG_LABEL: Record<string, string> = {
+  unsigned: "Unsigned",
+  "suspicious-location": "Odd location",
+  "raw-ip": "Raw IP",
+  "unusual-port": "Unusual port",
+};
+
+function formatSeen(f: FlowEntry): string {
+  if (f.liveCount > 0) return "open now";
+  const seconds = Math.round((Date.now() - f.lastSeen) / 1000);
+  if (seconds < 60) return `${seconds}s ago`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`;
+  return new Date(f.lastSeen).toLocaleTimeString();
+}
+
+const ROW = 30;
+const NODE_WIDTH = 230;
+const WIDTH = 960;
+const MAX_LABEL = 30;
+
+function truncate(text: string, max = MAX_LABEL) {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function FlowGraphView({ graph, selection, onSelect }: { graph: FlowGraph; selection: Selection; onSelect: (s: Selection) => void }) {
+  const [hover, setHover] = useState<Selection>(null);
+  const focus = hover ?? selection;
+
+  const rows = Math.max(graph.apps.length, graph.hosts.length);
+  const height = rows * ROW + 16;
+  const yOf = (index: number, count: number) => 8 + (height - 16 - count * ROW) / 2 + index * ROW + ROW / 2;
+  const appY = new Map(graph.apps.map((a, i) => [a.id, yOf(i, graph.apps.length)]));
+  const hostY = new Map(graph.hosts.map((h, i) => [h.id, yOf(i, graph.hosts.length)]));
+
+  const touches = (from: string, to: string) => !focus || (focus.kind === "app" ? from === focus.id : to === focus.id);
+  const nodeActive = (kind: "app" | "host", id: string) =>
+    !focus ||
+    (focus.kind === kind
+      ? focus.id === id
+      : graph.edges.some((e) => (kind === "app" ? e.from === id && e.to === focus.id : e.to === id && e.from === focus.id)));
+
+  const x1 = NODE_WIDTH;
+  const x2 = WIDTH - NODE_WIDTH;
+  const mid = (x1 + x2) / 2;
+
+  return (
+    <div className="flow-graph">
+      <svg viewBox={`0 0 ${WIDTH} ${height}`} role="img" aria-label="Map of apps and the servers they connect to">
+        <g>
+          {graph.edges
+            // Draw the highlighted and risky edges last so they sit on top.
+            .slice()
+            .sort((a, b) => Number(touches(a.from, a.to)) - Number(touches(b.from, b.to)) || sevRank(a.severity) - sevRank(b.severity))
+            .map((e) => {
+              const ya = appY.get(e.from)!;
+              const yb = hostY.get(e.to)!;
+              const on = touches(e.from, e.to);
+              return (
+                <path
+                  key={`${e.from}→${e.to}`}
+                  d={`M${x1},${ya} C${mid},${ya} ${mid},${yb} ${x2},${yb}`}
+                  className={`edge ${toneOf(e.severity)} ${e.live ? "" : "past"} ${on ? "" : "faded"}`}
+                  strokeWidth={Math.min(7, 1.3 + Math.log2(e.weight) * 1.3)}
+                >
+                  <title>{`${e.from} → ${graph.hosts.find((h) => h.id === e.to)?.label} (${e.weight} connection${e.weight === 1 ? "" : "s"})`}</title>
+                </path>
+              );
+            })}
+        </g>
+        {graph.apps.map((a) => (
+          <g
+            key={a.id}
+            className={`node app ${toneOf(a.severity)} ${nodeActive("app", a.id) ? "" : "faded"} ${selection?.kind === "app" && selection.id === a.id ? "selected" : ""}`}
+            transform={`translate(0, ${appY.get(a.id)! - 11})`}
+            onClick={() => onSelect({ kind: "app", id: a.id })}
+            onMouseEnter={() => setHover({ kind: "app", id: a.id })}
+            onMouseLeave={() => setHover(null)}
+          >
+            <title>{a.detail || a.label}</title>
+            <rect width={NODE_WIDTH - 8} height={22} rx={6} />
+            <circle cx={12} cy={11} r={4} className={a.live ? "live" : "idle"} />
+            <text x={24} y={15}>
+              {truncate(a.label, 26)}
+            </text>
+            <text x={NODE_WIDTH - 16} y={15} textAnchor="end" className="count">
+              {a.weight}
+            </text>
+          </g>
+        ))}
+        {graph.hosts.map((h) => (
+          <g
+            key={h.id}
+            className={`node host ${toneOf(h.severity)} ${nodeActive("host", h.id) ? "" : "faded"} ${selection?.kind === "host" && selection.id === h.id ? "selected" : ""}`}
+            transform={`translate(${x2 + 8}, ${hostY.get(h.id)! - 11})`}
+            onClick={() => onSelect({ kind: "host", id: h.id })}
+            onMouseEnter={() => setHover({ kind: "host", id: h.id })}
+            onMouseLeave={() => setHover(null)}
+          >
+            <title>{h.detail || h.label}</title>
+            <rect width={NODE_WIDTH - 8} height={22} rx={6} />
+            <text x={10} y={15}>
+              {truncate(h.label, 28)}
+            </text>
+          </g>
+        ))}
+      </svg>
+      {(graph.hiddenApps > 0 || graph.hiddenHosts > 0) && (
+        <p className="muted small">
+          Showing the busiest and most suspicious nodes
+          {graph.hiddenApps > 0 && ` · ${graph.hiddenApps} more app(s)`}
+          {graph.hiddenHosts > 0 && ` · ${graph.hiddenHosts} more server(s)`}. Use the filter to narrow down.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function sevRank(s: Severity | null) {
+  return s === "high" ? 3 : s === "medium" ? 2 : s === "info" ? 1 : 0;
+}
+
+function toneOf(s: Severity | null) {
+  return s === "high" ? "high" : s === "medium" ? "medium" : "normal";
+}
+
+function Listeners({ listeners }: { listeners: ListenerView[] }) {
+  const exposed = listeners.filter((l) => l.allInterfaces);
+  return (
+    <details className="card">
+      <summary>
+        <h2 className="inline">Listening ports</h2>{" "}
+        <span className="muted small">
+          {exposed.length} reachable from the network, {listeners.length - exposed.length} local only
+        </span>
+      </summary>
+      <table>
+        <thead>
+          <tr>
+            <th>Port</th>
+            <th>Protocol</th>
+            <th>Address</th>
+            <th>App</th>
+          </tr>
+        </thead>
+        <tbody>
+          {listeners.map((l) => (
+            <tr key={`${l.protocol}|${l.address}|${l.port}|${l.pid}`}>
+              <td className="nowrap">
+                {l.port}
+                {l.service && <span className="muted small"> {l.service}</span>}
+              </td>
+              <td>{l.protocol}</td>
+              <td className="nowrap">
+                {l.address}
+                {l.allInterfaces && <span className="badge sev-medium">all interfaces</span>}
+              </td>
+              <td title={l.exePath ?? undefined}>
+                {l.processName} <span className="muted small">PID {l.pid}</span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
+  );
+}

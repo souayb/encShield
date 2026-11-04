@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { confirm as tauriConfirm, open as tauriOpen } from "@tauri-apps/plugin-dialog";
 
 // Mirrors the serde `rename_all = "camelCase"` structs in desktop/core/src/*.rs.
 // Keep these in sync by hand — there's no shared codegen between the two yet.
@@ -8,16 +9,24 @@ export interface DiskSnapshot {
   mountPoint: string;
   totalBytes: number;
   availableBytes: number;
+  fileSystem: string;
+  isRemovable: boolean;
 }
 
 export interface ProcessSnapshot {
   pid: number;
   name: string;
+  /** Share of a single core; can exceed 100 on multi-core machines. */
   cpuUsagePercent: number;
   memoryBytes: number;
+  exePath: string | null;
 }
 
 export interface SystemSnapshot {
+  hostName: string | null;
+  osVersion: string | null;
+  uptimeSeconds: number;
+  cpuBrand: string;
   cpuUsagePercent: number;
   perCoreUsagePercent: number[];
   totalMemoryBytes: number;
@@ -25,6 +34,7 @@ export interface SystemSnapshot {
   totalSwapBytes: number;
   usedSwapBytes: number;
   disks: DiskSnapshot[];
+  processCount: number;
   topProcesses: ProcessSnapshot[];
 }
 
@@ -34,6 +44,7 @@ export interface DirEntryNode {
   sizeBytes: number;
   isDir: boolean;
   children: DirEntryNode[];
+  omittedChildren: number;
 }
 
 export interface CleanerCandidate {
@@ -50,18 +61,272 @@ export interface CleanResult {
   error: string | null;
 }
 
+export type CheckStatus = "pass" | "warn" | "fail" | "unknown";
+
+export interface SecurityCheck {
+  id: string;
+  category: string;
+  title: string;
+  status: CheckStatus;
+  detail: string;
+  remediation: string | null;
+  weight: number;
+}
+
+export interface SecurityReport {
+  supported: boolean;
+  score: number | null;
+  osName: string | null;
+  osBuild: string | null;
+  isAdmin: boolean;
+  checks: SecurityCheck[];
+  error: string | null;
+}
+
+export interface StartupEntry {
+  id: string;
+  source: string;
+  name: string;
+  command: string;
+  location: string;
+  scope: "user" | "machine";
+  enabled: boolean;
+  canToggle: boolean;
+}
+
+export interface StartupReport {
+  supported: boolean;
+  isAdmin: boolean;
+  entries: StartupEntry[];
+}
+
+/** True inside the Tauri webview; false when the frontend runs in a plain browser (`npm run dev`). */
+export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  if (isTauri) return invoke<T>(command, args);
+  if (import.meta.env.DEV) {
+    // Lets the UI be developed and previewed in a browser without the Rust side.
+    const { mockInvoke } = await import("./mock");
+    return mockInvoke<T>(command, args);
+  }
+  throw new Error("Desktop Analyser must be run inside its desktop app");
+}
+
 export function getSystemSnapshot(): Promise<SystemSnapshot> {
-  return invoke("get_system_snapshot");
+  return call("get_system_snapshot");
+}
+
+export function killProcess(pid: number): Promise<void> {
+  return call("kill_process", { pid });
 }
 
 export function scanDirectory(path: string, maxDepth: number): Promise<DirEntryNode> {
-  return invoke("scan_directory", { path, maxDepth });
+  return call("scan_directory", { path, maxDepth });
+}
+
+export function revealInFileManager(path: string): Promise<void> {
+  return call("reveal_in_file_manager", { path });
 }
 
 export function scanCleanerCandidates(): Promise<CleanerCandidate[]> {
-  return invoke("scan_cleaner_candidates");
+  return call("scan_cleaner_candidates");
 }
 
 export function cleanItems(paths: string[]): Promise<CleanResult[]> {
-  return invoke("clean_items", { request: { paths } });
+  return call("clean_items", { request: { paths } });
+}
+
+export function runSecurityChecks(): Promise<SecurityReport> {
+  return call("run_security_checks");
+}
+
+export function listStartupEntries(): Promise<StartupReport> {
+  return call("list_startup_entries");
+}
+
+export function setStartupEntryEnabled(id: string, enabled: boolean): Promise<void> {
+  return call("set_startup_entry_enabled", { id, enabled });
+}
+
+/** Native confirmation dialog in the app; falls back to `window.confirm` in a browser. */
+export async function confirmAction(message: string, title = "Desktop Analyser"): Promise<boolean> {
+  if (isTauri) return tauriConfirm(message, { title, kind: "warning" });
+  return window.confirm(message);
+}
+
+/** Native folder picker; `null` if cancelled or unavailable. */
+export async function pickFolder(): Promise<string | null> {
+  if (!isTauri) return window.prompt("Folder to scan") || null;
+  const result = await tauriOpen({ directory: true, multiple: false });
+  return typeof result === "string" ? result : null;
+}
+
+export type IpScope = "public" | "private" | "loopback" | "linkLocal" | "multicast" | "unspecified";
+export type Severity = "info" | "medium" | "high";
+
+export interface NetFlag {
+  code: string;
+  severity: Severity;
+  message: string;
+}
+
+export interface SignatureInfo {
+  status: string;
+  signer: string | null;
+}
+
+export interface ConnectionView {
+  id: string;
+  protocol: string;
+  state: string;
+  localAddress: string;
+  localPort: number;
+  remoteAddress: string;
+  remotePort: number;
+  remoteScope: IpScope;
+  remoteHosts: string[];
+  service: string | null;
+  pid: number;
+  processName: string;
+  exePath: string | null;
+  signature: SignatureInfo | null;
+  flags: NetFlag[];
+}
+
+export interface ListenerView {
+  protocol: string;
+  address: string;
+  port: number;
+  allInterfaces: boolean;
+  service: string | null;
+  pid: number;
+  processName: string;
+  exePath: string | null;
+}
+
+export interface NetworkSnapshot {
+  supported: boolean;
+  capturedAtMs: number;
+  connections: ConnectionView[];
+  listeners: ListenerView[];
+  dnsNamesKnown: number;
+  error: string | null;
+}
+
+export function getNetworkSnapshot(): Promise<NetworkSnapshot> {
+  return call("get_network_snapshot");
+}
+
+export interface ScheduledTaskRef {
+  path: string;
+  name: string;
+  state: string;
+  command: string;
+}
+
+export interface ServiceRef {
+  name: string;
+  displayName: string;
+  state: string;
+  startMode: string;
+  pathName: string;
+}
+
+export interface FileFacts {
+  exists: boolean;
+  sizeBytes: number;
+  createdUtc: string | null;
+  modifiedUtc: string | null;
+  sha256: string | null;
+  signatureStatus: string | null;
+  signer: string | null;
+  productName: string | null;
+  companyName: string | null;
+  fileDescription: string | null;
+  zoneId: number | null;
+  referrerUrl: string | null;
+  hostUrl: string | null;
+  scheduledTasks: ScheduledTaskRef[];
+  services: ServiceRef[];
+  installedProgram: { name: string; publisher: string; installLocation: string } | null;
+}
+
+export interface RunningInstance {
+  pid: number;
+  commandLine: string;
+  startedAtMs: number;
+  parentPid: number | null;
+  parentName: string | null;
+  parentExe: string | null;
+}
+
+export interface Investigation {
+  path: string;
+  file: FileFacts;
+  instances: RunningInstance[];
+  startupEntries: StartupEntry[];
+  protectedReason: string | null;
+  isAdmin: boolean;
+  originSummary: string[];
+}
+
+export interface QuarantineItem {
+  id: string;
+  originalPath: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string | null;
+  quarantinedAtMs: number;
+}
+
+export interface ScanResult {
+  threatFound: boolean;
+  message: string;
+}
+
+export function investigateProgram(path: string): Promise<Investigation> {
+  return call("investigate_program", { path });
+}
+
+export function stopProgram(path: string): Promise<number> {
+  return call("stop_program", { path });
+}
+
+export function defenderScan(path: string): Promise<ScanResult> {
+  return call("defender_scan", { path });
+}
+
+export function blockProgramNetwork(path: string): Promise<void> {
+  return call("block_program_network", { path });
+}
+
+export function disableProgramTask(path: string, taskPath: string, taskName: string): Promise<void> {
+  return call("disable_program_task", { path, taskPath, taskName });
+}
+
+export function quarantineProgram(path: string): Promise<QuarantineItem> {
+  return call("quarantine_program", { path });
+}
+
+export function listQuarantine(): Promise<QuarantineItem[]> {
+  return call("list_quarantine");
+}
+
+export function restoreQuarantined(id: string): Promise<void> {
+  return call("restore_quarantined", { id });
+}
+
+export function deleteQuarantined(id: string): Promise<void> {
+  return call("delete_quarantined", { id });
+}
+
+/** Opens a URL in the user's default browser. */
+export async function openExternal(url: string): Promise<void> {
+  if (!isTauri) {
+    window.open(url, "_blank", "noopener");
+    return;
+  }
+  const { open } = await import("@tauri-apps/plugin-shell");
+  await open(url);
 }

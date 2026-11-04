@@ -1,48 +1,110 @@
 # Desktop Analyser
 
-Cross-platform (macOS + Windows) system analyzer with a cleaner component, built on Tauri (Rust core + web frontend).
+Cross-platform (Windows first, macOS) system analyzer with a cleaner and a security checkup, built on Tauri
+(Rust core + React frontend).
+
+## Features
+
+| Tab | What it does |
+| --- | --- |
+| **System Monitor** | Live CPU (per core), memory, swap and drive usage; host/OS/uptime; process list with filter, sort by CPU/memory/name, and **End process** (with confirmation; refuses the app itself and OS pseudo-processes). |
+| **Security** | Windows security posture score (0–100) with per-check status and how-to-fix guidance: antivirus real-time protection (Defender or a third-party AV registered with Security Center), definition age, tamper protection, SmartScreen, firewall on every profile, SMBv1, Remote Desktop + NLA, BitLocker on the system drive, UAC, stored auto-logon password, Guest account, Secure Boot, and days since the last OS update. Checks that can't be read without admin rights are shown as *Unknown* and excluded from the score rather than counted as failures. |
+| **Network** | Live map of **which app talks to which server**: apps on the left, servers on the right (grouped by the domain the app actually looked up, taken from the Windows DNS cache), edges colored by risk. The session is recorded, so connections that already closed stay visible (dashed). Click a node to filter the connection list. Each connection shows the publisher (Authenticode signer) and findings: **unsigned** executable, running from a **user-writable folder** (Temp, Downloads, Public, Recycle Bin), **raw-IP** connection with no DNS lookup, and **unusual remote port**. Also lists listening ports and flags those reachable from the network. |
+| **Investigate & remove** | From any process (System Monitor) or connection (Network), click **Investigate**. The panel shows **where the program came from**: the download URL and the page that started the download (Mark-of-the-Web; query strings hidden by default because they often carry tokens), when it arrived, which process launched it, the installed program it belongs to, publisher/signature and SHA-256 (with a VirusTotal hash lookup). It also shows **how it restarts itself** (startup entries, scheduled tasks, services) and gives a verdict. Actions: **Stop it**, **Scan with Microsoft Defender** (Defender removes known malware itself), **Block internet access** (firewall rules, admin), disable each startup entry or scheduled task, and **Quarantine** (stop + move to a locked folder). Quarantined files are listed under Security with **Restore** and **Delete permanently**. |
+| **Disk Analyzer** | Native folder picker or one-click drive scan, adjustable depth, size-sorted tree with share-of-parent bars, double-click to reveal in Explorer. |
+| **Cleaner** | Temp files (user + system), Windows Update download cache, crash dumps, Windows error reports, INetCache, DirectX shader cache, Edge/Chrome/Brave/Firefox caches (every profile), and the Recycle Bin. Grouped by category with select-all. |
+| **Startup Apps** | Everything launched at sign-in from the registry Run keys (user, machine, 32-bit) and Startup folders, with enable/disable toggles. |
 
 ## Layout
 
 ```
 core/       desktop-core — plain Rust library, zero Tauri dependency. All real logic lives here:
-              system_monitor.rs  CPU/memory/disk/process snapshot (sysinfo)
+              threat.rs          provenance probe, stop/quarantine/restore, Defender scan, firewall block, task disable
+              system_monitor.rs  CPU/memory/disk/process sampling + process termination (sysinfo)
               disk_analyzer.rs   recursive folder-size tree scanner
-              cleaner.rs         junk/cache/temp scan + safe delete (trash-based)
-src-tauri/  Tauri shell — thin #[tauri::command] wrappers around desktop-core, window config, app entry point
-src/        React + TypeScript frontend (System Monitor / Disk Analyzer / Cleaner tabs)
+              cleaner.rs         junk/cache/temp scan + safe delete (trash-based) + Recycle Bin (Shell API)
+              network.rs         netstat parser, IP scoping, DNS-cache + signature enrichment, suspicious-traffic heuristics
+              security.rs        Windows posture probe + pure, unit-tested grading/scoring
+              startup.rs         startup entry listing + enable/disable
+              powershell.rs      hidden, time-limited PowerShell runner used by the Windows probes
+src-tauri/  Tauri shell — thin async #[tauri::command] wrappers around desktop-core, window config, app entry point
+src/        React + TypeScript frontend; src/lib/mock.ts provides fake data when run in a plain browser
 ```
 
 `core` is deliberately independent of Tauri so it can be built, tested, and reasoned about without a GUI toolkit —
-`src-tauri` just exposes it to the frontend.
+`src-tauri` just exposes it to the frontend. Every command runs on Tauri's blocking thread pool, so long scans
+never freeze the window.
 
-## Status
+## Safety model
 
-- **`desktop-core`**: real, fully verified. `cargo test -p desktop-core` passes 10 tests exercising actual system
-  memory/CPU reads, real filesystem scanning, and the cleaner's core safety invariant (refuses to delete anything
-  outside a directory it itself identified as a junk root).
-- **Frontend** (`src/`): real, fully verified. `npm run build` type-checks with `tsc` and bundles with `vite`
-  cleanly.
-- **`src-tauri`** (the GUI shell itself): written, but **not compiled or run** in this environment. Tauri's Linux
-  target needs `pkg-config` + GTK/webkit2gtk dev headers to build even just for `cargo check`, and this sandbox has
-  neither the packages nor root access to install them. This isn't specific to the shipping targets either —
-  building for actual macOS or Windows needs a Mac or Windows machine (or cross-compilation infra) regardless of
-  what's available here. On a real dev machine: `npm install && npm run tauri dev`.
+**Cleaner.** `clean_items` only deletes a path that, after canonicalization, lies strictly *inside* a directory
+`scan_cleaner_candidates` itself identified as a junk root. A path from the frontend that doesn't match is refused,
+even if the frontend has a bug — and canonicalizing first means `..` segments, junctions/symlinks pointing out of a
+root, or case tricks can't slip past the check. Deletion goes through the OS Recycle Bin/trash (the `trash` crate)
+rather than permanent removal. The exceptions are items already in the macOS trash and the Windows Recycle Bin
+entry itself, which are permanently emptied (matching "empty trash" semantics). The UI asks for confirmation and
+says explicitly when something is permanent.
 
-## The cleaner's safety model
+**Startup apps.** Disabling writes the same `StartupApproved` registry value Task Manager uses; the entry and the
+program are never deleted, so it's always reversible (here or in Task Manager). The frontend can only name an
+entry id. The backend re-lists entries, checks that the id exists, picks the registry key from a fixed
+table, and passes values to PowerShell through environment variables rather than string interpolation. Entries for
+all users need the app to run as administrator.
 
-`clean_items` will only delete a path if it falls under a directory `scan_cleaner_candidates` itself identified as
-a junk root (`~/Library/Caches`, `%TEMP%`, etc. — see `junk_roots_for_current_os` in `core/src/cleaner.rs`) — a
-path from the frontend that doesn't match is refused, even if the frontend has a bug. Deletion goes through the OS
-trash/recycle bin (the `trash` crate) rather than permanent removal, except for items already inside the trash
-itself, which are removed permanently (matching "empty trash" semantics). The frontend also requires an explicit
-confirmation dialog before any deletion request is sent.
+**Network monitor.** Read-only and local: `netstat -ano` every 3 s (only its non-localized parts are parsed), the DNS client cache every 15 s on a background thread, and `Get-AuthenticodeSignature` once per executable, with paths passed through the environment. Nothing is sent off the machine. Because it samples, calls that open and close within a few seconds can be missed. Catching every connection would need ETW tracing, which requires admin.
 
-## Local dev (on macOS or Windows)
+**Investigate & remove.** Every destructive action re-validates the path in Rust and refuses anything under `%SystemRoot%` and the app itself. Quarantine is a move, not a delete: the file goes to `%LOCALAPPDATA%DesktopAnalyseruarantine\`\ as\ \`\<id\>\.quarantine\`\ \(not\ executable\)\ with\ a\ JSON\ manifest\,\ so\ it\ can\ be\ restored\ to\ its\ original\ path\.\ Only\ \*Delete\ permanently\*\ removes\ it\.\ A\ scheduled\ task\ can\ only\ be\ disabled\ if\ the\ probe\ confirms\ it\ launches\ that\ program\.\ Paths\ and\ task\ names\ reach\ PowerShell\ through\ environment\ variables\,\ never\ string\ interpolation\.\
+\
+\*\*Security\ probe\.\*\*\ Read-only. One PowerShell script (no window, 45 s timeout) gathers facts; grading happens in
+Rust (`security::evaluate`), which is unit-tested independently of Windows.
+
+## Installing (end users)
+
+`npm run tauri build` produces one self-contained installer per format: `Desktop Analyser_<version>_x64-setup.exe`
+(NSIS, per-user, no admin needed for the app itself) and an `.msi`. Each one bundles the app *and* the WebView2
+runtime's offline installer (`webviewInstallMode: offlineInstaller`). On a PC that doesn't already have WebView2,
+it's installed silently in the same run with no download, which works on machines with no internet or behind
+corporate proxies. Rust, Node and the C++ Build Tools are build-time only and are never needed by users.
+
+The offline runtime makes the installer about 130 MB larger. Windows 11 and updated Windows 10 already ship
+WebView2, so if you only target those, switch to `{ "type": "embedBootstrapper" }` (adds about 2 MB and downloads
+the runtime only when it's missing).
+
+## Building (one command)
+
+On a fresh Windows machine, this installs every build prerequisite via winget (Node.js LTS, Rust/MSVC, VS 2022
+C++ Build Tools + Windows SDK), skipping anything already present, then builds the installers:
+
+```bash
+powershell -ExecutionPolicy Bypass -File scripts/setup-windows.ps1 -Build
+```
+
+## Local dev (Windows)
+
+Prerequisites: [Rust](https://rustup.rs) (MSVC toolchain), Node.js 20+, and the
+[Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the
+"Desktop development with C++" workload (MSVC + Windows SDK). WebView2 ships with Windows 10/11.
 
 ```bash
 cd desktop
 npm install
-npm run tauri dev      # launches the app with hot reload
-cargo test -p desktop-core   # or: cd core && cargo test
+npm run tauri dev              # launches the app with hot reload
+cargo test -p desktop-core     # core unit tests
+npm run tauri build            # MSI + NSIS installers in target/release/bundle/
+npm run dev                    # frontend only, in a browser, with mock data
 ```
+
+Run the app as administrator to unlock the BitLocker/SMB cmdlets, all-users startup entries and system temp folders.
+
+CI: `.github/workflows/desktop-windows.yml` runs the core tests and clippy, and builds the Windows installers on
+`windows-latest` for every change under `desktop/`. The installers are uploaded as a workflow artifact.
+
+## Status
+
+- **Frontend**: type-checks and bundles (`npm run build`); all five tabs verified in a browser against the mock.
+- **Windows probes**: the security, startup-listing, startup-toggle, DNS-cache and signature PowerShell scripts were run on Windows 11
+  25H2 as a standard user, invoked exactly as the Rust code does (`-EncodedCommand`). Every posture field was readable
+  without elevation.
+- **Rust (`core` + `src-tauri`)**: written against the locked crate versions but not yet compiled — the machine it
+  was written on had no MSVC Build Tools and no crates.io access. The Windows CI workflow is the first real compile;
+  expect possible small fixes there.

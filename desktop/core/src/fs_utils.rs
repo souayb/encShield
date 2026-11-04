@@ -36,3 +36,38 @@ pub fn entry_size(path: &Path) -> Option<u64> {
     }
     None
 }
+
+/// Opens the platform file manager with `path` selected (or opened, where
+/// selecting isn't supported).
+pub fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Err(format!("{} no longer exists", path.display()));
+    }
+    reveal(path).map_err(|e| format!("Could not open the file manager: {e}"))
+}
+
+#[cfg(windows)]
+fn reveal(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    // Explorer only understands `/select,"C:\a b"` — Rust's default quoting
+    // would wrap the whole argument, which Explorer misparses. Windows paths
+    // can't contain `"`, so the raw form is safe.
+    std::process::Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{}\"", path.display()))
+        .spawn()
+        .map(|_| ())
+}
+
+#[cfg(not(windows))]
+fn reveal(path: &Path) -> std::io::Result<()> {
+    let mut command = if std::env::consts::OS == "macos" {
+        let mut c = std::process::Command::new("open");
+        c.arg("-R").arg(path);
+        c
+    } else {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(path.parent().unwrap_or(path));
+        c
+    };
+    command.spawn().map(|_| ())
+}

@@ -13,25 +13,33 @@
     "windows": [
       {
         "title": "Desktop Analyser",
-        "width": 1100,
-        "height": 720,
-        "minWidth": 800,
+        "width": 1180,
+        "height": 760,
+        "minWidth": 860,
         "minHeight": 560
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg", "msi", "nsis"],
+    "targets": "all",
+    "category": "Utility",
+    "shortDescription": "System monitor, disk analyzer, cleaner and security checkup",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "webviewInstallMode": { "type": "offlineInstaller", "silent": true },
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
   }
 }

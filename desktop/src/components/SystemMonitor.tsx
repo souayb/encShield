@@ -1,14 +1,23 @@
-import { useEffect, useState } from "react";
-import { getSystemSnapshot, SystemSnapshot } from "../lib/tauri";
-import { formatBytes } from "../lib/format";
+import { useEffect, useMemo, useState } from "react";
+import { confirmAction, getSystemSnapshot, killProcess, ProcessSnapshot, SystemSnapshot } from "../lib/tauri";
+import InvestigatePanel from "./InvestigatePanel";
+import { errorMessage, formatBytes, formatDuration } from "../lib/format";
 
 const REFRESH_INTERVAL_MS = 2000;
 
-export default function SystemMonitor() {
+type SortKey = "memory" | "cpu" | "name";
+
+export default function SystemMonitor({ active }: { active: boolean }) {
   const [snapshot, setSnapshot] = useState<SystemSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const [sortKey, setSortKey] = useState<SortKey>("memory");
+  const [investigating, setInvestigating] = useState<string | null>(null);
 
   useEffect(() => {
+    // No point sampling while the tab is hidden.
+    if (!active) return;
     let cancelled = false;
 
     async function poll() {
@@ -19,7 +28,7 @@ export default function SystemMonitor() {
           setError(null);
         }
       } catch (e) {
-        if (!cancelled) setError(String(e));
+        if (!cancelled) setError(errorMessage(e));
       }
     }
 
@@ -29,15 +38,70 @@ export default function SystemMonitor() {
       cancelled = true;
       clearInterval(interval);
     };
-  }, []);
+  }, [active]);
 
-  if (error) return <div className="panel error">Failed to read system stats: {error}</div>;
-  if (!snapshot) return <div className="panel">Loading…</div>;
+  const coreCount = snapshot?.perCoreUsagePercent.length || 1;
+
+  const processes = useMemo(() => {
+    if (!snapshot) return [];
+    const needle = filter.trim().toLowerCase();
+    const list = needle
+      ? snapshot.topProcesses.filter((p) => p.name.toLowerCase().includes(needle) || String(p.pid).includes(needle))
+      : [...snapshot.topProcesses];
+    const compare: Record<SortKey, (a: ProcessSnapshot, b: ProcessSnapshot) => number> = {
+      memory: (a, b) => b.memoryBytes - a.memoryBytes,
+      cpu: (a, b) => b.cpuUsagePercent - a.cpuUsagePercent,
+      name: (a, b) => a.name.localeCompare(b.name),
+    };
+    return list.sort(compare[sortKey]);
+  }, [snapshot, filter, sortKey]);
+
+  async function handleKill(p: ProcessSnapshot) {
+    const ok = await confirmAction(
+      `End "${p.name}" (PID ${p.pid})?\n\nUnsaved work in that program will be lost.`,
+      "End process",
+    );
+    if (!ok) return;
+    try {
+      await killProcess(p.pid);
+      setNotice(`Ended ${p.name} (PID ${p.pid}).`);
+      setError(null);
+    } catch (e) {
+      setNotice(null);
+      setError(errorMessage(e));
+    }
+  }
+
+  if (!snapshot) {
+    return error ? <div className="panel error">Failed to read system stats: {error}</div> : <div className="panel">Loading…</div>;
+  }
+
+  const memPercent = (snapshot.usedMemoryBytes / snapshot.totalMemoryBytes) * 100;
 
   return (
     <div className="panel">
-      <section>
-        <h2>CPU — {snapshot.cpuUsagePercent.toFixed(1)}%</h2>
+      <header className="view-header">
+        <div>
+          <h1>System Monitor</h1>
+          <p className="muted">
+            {[snapshot.hostName, snapshot.osVersion, `up ${formatDuration(snapshot.uptimeSeconds)}`].filter(Boolean).join(" · ")}
+          </p>
+        </div>
+      </header>
+
+      <div className="stat-grid">
+        <Stat label="CPU" value={`${snapshot.cpuUsagePercent.toFixed(0)}%`} sub={snapshot.cpuBrand || `${coreCount} cores`} percent={snapshot.cpuUsagePercent} />
+        <Stat
+          label="Memory"
+          value={`${memPercent.toFixed(0)}%`}
+          sub={`${formatBytes(snapshot.usedMemoryBytes)} of ${formatBytes(snapshot.totalMemoryBytes)}`}
+          percent={memPercent}
+        />
+        <Stat label="Processes" value={String(snapshot.processCount)} sub={`${coreCount} logical cores`} />
+      </div>
+
+      <section className="card">
+        <h2>CPU cores</h2>
         <div className="core-bars">
           {snapshot.perCoreUsagePercent.map((usage, i) => (
             <div key={i} className="core-bar" title={`Core ${i}: ${usage.toFixed(1)}%`}>
@@ -45,76 +109,115 @@ export default function SystemMonitor() {
             </div>
           ))}
         </div>
-      </section>
-
-      <section>
-        <h2>Memory</h2>
-        <MeterRow label="RAM" used={snapshot.usedMemoryBytes} total={snapshot.totalMemoryBytes} />
         <MeterRow label="Swap" used={snapshot.usedSwapBytes} total={snapshot.totalSwapBytes} />
       </section>
 
-      <section>
-        <h2>Disks</h2>
-        <table>
-          <thead>
-            <tr>
-              <th>Volume</th>
-              <th>Mount</th>
-              <th>Used</th>
-              <th>Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {snapshot.disks.map((disk) => (
-              <tr key={disk.mountPoint}>
-                <td>{disk.name || disk.mountPoint}</td>
-                <td>{disk.mountPoint}</td>
-                <td>{formatBytes(disk.totalBytes - disk.availableBytes)}</td>
-                <td>{formatBytes(disk.totalBytes)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <section className="card">
+        <h2>Drives</h2>
+        {snapshot.disks.map((disk) => (
+          <MeterRow
+            key={disk.mountPoint}
+            label={`${disk.mountPoint}${disk.name ? ` ${disk.name}` : ""}`}
+            hint={`${disk.fileSystem}${disk.isRemovable ? " · removable" : ""}`}
+            used={disk.totalBytes - disk.availableBytes}
+            total={disk.totalBytes}
+          />
+        ))}
       </section>
 
-      <section>
-        <h2>Top processes (by memory)</h2>
+      <section className="card">
+        <div className="card-header">
+          <h2>Processes</h2>
+          <input className="search" type="search" placeholder="Filter by name or PID" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        </div>
+        {error && <div className="error">{error}</div>}
+        {notice && <div className="info">{notice}</div>}
         <table>
           <thead>
             <tr>
+              <SortHeader label="Name" k="name" current={sortKey} onSort={setSortKey} />
               <th>PID</th>
-              <th>Name</th>
-              <th>CPU</th>
-              <th>Memory</th>
+              <SortHeader label="CPU" k="cpu" current={sortKey} onSort={setSortKey} />
+              <SortHeader label="Memory" k="memory" current={sortKey} onSort={setSortKey} />
+              <th></th>
             </tr>
           </thead>
           <tbody>
-            {snapshot.topProcesses.map((p) => (
+            {processes.map((p) => (
               <tr key={p.pid}>
-                <td>{p.pid}</td>
-                <td>{p.name}</td>
-                <td>{p.cpuUsagePercent.toFixed(1)}%</td>
+                <td title={p.exePath ?? undefined}>{p.name}</td>
+                <td className="muted">{p.pid}</td>
+                {/* sysinfo reports per-core share; normalize to whole-machine like Task Manager. */}
+                <td>{(p.cpuUsagePercent / coreCount).toFixed(1)}%</td>
                 <td>{formatBytes(p.memoryBytes)}</td>
+                <td className="row-actions nowrap">
+                  {p.exePath && (
+                    <button className="link" onClick={() => setInvestigating(p.exePath)}>
+                      Investigate
+                    </button>
+                  )}
+                  <button className="link danger" onClick={() => handleKill(p)}>
+                    End
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
+        {snapshot.processCount > snapshot.topProcesses.length && (
+          <p className="muted small">Showing the {snapshot.topProcesses.length} processes using the most memory.</p>
+        )}
       </section>
+      {investigating && <InvestigatePanel path={investigating} onClose={() => setInvestigating(null)} />}
     </div>
   );
 }
 
-function MeterRow({ label, used, total }: { label: string; used: number; total: number }) {
+function SortHeader({ label, k, current, onSort }: { label: string; k: SortKey; current: SortKey; onSort: (k: SortKey) => void }) {
+  return (
+    <th className="sortable" onClick={() => onSort(k)}>
+      {label}
+      {current === k ? " ▾" : ""}
+    </th>
+  );
+}
+
+function Stat({ label, value, sub, percent }: { label: string; value: string; sub: string; percent?: number }) {
+  return (
+    <div className="stat card">
+      <span className="stat-label">{label}</span>
+      <span className="stat-value">{value}</span>
+      <span className="muted small ellipsis" title={sub}>
+        {sub}
+      </span>
+      {percent !== undefined && (
+        <div className="meter">
+          <div className={`meter-fill ${levelClass(percent)}`} style={{ width: `${percent}%` }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MeterRow({ label, hint, used, total }: { label: string; hint?: string; used: number; total: number }) {
   const percent = total > 0 ? (used / total) * 100 : 0;
   return (
     <div className="meter-row">
-      <span className="meter-label">{label}</span>
+      <span className="meter-label" title={hint}>
+        {label}
+      </span>
       <div className="meter">
-        <div className="meter-fill" style={{ width: `${percent}%` }} />
+        <div className={`meter-fill ${levelClass(percent)}`} style={{ width: `${percent}%` }} />
       </div>
       <span className="meter-value">
         {formatBytes(used)} / {formatBytes(total)}
       </span>
     </div>
   );
+}
+
+function levelClass(percent: number): string {
+  if (percent >= 90) return "critical";
+  if (percent >= 75) return "high";
+  return "";
 }
