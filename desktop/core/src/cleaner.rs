@@ -295,7 +295,9 @@ mod tests {
 
     #[test]
     fn refuses_to_delete_a_path_outside_known_junk_roots() {
-        let outside = tempdir().unwrap();
+        // Not the system temp dir: on Windows %TEMP% *is* a junk root, so a
+        // file there would rightly be cleaned.
+        let outside = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
         let target = outside.path().join("not_junk.txt");
         write(&target, b"important").unwrap();
 
