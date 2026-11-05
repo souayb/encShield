@@ -58,7 +58,9 @@ export default function Cleaner() {
     () => candidates.filter((c) => selected.has(c.id)).reduce((sum, c) => sum + c.sizeBytes, 0),
     [candidates, selected],
   );
-  const allVisibleSelected = visible.length > 0 && visible.every((c) => selected.has(c.id));
+  const unmeasured = useMemo(() => candidates.filter((c) => !c.sizeComplete).length, [candidates]);
+  const selectionIncomplete = candidates.some((c) => selected.has(c.id) && !c.sizeComplete);
+  const allVisibleSelected =visible.length > 0 && visible.every((c) => selected.has(c.id));
 
   function toggle(id: string) {
     setSelected((prev) => {
@@ -116,7 +118,12 @@ export default function Cleaner() {
         <div>
           <h1>Cleaner</h1>
           <p className="muted">
-            {loading ? "Scanning temp, cache and log locations…" : `${formatBytes(totalBytes)} of junk found in ${candidates.length} item(s)`}
+            {loading
+              ? "Scanning temp, cache and log locations (up to about 20 seconds)…"
+              : `${unmeasured ? "At least " : ""}${formatBytes(totalBytes)} of junk found in ${candidates.length} item(s)`}
+            {!loading && unmeasured > 0 && (
+              <span className="small"> · {unmeasured} large folder(s) weren't fully measured, to keep the scan fast</span>
+            )}
           </p>
         </div>
         <button onClick={refresh} disabled={cleaning || loading}>
@@ -144,7 +151,8 @@ export default function Cleaner() {
         <section className="card">
           <div className="cleaner-header">
             <div>
-              <strong>{selected.size}</strong> selected — {formatBytes(totalSelectedBytes)}
+              <strong>{selected.size}</strong> selected — {selectionIncomplete ? "at least " : ""}
+              {formatBytes(totalSelectedBytes)}
             </div>
             <button className="primary" onClick={handleClean} disabled={selected.size === 0 || cleaning}>
               {cleaning ? "Cleaning…" : "Clean selected"}
@@ -175,7 +183,15 @@ export default function Cleaner() {
                     <td className="ellipsis cell-wide" title={c.path}>
                       {c.description}
                     </td>
-                    <td>{formatBytes(c.sizeBytes)}</td>
+                    <td className="nowrap">
+                      {c.sizeComplete ? (
+                        formatBytes(c.sizeBytes)
+                      ) : c.sizeBytes > 0 ? (
+                        `≥ ${formatBytes(c.sizeBytes)}`
+                      ) : (
+                        <span className="muted">not measured</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

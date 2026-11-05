@@ -1083,3 +1083,34 @@ td.findings .badge {
 .persist-list li:last-child {
   border-bottom: none;
 }
+
+.source-badge {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  font-size: 11px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px dashed;
+}
+
+.source-badge span {
+  color: var(--muted);
+}
+
+.source-badge button.link {
+  padding: 2px 0 0;
+  font-size: 11px;
+}
+
+.source-badge.live {
+  color: var(--pass);
+  border-color: var(--pass);
+}
+
+.source-badge.mock {
+  color: var(--warn);
+  border-color: var(--warn);
+}

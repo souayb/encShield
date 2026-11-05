@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::time::Instant;
 
 /// Recursively sums file sizes under `path`. Symlinks are not followed (their
 /// own directory-entry size is counted, not the target's) to avoid double
@@ -19,6 +20,30 @@ pub fn dir_size(path: &Path) -> std::io::Result<u64> {
         total += dir_size(&entry.path()).unwrap_or(0);
     }
     Ok(total)
+}
+
+/// Like `dir_size`, but gives up at `deadline`: returns the bytes counted so
+/// far and whether the walk finished. Iterative, so very deep trees can't
+/// overflow the stack. Temp folders full of leftover browser profiles can hold
+/// millions of files; an exact size isn't worth a scan that never ends.
+pub fn dir_size_until(path: &Path, deadline: Instant) -> (u64, bool) {
+    let mut total = 0u64;
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        if Instant::now() >= deadline {
+            return (total, false);
+        }
+        let Ok(metadata) = fs::symlink_metadata(&current) else { continue };
+        if metadata.is_symlink() {
+            continue;
+        }
+        if metadata.is_file() {
+            total += metadata.len();
+        } else if let Ok(entries) = fs::read_dir(&current) {
+            pending.extend(entries.flatten().map(|e| e.path()));
+        }
+    }
+    (total, true)
 }
 
 /// Size of a file or directory, or `None` if it doesn't exist / isn't

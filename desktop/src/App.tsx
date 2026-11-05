@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import SystemMonitor from "./components/SystemMonitor";
 import SecurityCenter from "./components/SecurityCenter";
 import NetworkMonitor from "./components/NetworkMonitor";
 import DiskAnalyzer from "./components/DiskAnalyzer";
 import Cleaner from "./components/Cleaner";
 import StartupApps from "./components/StartupApps";
-import { isTauri } from "./lib/tauri";
+import { DataSource, dataSource, setBrowserDataSource } from "./lib/tauri";
 
 type Tab = "monitor" | "security" | "network" | "disk" | "cleaner" | "startup";
 
@@ -44,7 +44,7 @@ export default function App() {
             {t.label}
           </button>
         ))}
-        {!isTauri && <div className="mock-badge">Browser preview — mock data</div>}
+        <SourceBadge />
       </nav>
       <main>
         {TABS.filter((t) => visited.has(t.id)).map((t) => (
@@ -58,6 +58,33 @@ export default function App() {
           </section>
         ))}
       </main>
+    </div>
+  );
+}
+
+/** Tells browser-preview users whether they're looking at their PC or at fake data. */
+function SourceBadge() {
+  const [source, setSource] = useState<DataSource | null>(null);
+  useEffect(() => {
+    dataSource().then(setSource);
+  }, []);
+
+  if (source === null || source === "app") return null;
+  return source === "live" ? (
+    <div className="source-badge live">
+      <strong>Live data from this PC</strong>
+      <span>Browser preview, read-only.</span>
+      <button className="link" onClick={() => setBrowserDataSource("mock")}>
+        Use mock data
+      </button>
+    </div>
+  ) : (
+    <div className="source-badge mock">
+      <strong>Mock data</strong>
+      <span>Browser preview with fabricated data.</span>
+      <button className="link" onClick={() => setBrowserDataSource("live")}>
+        Use live data
+      </button>
     </div>
   );
 }

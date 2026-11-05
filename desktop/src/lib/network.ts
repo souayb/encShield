@@ -63,7 +63,9 @@ export function mergeSnapshot(flows: Map<string, FlowEntry>, connections: Connec
 
   for (const c of connections) {
     const { key: hostKey, label: hostLabel } = hostKeyFor(c);
-    const key = `${c.processName}|${hostKey}|${c.remotePort}`;
+    // Keyed by IP, not host name: DNS names often arrive a poll or two after
+    // the socket, and a name-based key would split one flow into two.
+    const key = `${c.processName}|${c.remoteAddress}|${c.remotePort}`;
     liveNow.set(key, (liveNow.get(key) ?? 0) + 1);
 
     const prev = next.get(key);
@@ -101,7 +103,11 @@ export function mergeSnapshot(flows: Map<string, FlowEntry>, connections: Connec
     // Signatures and DNS names arrive a poll or two later than the socket.
     entry.signature = c.signature ?? entry.signature;
     entry.exePath = c.exePath ?? entry.exePath;
-    if (entry.flags.has("raw-ip") && c.remoteHosts.length > 0) entry.flags.delete("raw-ip");
+    if (c.remoteHosts.length > 0) {
+      entry.flags.delete("raw-ip");
+      entry.hostKey = hostKey;
+      entry.hostLabel = hostLabel;
+    }
     entry.lastSeen = at;
     next.set(key, entry);
   }

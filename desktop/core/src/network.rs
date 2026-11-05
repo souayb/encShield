@@ -233,7 +233,9 @@ impl NetworkMonitor {
         let dns = lock(&self.dns);
         let mut connections = Vec::new();
         let mut listeners = Vec::new();
-        for socket in &sockets {
+        // PID 0 owns only closed (TIME_WAIT) sockets whose process is gone;
+        // showing them as "System Idle Process" traffic would be misleading.
+        for socket in sockets.iter().filter(|s| s.pid != 0) {
             let (process_name, exe_path) = processes.get(&socket.pid).cloned().unwrap_or_else(|| (fallback_process_name(socket.pid), None));
             match socket.remote {
                 Some((remote_ip, remote_port)) => {
@@ -502,12 +504,7 @@ struct DnsEntry {
 fn read_dns_cache() -> Result<Vec<(String, IpAddr)>, String> {
     // Type 1 = A, 28 = AAAA. `Entry` is the name the app asked for; `Data`
     // the address it got, after following any CNAMEs.
-    const SCRIPT: &str = r#"
-$entries = @(Get-DnsClientCache -ErrorAction Stop | Where-Object { $_.Type -eq 1 -or $_.Type -eq 28 } | ForEach-Object {
-  [pscustomobject]@{ name = [string]$_.Entry; ip = [string]$_.Data }
-})
-ConvertTo-Json -InputObject $entries -Compress
-"#;
+    const SCRIPT: &str = include_str!("../scripts/dns-cache.ps1");
     let output = powershell::run_script(SCRIPT, &[], powershell::DEFAULT_TIMEOUT)?;
     parse_dns_cache(&output)
 }
@@ -544,15 +541,7 @@ struct RawSignature {
 fn check_signatures(paths: &[String]) -> Result<Vec<(String, SignatureInfo)>, String> {
     // Paths arrive via the environment, never interpolated into the script.
     // Windows paths can't contain '|', so it's a safe separator.
-    const SCRIPT: &str = r#"
-$results = @($env:ENC_PATHS -split '\|' | Where-Object { $_ } | ForEach-Object {
-  $sig = Get-AuthenticodeSignature -LiteralPath $_
-  $signer = $null
-  if ($sig.SignerCertificate) { $signer = ($sig.SignerCertificate.Subject -replace '^CN=("?)([^",]+)\1.*$', '$2') }
-  [pscustomobject]@{ path = $_; status = [string]$sig.Status; signer = $signer }
-})
-ConvertTo-Json -InputObject $results -Compress
-"#;
+    const SCRIPT: &str = include_str!("../scripts/signatures.ps1");
     let joined = paths.join("|");
     let output = powershell::run_script(SCRIPT, &[("ENC_PATHS", joined.as_str())], powershell::DEFAULT_TIMEOUT)?;
     parse_signatures(&output)

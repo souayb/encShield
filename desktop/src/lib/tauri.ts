@@ -52,6 +52,8 @@ export interface CleanerCandidate {
   category: string;
   path: string;
   sizeBytes: number;
+  /** False when the scan's time budget ran out first; sizeBytes is then a lower bound. */
+  sizeComplete: boolean;
   description: string;
 }
 
@@ -103,14 +105,65 @@ export interface StartupReport {
 /** True inside the Tauri webview; false when the frontend runs in a plain browser (`npm run dev`). */
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+/**
+ * Where data comes from: the Rust backend in the app, or in a plain browser
+ * (`npm run dev`) either the dev server's live bridge (real, read-only data
+ * from this PC, see live/) or fabricated mock data.
+ */
+export type DataSource = "app" | "live" | "mock";
+
+const SOURCE_KEY = "desktop-analyser:data-source";
+
+function preferredBrowserSource(): "live" | "mock" {
+  try {
+    return localStorage.getItem(SOURCE_KEY) === "mock" ? "mock" : "live";
+  } catch {
+    return "live";
+  }
+}
+
+/** Switches the browser preview between live and mock data, then reloads. */
+export function setBrowserDataSource(source: "live" | "mock") {
+  try {
+    localStorage.setItem(SOURCE_KEY, source);
+  } catch {
+    // private window: the choice just won't stick
+  }
+  window.location.reload();
+}
+
+let liveAvailable: Promise<boolean> | null = null;
+
+function checkLiveBridge(): Promise<boolean> {
+  liveAvailable ??= fetch("/__live/ping", { headers: { "x-live-bridge": "1" } })
+    .then((r) => r.ok)
+    .catch(() => false);
+  return liveAvailable;
+}
+
+export async function dataSource(): Promise<DataSource> {
+  if (isTauri) return "app";
+  if (!import.meta.env.DEV) return "mock";
+  return preferredBrowserSource() === "live" && (await checkLiveBridge()) ? "live" : "mock";
+}
+
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (isTauri) return invoke<T>(command, args);
-  if (import.meta.env.DEV) {
-    // Lets the UI be developed and previewed in a browser without the Rust side.
-    const { mockInvoke } = await import("./mock");
-    return mockInvoke<T>(command, args);
+  if (!import.meta.env.DEV) throw new Error("Desktop Analyser must be run inside its desktop app");
+
+  if ((await dataSource()) === "live") {
+    const res = await fetch(`/__live/${command}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-live-bridge": "1" },
+      body: JSON.stringify(args ?? {}),
+    });
+    const payload = (await res.json()) as { data?: T; error?: string };
+    if (!res.ok) throw new Error(payload.error ?? `Live bridge error ${res.status}`);
+    return payload.data as T;
   }
-  throw new Error("Desktop Analyser must be run inside its desktop app");
+  // Lets the UI be developed and previewed in a browser without the Rust side.
+  const { mockInvoke } = await import("./mock");
+  return mockInvoke<T>(command, args);
 }
 
 export function getSystemSnapshot(): Promise<SystemSnapshot> {

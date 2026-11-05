@@ -91,8 +91,17 @@ npm install
 npm run tauri dev              # launches the app with hot reload
 cargo test -p desktop-core     # core unit tests
 npm run tauri build            # MSI + NSIS installers in target/release/bundle/
-npm run dev                    # frontend only, in a browser, with mock data
+npm run dev                    # frontend only, in a browser: live data from this PC (read-only), or mock data
 ```
+
+## Live browser mode
+
+`npm run dev` serves the UI in a plain browser at http://localhost:1420. Its dev server includes a **live bridge** (`live/`) that runs the same PowerShell probes as the app (`core/scripts/*.ps1`, compiled into the Rust code with `include_str!`), so the browser shows this PC's real data without compiling anything. That matters on managed machines where security policy blocks freshly built executables.
+
+- **Read-only.** Ending processes, cleaning, quarantine, firewall and startup changes are refused by the bridge; they only work in the desktop app, where Rust re-validates every request.
+- **Local only.** It exists only under `vite` (never in a build), answers only `localhost` requests carrying a custom header, and checks Host/Origin, so other websites can't read your data through it.
+- **Same logic.** Grading, flags and the netstat parser are ported to TypeScript in `live/ports.ts`. The Rust versions are authoritative and unit-tested; keep the two in step.
+- The sidebar badge shows the source (live or mock) and switches between them.
 
 Run the app as administrator to unlock the BitLocker/SMB cmdlets, all-users startup entries and system temp folders.
 

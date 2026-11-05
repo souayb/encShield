@@ -59,6 +59,7 @@ let junk: CleanerCandidate[] = [
   category: category as string,
   path: path as string,
   sizeBytes: sizeBytes as number,
+  sizeComplete: true,
   description: description as string,
 }));
 

@@ -1,7 +1,18 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-use crate::fs_utils::entry_size;
+use std::time::{Duration, Instant};
+
+use crate::fs_utils::dir_size_until;
+
+/// How long a scan spends measuring sizes before listing the rest unmeasured.
+const SIZE_BUDGET: Duration = Duration::from_secs(20);
+/// Temp items touched this recently usually belong to running programs.
+const RECENTLY_USED: Duration = Duration::from_secs(24 * 60 * 60);
+
+fn modified_within(metadata: &std::fs::Metadata, window: Duration) -> bool {
+    metadata.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|age| age < window)
+}
 
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -10,6 +21,9 @@ pub struct CleanerCandidate {
     pub category: String,
     pub path: String,
     pub size_bytes: u64,
+    /// False when the scan's time budget ran out before this item was fully
+    /// measured; `size_bytes` is then a lower bound (possibly 0).
+    pub size_complete: bool,
     pub description: String,
 }
 
@@ -37,15 +51,33 @@ pub const RECYCLE_BIN_ID: &str = "::recycle-bin::";
 /// select individually rather than nuking an entire root in one action.
 pub fn scan_cleaner_candidates() -> Vec<CleanerCandidate> {
     let mut candidates = Vec::new();
+    let deadline = Instant::now() + SIZE_BUDGET;
 
-    for root in junk_roots_for_current_os() {
+    // Temp folders can hold millions of files; measure the small, well-defined
+    // locations first so the time budget isn't all spent on temp.
+    let mut roots = junk_roots_for_current_os();
+    roots.sort_by_key(|root| root.category == "temp");
+
+    for root in roots {
         let Ok(entries) = std::fs::read_dir(&root.path) else {
             continue;
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            let Some(size) = entry_size(&path) else { continue };
-            if size == 0 {
+            let Ok(metadata) = std::fs::symlink_metadata(&path) else { continue };
+            if metadata.is_symlink() || (root.category == "temp" && modified_within(&metadata, RECENTLY_USED)) {
+                continue;
+            }
+            // Past the budget, items are still listed (so they can be cleaned)
+            // but no longer measured.
+            let (size, size_complete) = if metadata.is_file() {
+                (metadata.len(), true)
+            } else if Instant::now() < deadline {
+                dir_size_until(&path, deadline)
+            } else {
+                (0, false)
+            };
+            if size_complete && size == 0 {
                 continue;
             }
             let name = path
@@ -58,6 +90,7 @@ pub fn scan_cleaner_candidates() -> Vec<CleanerCandidate> {
                 category: root.category.to_string(),
                 path: path.to_string_lossy().to_string(),
                 size_bytes: size,
+                size_complete,
                 description: format!("{}: {name}", root.description),
             });
         }
@@ -70,6 +103,7 @@ pub fn scan_cleaner_candidates() -> Vec<CleanerCandidate> {
                 category: "recycle-bin".into(),
                 path: RECYCLE_BIN_ID.into(),
                 size_bytes: bin.size_bytes,
+                size_complete: true,
                 description: format!("Recycle Bin: {} item(s) on all drives", bin.item_count),
             });
         }
@@ -340,6 +374,21 @@ mod tests {
             JunkRoot { category: "cache", description: "b".into(), path: dir.path().join(".") },
         ];
         assert_eq!(dedupe_roots(roots).len(), 1);
+    }
+
+    #[test]
+    fn size_walk_reports_incomplete_when_the_budget_runs_out() {
+        let root = tempdir().unwrap();
+        create_dir(root.path().join("nested")).unwrap();
+        write(root.path().join("a.txt"), b"12345").unwrap();
+        write(root.path().join("nested/b.txt"), b"1234567890").unwrap();
+
+        let (_, finished) = dir_size_until(root.path(), Instant::now());
+        assert!(!finished, "an already-passed deadline must stop the walk");
+
+        let (size, finished) = dir_size_until(root.path(), Instant::now() + Duration::from_secs(30));
+        assert!(finished);
+        assert_eq!(size, 15);
     }
 
     #[test]
