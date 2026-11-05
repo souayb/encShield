@@ -4,11 +4,29 @@ mod commands;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(commands::system_monitor::MonitorState::default())
+        .manage(commands::network::NetworkState::default())
         .invoke_handler(tauri::generate_handler![
             commands::system_monitor::get_system_snapshot,
+            commands::system_monitor::kill_process,
             commands::disk_analyzer::scan_directory,
+            commands::disk_analyzer::reveal_in_file_manager,
+            commands::network::get_network_snapshot,
             commands::cleaner::scan_cleaner_candidates,
             commands::cleaner::clean_items,
+            commands::security::run_security_checks,
+            commands::startup::list_startup_entries,
+            commands::startup::set_startup_entry_enabled,
+            commands::threat::investigate_program,
+            commands::threat::stop_program,
+            commands::threat::defender_scan,
+            commands::threat::block_program_network,
+            commands::threat::disable_program_task,
+            commands::threat::quarantine_program,
+            commands::threat::list_quarantine,
+            commands::threat::restore_quarantined,
+            commands::threat::delete_quarantined,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
