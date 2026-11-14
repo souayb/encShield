@@ -271,6 +271,54 @@ export function getNetworkSnapshot(): Promise<NetworkSnapshot> {
   return call("get_network_snapshot");
 }
 
+export type PrivacyLevel = "high" | "medium" | "info" | "good";
+
+export interface PrivacyInfo {
+  platform: "windows" | "macos" | "other";
+  supported: boolean;
+  tool: string;
+  note: string;
+}
+
+export interface PrivacyFinding {
+  level: PrivacyLevel;
+  title: string;
+  detail: string;
+  remediation: string | null;
+}
+
+export interface PrivacyReport {
+  supported: boolean;
+  platform: string;
+  tool: string;
+  interface: string | null;
+  durationSecs: number;
+  capturedAtMs: number;
+  totalPackets: number;
+  totalBytes: number;
+  plaintextDnsQueries: number;
+  tlsHandshakes: number;
+  quicPackets: number;
+  dotPackets: number;
+  visibleDomains: number;
+  dnsQueries: { name: string; count: number }[];
+  tlsNames: { name: string; count: number; ech: boolean }[];
+  resolvers: { address: string; queries: number; kind: "local" | "public" | "other"; label: string | null }[];
+  destinations: { address: string; name: string | null; bytes: number; packets: number; quic: boolean }[];
+  encryptedDnsProviders: string[];
+  findings: PrivacyFinding[];
+  error: string | null;
+}
+
+export function getPrivacyInfo(): Promise<PrivacyInfo> {
+  return call("get_privacy_info");
+}
+
+/** Records traffic for `seconds` (the backend clamps to 10–60) after an admin prompt. */
+export function runPrivacyCapture(seconds: number): Promise<PrivacyReport> {
+  return call("run_privacy_capture", { seconds });
+}
+
 export interface ScheduledTaskRef {
   path: string;
   name: string;

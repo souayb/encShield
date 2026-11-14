@@ -10,6 +10,7 @@ import type {
   NetFlag,
   QuarantineItem,
   NetworkSnapshot,
+  PrivacyReport,
   SignatureInfo,
   CleanResult,
   DirEntryNode,
@@ -271,6 +272,11 @@ export async function mockInvoke<T>(command: string, args: Record<string, unknow
       return tree(String(args.path), 0) as T;
     case "get_network_snapshot":
       return network() as T;
+    case "get_privacy_info":
+      return { platform: "windows", supported: true, tool: "pktmon", note: "Uses Windows' built-in Packet Monitor. Windows will ask for administrator permission." } as T;
+    case "run_privacy_capture":
+      await delay(2500);
+      return privacyReport(Number(args.seconds ?? 30)) as T;
     case "investigate_program":
       await delay(1500);
       return investigation(String(args.path)) as T;
@@ -319,4 +325,47 @@ export async function mockInvoke<T>(command: string, args: Record<string, unknow
     default:
       throw new Error(`mock: unknown command ${command}`);
   }
+}
+
+function privacyReport(seconds: number): PrivacyReport {
+  const dns = [["www.google.com", 14], ["api.github.com", 9], ["news.example.org", 7], ["cdn.shopify.com", 5], ["mail.provider.net", 4], ["telemetry.vendor.io", 3]] as const;
+  return {
+    supported: true,
+    platform: "windows",
+    tool: "pktmon",
+    interface: null,
+    durationSecs: seconds,
+    capturedAtMs: Date.now(),
+    totalPackets: 18342,
+    totalBytes: 21_480_221,
+    plaintextDnsQueries: 42,
+    tlsHandshakes: 31,
+    quicPackets: 5120,
+    dotPackets: 0,
+    visibleDomains: 9,
+    dnsQueries: dns.map(([name, count]) => ({ name, count })),
+    tlsNames: [
+      { name: "www.google.com", count: 8, ech: false },
+      { name: "api.github.com", count: 6, ech: false },
+      { name: "news.example.org", count: 4, ech: false },
+      { name: "cloudflare-ech.com", count: 3, ech: true },
+    ],
+    resolvers: [
+      { address: "192.168.1.1", queries: 30, kind: "local", label: null },
+      { address: "81.20.30.40", queries: 12, kind: "other", label: null },
+    ],
+    destinations: [
+      { address: "142.250.74.14", name: "www.google.com", bytes: 12_900_000, packets: 9120, quic: true },
+      { address: "140.82.121.6", name: "api.github.com", bytes: 3_200_000, packets: 2210, quic: false },
+      { address: "151.101.1.69", name: null, bytes: 1_100_000, packets: 880, quic: false },
+    ],
+    encryptedDnsProviders: [],
+    findings: [
+      { level: "high", title: "42 DNS lookups were sent unencrypted", detail: "Every site and service name your devices looked up can be read by your ISP, and by anyone on your Wi-Fi or network path. DNS isn't covered by HTTPS.", remediation: "Settings > Network & internet > your connection > DNS server assignment > Manual, then set a provider (for example 1.1.1.1) and choose \"Encrypted only (DNS over HTTPS)\"." },
+      { level: "info", title: "DNS goes through your router", detail: "Lookups are sent to 192.168.1.1 on your local network. Routers normally forward them to your ISP's resolver.", remediation: null },
+      { level: "medium", title: "3 site names are readable in HTTPS handshakes", detail: "Even with encrypted DNS, the first message of a normal HTTPS connection carries the site name (SNI) in plaintext.", remediation: "A VPN or Tor hides these from the ISP (the VPN provider sees them instead)." },
+      { level: "good", title: "Some connections hide the site name (ECH)", detail: "These use Encrypted Client Hello, so only the provider's generic name is visible.", remediation: null },
+    ],
+    error: null,
+  };
 }

@@ -1114,3 +1114,48 @@ td.findings .badge {
   color: var(--warn);
   border-color: var(--warn);
 }
+
+/* Privacy */
+
+.two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.table-scroll.short {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.volume-cell {
+  position: relative;
+  min-width: 160px;
+}
+
+.volume-bar {
+  position: absolute;
+  inset: 4px auto 4px 0;
+  background: rgba(91, 141, 238, 0.25);
+  border-radius: 4px;
+}
+
+.volume-cell span {
+  position: relative;
+  padding-left: 6px;
+}
+
+select {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  margin-left: 6px;
+}
+
+@media (max-width: 900px) {
+  .two-col {
+    grid-template-columns: 1fr;
+  }
+}

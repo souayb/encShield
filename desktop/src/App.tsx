@@ -2,17 +2,19 @@ import { useEffect, useState } from "react";
 import SystemMonitor from "./components/SystemMonitor";
 import SecurityCenter from "./components/SecurityCenter";
 import NetworkMonitor from "./components/NetworkMonitor";
+import Privacy from "./components/Privacy";
 import DiskAnalyzer from "./components/DiskAnalyzer";
 import Cleaner from "./components/Cleaner";
 import StartupApps from "./components/StartupApps";
 import { DataSource, dataSource, setBrowserDataSource } from "./lib/tauri";
 
-type Tab = "monitor" | "security" | "network" | "disk" | "cleaner" | "startup";
+type Tab = "monitor" | "security" | "network" | "privacy" | "disk" | "cleaner" | "startup";
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "monitor", label: "System Monitor", icon: "◔" },
   { id: "security", label: "Security", icon: "⛨" },
   { id: "network", label: "Network", icon: "⇄" },
+  { id: "privacy", label: "Privacy", icon: "◐" },
   { id: "disk", label: "Disk Analyzer", icon: "▤" },
   { id: "cleaner", label: "Cleaner", icon: "✧" },
   { id: "startup", label: "Startup Apps", icon: "⏻" },
@@ -52,6 +54,7 @@ export default function App() {
             {t.id === "monitor" && <SystemMonitor active={tab === "monitor"} />}
             {t.id === "security" && <SecurityCenter />}
             {t.id === "network" && <NetworkMonitor active={tab === "network"} />}
+            {t.id === "privacy" && <Privacy />}
             {t.id === "disk" && <DiskAnalyzer />}
             {t.id === "cleaner" && <Cleaner />}
             {t.id === "startup" && <StartupApps />}

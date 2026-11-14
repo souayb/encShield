@@ -48,3 +48,18 @@ jobs:
             desktop/target/release/bundle/msi/*.msi
             desktop/target/release/bundle/nsis/*.exe
           if-no-files-found: error
+
+  # The privacy capture has a macOS backend; run the core tests there too.
+  core-macos:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Test desktop-core privacy module
+        run: cargo test -p desktop-core privacy
