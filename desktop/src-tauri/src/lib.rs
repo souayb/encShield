@@ -13,6 +13,8 @@ pub fn run() {
             commands::disk_analyzer::scan_directory,
             commands::disk_analyzer::reveal_in_file_manager,
             commands::network::get_network_snapshot,
+            commands::privacy::get_privacy_info,
+            commands::privacy::run_privacy_capture,
             commands::cleaner::scan_cleaner_candidates,
             commands::cleaner::clean_items,
             commands::security::run_security_checks,

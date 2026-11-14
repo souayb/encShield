@@ -50,6 +50,8 @@ const READ_ONLY_COMMANDS = new Set([
   "quarantine_program",
   "restore_quarantined",
   "delete_quarantined",
+  // Recording packets needs an admin prompt, which only the desktop app can show.
+  "run_privacy_capture",
 ]);
 
 type Args = Record<string, unknown>;
@@ -395,6 +397,12 @@ const HANDLERS: Record<string, Handler> = {
   run_security_checks: securityChecks,
   list_startup_entries: startupEntries,
   get_network_snapshot: networkSnapshot,
+  get_privacy_info: async () => ({
+    platform: process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "other",
+    supported: process.platform === "win32" || process.platform === "darwin",
+    tool: process.platform === "win32" ? "pktmon" : "tcpdump",
+    note: "Capturing needs an administrator prompt, so it only runs in the desktop app.",
+  }),
   investigate_program: investigate,
   scan_directory: async (args) => buildTree(String(args.path), 0, Number(args.maxDepth ?? 3)),
   scan_cleaner_candidates: cleanerCandidates,
