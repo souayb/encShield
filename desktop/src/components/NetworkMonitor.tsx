@@ -3,6 +3,8 @@ import { getNetworkSnapshot, ListenerView, NetworkSnapshot, Severity } from "../
 import { buildGraph, FlowEntry, FlowGraph, maxSeverity, mergeSnapshot } from "../lib/network";
 import { errorMessage } from "../lib/format";
 import InvestigatePanel from "./InvestigatePanel";
+import SearchField, { SearchEmptyNotice } from "./SearchField";
+import { matchesSearch, searchExcludesEveryEntry } from "../lib/search";
 
 const POLL_INTERVAL_MS = 3000;
 
@@ -45,21 +47,25 @@ export default function NetworkMonitor({ active }: { active: boolean }) {
     };
   }, [active, paused]);
 
-  const visible = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return [...flows.values()].filter((f) => {
-      if (!includeLocal && f.scope !== "public") return false;
-      if (flaggedOnly && maxSeverity(f.flags.values()) === null) return false;
-      if (liveOnly && f.liveCount === 0) return false;
-      if (needle) {
-        const haystack = [f.app, f.hostLabel, ...f.hostNames, ...f.addresses, String(f.remotePort), f.signature?.signer ?? ""]
-          .join(" ")
-          .toLowerCase();
-        if (!haystack.includes(needle)) return false;
-      }
-      return true;
-    });
-  }, [flows, includeLocal, flaggedOnly, liveOnly, search]);
+  // Checkbox filters first, then the search, so the page can tell "the search hid everything" apart from "nothing recorded".
+  const scoped = useMemo(
+    () =>
+      [...flows.values()].filter((f) => {
+        if (!includeLocal && f.scope !== "public") return false;
+        if (flaggedOnly && maxSeverity(f.flags.values()) === null) return false;
+        if (liveOnly && f.liveCount === 0) return false;
+        return true;
+      }),
+    [flows, includeLocal, flaggedOnly, liveOnly],
+  );
+
+  const visible = useMemo(
+    () =>
+      scoped.filter((f) =>
+        matchesSearch(search, f.app, f.hostLabel, ...f.hostNames, ...f.addresses, f.remotePort, f.signature?.signer),
+      ),
+    [scoped, search],
+  );
 
   const graph = useMemo(() => buildGraph(visible), [visible]);
 
@@ -145,7 +151,7 @@ export default function NetworkMonitor({ active }: { active: boolean }) {
         <div className="card-header wrap">
           <h2>App → server map</h2>
           <div className="filter-row">
-            <input className="search" type="search" placeholder="Filter app, host, IP, port" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <SearchField placeholder="Filter app, host, IP, port" value={search} onChange={setSearch} />
             <label className="check">
               <input type="checkbox" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} /> Flagged only
             </label>
@@ -157,7 +163,9 @@ export default function NetworkMonitor({ active }: { active: boolean }) {
             </label>
           </div>
         </div>
-        {graph.edges.length === 0 ? (
+        {searchExcludesEveryEntry(search, scoped.length, visible.length) ? (
+          <SearchEmptyNotice onClear={() => setSearch("")} />
+        ) : graph.edges.length === 0 ? (
           <p className="muted">{latest ? "No connections match these filters yet." : "Collecting connections…"}</p>
         ) : (
           <FlowGraphView graph={graph} selection={selection} onSelect={toggleSelection} />

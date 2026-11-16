@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { confirmAction, getSystemSnapshot, killProcess, ProcessSnapshot, SystemSnapshot } from "../lib/tauri";
+import { confirmAction, getSystemSnapshot, killProcess, openExternal, ProcessSnapshot, SystemSnapshot } from "../lib/tauri";
 import InvestigatePanel from "./InvestigatePanel";
+import SearchField, { SearchEmptyNotice } from "./SearchField";
+import { matchesSearch, searchExcludesEveryEntry, searchOnlineUrl } from "../lib/search";
 import { errorMessage, formatBytes, formatDuration } from "../lib/format";
 
 const REFRESH_INTERVAL_MS = 2000;
@@ -44,10 +46,7 @@ export default function SystemMonitor({ active }: { active: boolean }) {
 
   const processes = useMemo(() => {
     if (!snapshot) return [];
-    const needle = filter.trim().toLowerCase();
-    const list = needle
-      ? snapshot.topProcesses.filter((p) => p.name.toLowerCase().includes(needle) || String(p.pid).includes(needle))
-      : [...snapshot.topProcesses];
+    const list = snapshot.topProcesses.filter((p) => matchesSearch(filter, p.name, p.pid, p.exePath));
     const compare: Record<SortKey, (a: ProcessSnapshot, b: ProcessSnapshot) => number> = {
       memory: (a, b) => b.memoryBytes - a.memoryBytes,
       cpu: (a, b) => b.cpuUsagePercent - a.cpuUsagePercent,
@@ -128,10 +127,13 @@ export default function SystemMonitor({ active }: { active: boolean }) {
       <section className="card">
         <div className="card-header">
           <h2>Processes</h2>
-          <input className="search" type="search" placeholder="Filter by name or PID" value={filter} onChange={(e) => setFilter(e.target.value)} />
+          <SearchField placeholder="Filter by name, PID, or path" value={filter} onChange={setFilter} />
         </div>
         {error && <div className="error">{error}</div>}
         {notice && <div className="info">{notice}</div>}
+        {searchExcludesEveryEntry(filter, snapshot.topProcesses.length, processes.length) ? (
+          <SearchEmptyNotice onClear={() => setFilter("")} />
+        ) : (
         <table>
           <thead>
             <tr>
@@ -151,6 +153,9 @@ export default function SystemMonitor({ active }: { active: boolean }) {
                 <td>{(p.cpuUsagePercent / coreCount).toFixed(1)}%</td>
                 <td>{formatBytes(p.memoryBytes)}</td>
                 <td className="row-actions nowrap">
+                  <button className="link" title={`Look up "${p.name}" on the web`} onClick={() => openExternal(searchOnlineUrl(p.name))}>
+                    Search online
+                  </button>
                   {p.exePath && (
                     <button className="link" onClick={() => setInvestigating(p.exePath)}>
                       Investigate
@@ -164,6 +169,7 @@ export default function SystemMonitor({ active }: { active: boolean }) {
             ))}
           </tbody>
         </table>
+        )}
         {snapshot.processCount > snapshot.topProcesses.length && (
           <p className="muted small">Showing the {snapshot.topProcesses.length} processes using the most memory.</p>
         )}
