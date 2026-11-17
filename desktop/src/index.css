@@ -44,6 +44,7 @@ body {
   padding: 14px 10px;
   background: var(--surface);
   border-right: 1px solid var(--border);
+  overflow-y: auto;
 }
 
 .brand {
@@ -343,31 +344,8 @@ tr.dimmed td {
 
 .stat .meter {
   margin-top: 6px;
-}
-
-.core-bars {
-  display: flex;
-  gap: 4px;
-  align-items: flex-end;
-  height: 60px;
-  margin-bottom: 14px;
-}
-
-.core-bar {
-  flex: 1;
-  max-width: 22px;
-  height: 100%;
-  background: var(--surface-2);
-  border-radius: 3px;
-  display: flex;
-  align-items: flex-end;
-  overflow: hidden;
-}
-
-.core-bar-fill {
-  width: 100%;
-  background: var(--accent);
-  transition: height 0.4s ease;
+  /* .meter grows to fill rows; in a stat card's column that would collapse it to 0 height. */
+  flex: none;
 }
 
 .meter-row {
@@ -1158,4 +1136,226 @@ select {
   .two-col {
     grid-template-columns: 1fr;
   }
+}
+
+/* Network alerts */
+
+.alert-list {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+}
+
+.alert-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.alert-list li.dimmed {
+  opacity: 0.6;
+}
+
+.alert-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.alert-actions {
+  display: flex;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.nav-count {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: var(--fail);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.toast-stack {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 50;
+  max-width: 380px;
+}
+
+.toast {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: 8px;
+  padding: 10px 12px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
+  text-align: left;
+  color: var(--text);
+  font: inherit;
+}
+
+.toast.sev-high {
+  border-left-color: var(--fail);
+}
+
+/* Live performance graphs */
+
+.chart-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+.line-chart {
+  position: relative;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.line-chart svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.line-chart .grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.line-chart .crosshair {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+
+.chart-tip {
+  position: absolute;
+  top: 6px;
+  transform: translateX(-50%);
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+  pointer-events: none;
+  font-size: 12px;
+}
+
+.core-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.core-tile-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+
+/* Pro pages */
+
+.nav-section {
+  margin: 14px 12px 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.pre-line {
+  white-space: pre-line;
+}
+
+.rec-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--fail);
+  margin-right: 6px;
+  animation: rec-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes rec-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rec-dot {
+    animation: none;
+  }
+}
+
+.rec-indicator {
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--fail);
+  border-radius: 6px;
+  background: rgba(255, 107, 107, 0.08);
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+button.danger-button {
+  background: var(--fail);
+  border-color: var(--fail);
+}
+
+.replay-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.replay-controls input[type="range"] {
+  flex: 1;
+  min-width: 120px;
+}
+
+.replay h3 {
+  font-size: 13px;
+  margin: 14px 0 6px;
+}
+
+.replay-connections {
+  max-height: 260px;
+}
+
+.line-chart .marker {
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+tr.selected td {
+  background: var(--surface-2);
+}
+
+.view-header > button,
+.view-header > .button-row > button {
+  white-space: nowrap;
+  flex-shrink: 0;
 }

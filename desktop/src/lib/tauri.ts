@@ -431,3 +431,67 @@ export async function openExternal(url: string): Promise<void> {
   const { open } = await import("@tauri-apps/plugin-shell");
   await open(url);
 }
+
+/** PowerShell's ConvertTo-Json collapses a 1-item array to an object and an empty one to null. */
+function many<T>(value: T | T[] | null | undefined): T[] {
+  return value == null ? [] : Array.isArray(value) ? value : [value];
+}
+
+export interface InstalledApp {
+  /** "<root>|<registry key>", stable across scans. */
+  id: string;
+  name: string;
+  publisher: string;
+  version: string;
+  /** yyyy-mm-dd, when the installer recorded one. */
+  installDate: string | null;
+  sizeBytes: number | null;
+  location: string;
+  scope: "user" | "machine";
+  canUninstall: boolean;
+}
+
+export async function listInstalledApps(): Promise<{ isAdmin: boolean; apps: InstalledApp[] }> {
+  const raw = await call<{ isAdmin: boolean; apps: InstalledApp | InstalledApp[] | null }>("list_installed_apps");
+  return { isAdmin: Boolean(raw.isAdmin), apps: many(raw.apps) };
+}
+
+/** Starts the program's own uninstaller (which may ask for elevation and confirmation itself). */
+export function uninstallApp(id: string): Promise<void> {
+  return call("uninstall_app", { id });
+}
+
+export interface DriverInfo {
+  device: string;
+  deviceClass: string;
+  provider: string;
+  version: string;
+  /** yyyy-mm-dd */
+  date: string | null;
+  signed: boolean;
+  signer: string;
+  inf: string;
+}
+
+export async function listDrivers(): Promise<DriverInfo[]> {
+  return many((await call<{ drivers: DriverInfo | DriverInfo[] | null }>("list_drivers")).drivers);
+}
+
+export interface PowerInfo {
+  cpuName: string;
+  baseMhz: number;
+  cores: number;
+  logical: number;
+  /** Effective speed as % of base clock; above 100 means boosting. */
+  performancePct: number;
+  corePerformancePct: number[];
+  thermalZones: { name: string; celsius: number }[];
+  batteryPercent: number | null;
+  onAc: boolean;
+  powerPlan: string | null;
+}
+
+export async function getPowerInfo(): Promise<PowerInfo> {
+  const raw = await call<PowerInfo>("get_power_info");
+  return { ...raw, corePerformancePct: many(raw.corePerformancePct), thermalZones: many(raw.thermalZones) };
+}

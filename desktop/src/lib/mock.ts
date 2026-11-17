@@ -260,6 +260,28 @@ function investigation(path: string): Investigation {
   };
 }
 
+let installedApps = [
+  { id: "hklm64|7-Zip", name: "7-Zip 24.08 (x64)", publisher: "Igor Pavlov", version: "24.08", installDate: "2025-03-02", sizeBytes: 5_905_408, location: "C:\\Program Files\\7-Zip\\", scope: "machine", canUninstall: true },
+  { id: "hkcu|Code", name: "Microsoft Visual Studio Code (User)", publisher: "Microsoft Corporation", version: "1.106.0", installDate: "2026-10-30", sizeBytes: 412_000_000, location: "C:\\Users\\me\\AppData\\Local\\Programs\\Microsoft VS Code\\", scope: "user", canUninstall: true },
+  { id: "hklm64|Docker Desktop", name: "Docker Desktop", publisher: "Docker Inc.", version: "4.48.0", installDate: "2026-09-14", sizeBytes: 3_200_000_000, location: "C:\\Program Files\\Docker\\Docker", scope: "machine", canUninstall: true },
+  { id: "hklm32|{PDF-HELPER}", name: "PDF Helper", publisher: "PDF Helper Ltd", version: "2.1.0", installDate: "2026-11-12", sizeBytes: 48_000_000, location: "C:\\Program Files (x86)\\PDFHelper", scope: "machine", canUninstall: true },
+  { id: "hkcu|free-tool", name: "Free Tool Updater", publisher: "", version: "1.0", installDate: "2026-11-16", sizeBytes: 2_400_000, location: "C:\\Users\\me\\Downloads\\free-tool", scope: "user", canUninstall: true },
+  { id: "hklm64|{OFFICE}", name: "Microsoft 365 Apps for enterprise - en-us", publisher: "Microsoft Corporation", version: "16.0.19127.20264", installDate: null, sizeBytes: null, location: "C:\\Program Files\\Microsoft Office", scope: "machine", canUninstall: true },
+  { id: "hklm64|{GIT}", name: "Git", publisher: "The Git Development Community", version: "2.51.0", installDate: "2026-08-01", sizeBytes: 360_000_000, location: "C:\\Program Files\\Git\\", scope: "machine", canUninstall: true },
+  { id: "hklm64|{NODE}", name: "Node.js", publisher: "Node.js Foundation", version: "22.20.0", installDate: "2026-07-21", sizeBytes: 98_000_000, location: "C:\\Program Files\\nodejs\\", scope: "machine", canUninstall: false },
+];
+
+const DRIVERS = [
+  { device: "Intel(R) Wi-Fi 6E AX211 160MHz", deviceClass: "NET", provider: "Intel", version: "23.110.0.5", date: "2025-03-11", signed: true, signer: "Microsoft Windows Hardware Compatibility Publisher", inf: "oem42.inf" },
+  { device: "Intel(R) Iris(R) Xe Graphics", deviceClass: "DISPLAY", provider: "Intel Corporation", version: "32.0.101.6129", date: "2024-10-02", signed: true, signer: "Microsoft Windows Hardware Compatibility Publisher", inf: "oem51.inf" },
+  { device: "Realtek High Definition Audio", deviceClass: "MEDIA", provider: "Realtek Semiconductor Corp.", version: "6.0.9549.1", date: "2023-08-10", signed: true, signer: "Microsoft Windows Hardware Compatibility Publisher", inf: "oem12.inf" },
+  { device: "USB Serial Device (COM3)", deviceClass: "PORTS", provider: "Prolific", version: "3.3.2.105", date: "2008-10-27", signed: true, signer: "Microsoft Windows Hardware Compatibility Publisher", inf: "oem7.inf" },
+  { device: "Game Controller Filter", deviceClass: "HIDCLASS", provider: "Unknown Vendor", version: "1.0.0.1", date: "2019-05-14", signed: false, signer: "", inf: "oem88.inf" },
+  { device: "Microsoft ACPI-Compliant System", deviceClass: "SYSTEM", provider: "Microsoft", version: "10.0.26100.1", date: "2006-06-21", signed: true, signer: "Microsoft Windows", inf: "acpi.inf" },
+  { device: "Standard NVM Express Controller", deviceClass: "SCSIADAPTER", provider: "Microsoft", version: "10.0.26100.1882", date: "2006-06-21", signed: true, signer: "Microsoft Windows", inf: "stornvme.inf" },
+  { device: "HID Keyboard Device", deviceClass: "KEYBOARD", provider: "Microsoft", version: "10.0.26100.1", date: "2006-06-21", signed: true, signer: "Microsoft Windows", inf: "keyboard.inf" },
+];
+
 export async function mockInvoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
   switch (command) {
     case "get_system_snapshot":
@@ -322,6 +344,34 @@ export async function mockInvoke<T>(command: string, args: Record<string, unknow
     case "set_startup_entry_enabled":
       startup = { ...startup, entries: startup.entries.map((e) => (e.id === args.id ? { ...e, enabled: Boolean(args.enabled) } : e)) };
       return undefined as T;
+    case "list_installed_apps":
+      await delay(500);
+      return { isAdmin: false, apps: [...installedApps] } as T;
+    case "uninstall_app":
+      installedApps = installedApps.filter((a) => a.id !== args.id);
+      return undefined as T;
+    case "list_drivers":
+      await delay(800);
+      return { drivers: DRIVERS } as T;
+    case "get_power_info": {
+      const perf = 60 + Math.round(Math.random() * 60);
+      return {
+        cpuName: "Intel Core i7-1360P",
+        baseMhz: 2200,
+        cores: 12,
+        logical: 16,
+        performancePct: perf,
+        corePerformancePct: Array.from({ length: 16 }, () => perf - 20 + Math.round(Math.random() * 40)),
+        thermalZones: [
+          { name: "CPUZ", celsius: 55 + Math.round(Math.random() * 15) },
+          { name: "BATZ", celsius: 31 },
+          { name: "CHGZ", celsius: 44 },
+        ],
+        batteryPercent: 87,
+        onAc: false,
+        powerPlan: "Balanced",
+      } as T;
+    }
     default:
       throw new Error(`mock: unknown command ${command}`);
   }

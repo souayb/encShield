@@ -52,6 +52,7 @@ const READ_ONLY_COMMANDS = new Set([
   "delete_quarantined",
   // Recording packets needs an admin prompt, which only the desktop app can show.
   "run_privacy_capture",
+  "uninstall_app",
 ]);
 
 type Args = Record<string, unknown>;
@@ -404,6 +405,10 @@ const HANDLERS: Record<string, Handler> = {
     note: "Capturing needs an administrator prompt, so it only runs in the desktop app.",
   }),
   investigate_program: investigate,
+  // Read-only probes shared with the app (core/src/pro.rs); the UI normalizes their arrays.
+  list_installed_apps: async () => JSON.parse(await runScript(script("../core/scripts/installed-apps.ps1"))),
+  list_drivers: async () => JSON.parse(await runScript(script("../core/scripts/drivers.ps1"))),
+  get_power_info: async () => JSON.parse(await runScript(script("../core/scripts/power.ps1"))),
   scan_directory: async (args) => buildTree(String(args.path), 0, Number(args.maxDepth ?? 3)),
   scan_cleaner_candidates: cleanerCandidates,
   list_quarantine: async () => [],

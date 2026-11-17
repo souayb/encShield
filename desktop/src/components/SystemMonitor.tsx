@@ -2,10 +2,19 @@ import { useEffect, useMemo, useState } from "react";
 import { confirmAction, getSystemSnapshot, killProcess, openExternal, ProcessSnapshot, SystemSnapshot } from "../lib/tauri";
 import InvestigatePanel from "./InvestigatePanel";
 import SearchField, { SearchEmptyNotice } from "./SearchField";
+import LineChart from "./LineChart";
 import { matchesSearch, searchExcludesEveryEntry, searchOnlineUrl } from "../lib/search";
 import { errorMessage, formatBytes, formatDuration } from "../lib/format";
 
 const REFRESH_INTERVAL_MS = 2000;
+/** Three minutes of samples on the graphs. */
+const HISTORY = 90;
+
+interface Sample {
+  cpu: number;
+  memory: number;
+  cores: number[];
+}
 
 type SortKey = "memory" | "cpu" | "name";
 
@@ -16,6 +25,8 @@ export default function SystemMonitor({ active }: { active: boolean }) {
   const [filter, setFilter] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("memory");
   const [investigating, setInvestigating] = useState<string | null>(null);
+  // shortcut: history only grows while this tab is on screen; sample in the background if gaps bother anyone.
+  const [history, setHistory] = useState<Sample[]>([]);
 
   useEffect(() => {
     // No point sampling while the tab is hidden.
@@ -28,6 +39,8 @@ export default function SystemMonitor({ active }: { active: boolean }) {
         if (!cancelled) {
           setSnapshot(next);
           setError(null);
+          const sample = { cpu: next.cpuUsagePercent, memory: next.usedMemoryBytes, cores: next.perCoreUsagePercent };
+          setHistory((h) => [...h.slice(-(HISTORY - 1)), sample]);
         }
       } catch (e) {
         if (!cancelled) setError(errorMessage(e));
@@ -99,12 +112,60 @@ export default function SystemMonitor({ active }: { active: boolean }) {
         <Stat label="Processes" value={String(snapshot.processCount)} sub={`${coreCount} logical cores`} />
       </div>
 
+      <div className="chart-pair">
+        <section className="card">
+          <div className="card-header">
+            <h2>CPU utilization</h2>
+            <span className="muted small">last {(HISTORY * REFRESH_INTERVAL_MS) / 60000} min · 0–100%</span>
+          </div>
+          <LineChart
+            label="CPU utilization"
+            values={history.map((h) => h.cpu)}
+            max={100}
+            capacity={HISTORY}
+            intervalMs={REFRESH_INTERVAL_MS}
+            format={(v) => `${v.toFixed(1)}%`}
+          />
+        </section>
+        <section className="card">
+          <div className="card-header">
+            <h2>Memory in use</h2>
+            <span className="muted small">of {formatBytes(snapshot.totalMemoryBytes)}</span>
+          </div>
+          <LineChart
+            label="Memory in use"
+            values={history.map((h) => h.memory)}
+            max={snapshot.totalMemoryBytes}
+            capacity={HISTORY}
+            intervalMs={REFRESH_INTERVAL_MS}
+            format={formatBytes}
+            color="#a78bfa"
+          />
+        </section>
+      </div>
+
       <section className="card">
-        <h2>CPU cores</h2>
-        <div className="core-bars">
+        <div className="card-header">
+          <h2>Utilization by logical processor</h2>
+          <span className="muted small">{coreCount} logical processors</span>
+        </div>
+        <div className="core-grid">
           {snapshot.perCoreUsagePercent.map((usage, i) => (
-            <div key={i} className="core-bar" title={`Core ${i}: ${usage.toFixed(1)}%`}>
-              <div className="core-bar-fill" style={{ height: `${usage}%` }} />
+            <div key={i} className="core-tile">
+              <div className="core-tile-head">
+                <span>CPU {i}</span>
+                <span className="muted">{usage.toFixed(0)}%</span>
+              </div>
+              <LineChart
+                label={`CPU ${i}`}
+                values={history.map((h) => h.cores[i] ?? 0)}
+                max={100}
+                capacity={HISTORY}
+                intervalMs={REFRESH_INTERVAL_MS}
+                format={(v) => `${v.toFixed(0)}%`}
+                height={44}
+                compact
+              />
             </div>
           ))}
         </div>

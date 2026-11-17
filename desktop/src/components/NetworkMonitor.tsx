@@ -1,62 +1,42 @@
-import { useEffect, useMemo, useState } from "react";
-import { getNetworkSnapshot, ListenerView, NetworkSnapshot, Severity } from "../lib/tauri";
-import { buildGraph, FlowEntry, FlowGraph, maxSeverity, mergeSnapshot } from "../lib/network";
-import { errorMessage } from "../lib/format";
+import { useMemo, useState } from "react";
+import { confirmAction, ListenerView, Severity } from "../lib/tauri";
+import { buildGraph, FlowEntry, FlowGraph, maxSeverity } from "../lib/network";
+import { NetAlert, recorder, useRecorder } from "../lib/recorder";
 import InvestigatePanel from "./InvestigatePanel";
 import SearchField, { SearchEmptyNotice } from "./SearchField";
 import { matchesSearch, searchExcludesEveryEntry } from "../lib/search";
 
-const POLL_INTERVAL_MS = 3000;
-
 type Selection = { kind: "app" | "host"; id: string } | null;
 
-export default function NetworkMonitor({ active }: { active: boolean }) {
-  const [flows, setFlows] = useState<Map<string, FlowEntry>>(new Map());
-  const [latest, setLatest] = useState<NetworkSnapshot | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [paused, setPaused] = useState(false);
+const RANGES = [
+  { id: "session", label: "This session" },
+  { id: "day", label: "Last 24 h", ms: 24 * 3600_000 },
+  { id: "week", label: "Last 7 days", ms: 7 * 24 * 3600_000 },
+  { id: "all", label: "All history" },
+] as const;
+type Range = (typeof RANGES)[number]["id"];
+
+export default function NetworkMonitor() {
+  const { flows, latest, error, paused, alerts, sessionStart, historyStart } = useRecorder();
+  const [range, setRange] = useState<Range>("session");
   const [includeLocal, setIncludeLocal] = useState(false);
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [liveOnly, setLiveOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [selection, setSelection] = useState<Selection>(null);
-  const [sessionStart, setSessionStart] = useState(() => Date.now());
   const [investigating, setInvestigating] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!active || paused) return;
-    let cancelled = false;
-
-    async function poll() {
-      try {
-        const snapshot = await getNetworkSnapshot();
-        if (cancelled) return;
-        setLatest(snapshot);
-        setError(snapshot.error);
-        setFlows((prev) => mergeSnapshot(prev, snapshot.connections, snapshot.capturedAtMs));
-      } catch (e) {
-        if (!cancelled) setError(errorMessage(e));
-      }
-    }
-
-    poll();
-    const interval = setInterval(poll, POLL_INTERVAL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [active, paused]);
 
   // Checkbox filters first, then the search, so the page can tell "the search hid everything" apart from "nothing recorded".
   const scoped = useMemo(
     () =>
       [...flows.values()].filter((f) => {
+        if (f.lastSeen < rangeStart(range, sessionStart)) return false;
         if (!includeLocal && f.scope !== "public") return false;
         if (flaggedOnly && maxSeverity(f.flags.values()) === null) return false;
         if (liveOnly && f.liveCount === 0) return false;
         return true;
       }),
-    [flows, includeLocal, flaggedOnly, liveOnly],
+    [flows, range, sessionStart, includeLocal, flaggedOnly, liveOnly],
   );
 
   const visible = useMemo(
@@ -93,10 +73,16 @@ export default function NetworkMonitor({ active }: { active: boolean }) {
     setSelection((prev) => (prev && next && prev.kind === next.kind && prev.id === next.id ? null : next));
   }
 
-  function clearSession() {
-    setFlows(new Map());
+  async function clearHistory() {
+    if (!(await confirmAction("Delete all recorded network history on this PC? Alerts are kept.", "Clear history"))) return;
+    recorder.clearHistory();
     setSelection(null);
-    setSessionStart(Date.now());
+  }
+
+  function showAlert(a: NetAlert) {
+    setSearch(a.app);
+    setSelection({ kind: "app", id: a.app });
+    setRange("all");
   }
 
   if (latest && !latest.supported) {
@@ -114,15 +100,24 @@ export default function NetworkMonitor({ active }: { active: boolean }) {
         <div>
           <h1>Network</h1>
           <p className="muted">
-            Which app is talking to which server. Recorded since {new Date(sessionStart).toLocaleTimeString()}, sampled every{" "}
-            {POLL_INTERVAL_MS / 1000}s{latest ? ` · ${latest.dnsNamesKnown} DNS names learned` : ""}.
+            Which app is talking to which server. Recording in the background on every tab, sampled every 3s; history kept 30 days
+            (since {new Date(historyStart).toLocaleString()}){latest ? ` · ${latest.dnsNamesKnown} DNS names learned` : ""}.
           </p>
         </div>
         <div className="button-row">
-          <button onClick={() => setPaused((p) => !p)}>{paused ? "Resume" : "Pause"}</button>
-          <button onClick={clearSession}>Clear session</button>
+          <select value={range} onChange={(e) => setRange(e.target.value as Range)} aria-label="Time range">
+            {RANGES.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+          <button onClick={() => recorder.setPaused(!paused)}>{paused ? "Resume" : "Pause"}</button>
+          <button onClick={clearHistory}>Clear history</button>
         </div>
       </header>
+
+      <AlertsCard alerts={alerts} onShow={showAlert} onInvestigate={setInvestigating} />
 
       {error && <div className="error">{error}</div>}
 
@@ -283,7 +278,75 @@ function formatSeen(f: FlowEntry): string {
   const seconds = Math.round((Date.now() - f.lastSeen) / 1000);
   if (seconds < 60) return `${seconds}s ago`;
   if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`;
-  return new Date(f.lastSeen).toLocaleTimeString();
+  if (seconds < 24 * 3600) return new Date(f.lastSeen).toLocaleTimeString();
+  return new Date(f.lastSeen).toLocaleString();
+}
+
+function rangeStart(range: Range, sessionStart: number): number {
+  if (range === "session") return sessionStart;
+  const r = RANGES.find((x) => x.id === range);
+  return r && "ms" in r ? Date.now() - r.ms : 0;
+}
+
+const ALERT_LABEL: Record<Severity, string> = { high: "High risk", medium: "Worth a look", info: "New" };
+
+function AlertsCard({ alerts, onShow, onInvestigate }: { alerts: NetAlert[]; onShow: (a: NetAlert) => void; onInvestigate: (path: string) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const [permission, setPermission] = useState(() => ("Notification" in window ? Notification.permission : "unsupported"));
+  if (alerts.length === 0) return null;
+  const unread = alerts.filter((a) => !a.read).length;
+  const shown = expanded ? alerts : alerts.slice(0, 5);
+
+  return (
+    <section className={`card ${unread ? "stat-alert" : ""}`}>
+      <div className="card-header wrap">
+        <h2>
+          Alerts {unread > 0 && <span className="badge sev-high">{unread} new</span>}
+        </h2>
+        <div className="button-row">
+          {permission === "default" && (
+            <button className="link" onClick={() => Notification.requestPermission().then(setPermission)}>
+              Enable desktop notifications
+            </button>
+          )}
+          {unread > 0 && (
+            <button className="link" onClick={recorder.markAllRead}>
+              Mark all read
+            </button>
+          )}
+          <button className="link" onClick={recorder.clearAlerts}>
+            Clear alerts
+          </button>
+        </div>
+      </div>
+      <ul className="alert-list">
+        {shown.map((a) => (
+          <li key={a.id} className={a.read ? "dimmed" : ""}>
+            <span className={`badge sev-${a.severity}`}>{ALERT_LABEL[a.severity]}</span>
+            <span className="muted small nowrap">{new Date(a.at).toLocaleString()}</span>
+            <span className="alert-text">
+              <strong>{a.app}</strong> → {a.host}: {a.message}
+            </span>
+            <span className="alert-actions">
+              <button className="link" onClick={() => onShow(a)}>
+                Show
+              </button>
+              {a.exePath && (
+                <button className="link" onClick={() => onInvestigate(a.exePath!)}>
+                  Investigate
+                </button>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {alerts.length > 5 && (
+        <button className="link" onClick={() => setExpanded((v) => !v)}>
+          {expanded ? "Show fewer" : `Show all ${alerts.length}`}
+        </button>
+      )}
+    </section>
+  );
 }
 
 const ROW = 30;

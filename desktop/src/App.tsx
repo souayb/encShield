@@ -6,11 +6,19 @@ import Privacy from "./components/Privacy";
 import DiskAnalyzer from "./components/DiskAnalyzer";
 import Cleaner from "./components/Cleaner";
 import StartupApps from "./components/StartupApps";
+import InstalledApps from "./components/InstalledApps";
+import Drivers from "./components/Drivers";
+import PowerFreq from "./components/PowerFreq";
+import Benchmarks from "./components/Benchmarks";
+import FlightRecorder from "./components/FlightRecorder";
+import { useFlightRecorder } from "./lib/flight";
+import { formatClock } from "./lib/format";
 import { DataSource, dataSource, setBrowserDataSource } from "./lib/tauri";
+import { NetAlert, startRecorder, useRecorder } from "./lib/recorder";
 
-type Tab = "monitor" | "security" | "network" | "privacy" | "disk" | "cleaner" | "startup";
+type Tab = "monitor" | "security" | "network" | "privacy" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight";
 
-const TABS: { id: Tab; label: string; icon: string }[] = [
+const TABS: { id: Tab; label: string; icon: string; pro?: boolean }[] = [
   { id: "monitor", label: "System Monitor", icon: "◔" },
   { id: "security", label: "Security", icon: "⛨" },
   { id: "network", label: "Network", icon: "⇄" },
@@ -18,6 +26,11 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "disk", label: "Disk Analyzer", icon: "▤" },
   { id: "cleaner", label: "Cleaner", icon: "✧" },
   { id: "startup", label: "Startup Apps", icon: "⏻" },
+  { id: "apps", label: "Installed Apps", icon: "▦", pro: true },
+  { id: "drivers", label: "Drivers", icon: "⚙", pro: true },
+  { id: "power", label: "Power & Freq", icon: "ϟ", pro: true },
+  { id: "bench", label: "Benchmarks", icon: "◷", pro: true },
+  { id: "flight", label: "Flight Recorder", icon: "◉", pro: true },
 ];
 
 export default function App() {
@@ -25,6 +38,11 @@ export default function App() {
   // Tabs stay mounted once opened so switching back doesn't redo a slow scan
   // (security probe, cleaner scan) or lose a disk tree the user was browsing.
   const [visited, setVisited] = useState<Set<Tab>>(new Set(["monitor"]));
+  const { alerts } = useRecorder();
+  const unread = alerts.filter((a) => !a.read).length;
+  const { recording } = useFlightRecorder();
+
+  useEffect(startRecorder, []);
 
   function open(next: Tab) {
     setTab(next);
@@ -38,14 +56,29 @@ export default function App() {
           <span className="brand-mark">⛨</span>
           <span>Desktop Analyser</span>
         </div>
-        {TABS.map((t) => (
+        {TABS.map((t, i) => [
+          t.pro && !TABS[i - 1]?.pro && (
+            <div key="pro" className="nav-section">
+              Pro
+            </div>
+          ),
           <button key={t.id} className={t.id === tab ? "nav-item active" : "nav-item"} onClick={() => open(t.id)}>
             <span className="nav-icon" aria-hidden>
               {t.icon}
             </span>
             {t.label}
+            {t.id === "network" && unread > 0 && (
+              <span className="nav-count" aria-label={`${unread} new alerts`}>
+                {unread}
+              </span>
+            )}
+          </button>,
+        ])}
+        {recording && (
+          <button className="rec-indicator" onClick={() => open("flight")} title="Flight Recorder is recording; click to open it">
+            <span className="rec-dot" aria-hidden /> Recording {formatClock(Math.round((recording.end - recording.start) / 1000))}
           </button>
-        ))}
+        )}
         <SourceBadge />
       </nav>
       <main>
@@ -53,14 +86,55 @@ export default function App() {
           <section key={t.id} hidden={t.id !== tab} className="view">
             {t.id === "monitor" && <SystemMonitor active={tab === "monitor"} />}
             {t.id === "security" && <SecurityCenter />}
-            {t.id === "network" && <NetworkMonitor active={tab === "network"} />}
+            {t.id === "network" && <NetworkMonitor />}
             {t.id === "privacy" && <Privacy />}
             {t.id === "disk" && <DiskAnalyzer />}
             {t.id === "cleaner" && <Cleaner />}
             {t.id === "startup" && <StartupApps />}
+            {t.id === "apps" && <InstalledApps />}
+            {t.id === "drivers" && <Drivers />}
+            {t.id === "power" && <PowerFreq active={tab === "power"} />}
+            {t.id === "bench" && <Benchmarks />}
+            {t.id === "flight" && <FlightRecorder />}
           </section>
         ))}
       </main>
+      <AlertToasts alerts={alerts} onOpen={() => open("network")} />
+    </div>
+  );
+}
+
+const TOAST_MS = 10_000;
+
+/** Pops medium/high alerts that arrive while the app is open, on any tab. */
+function AlertToasts({ alerts, onOpen }: { alerts: NetAlert[]; onOpen: () => void }) {
+  const [since] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
+  const shown = alerts.filter((a) => a.severity !== "info" && !a.read && a.at > since && now - a.at < TOAST_MS && !dismissed.has(a.id)).slice(0, 3);
+
+  useEffect(() => {
+    if (shown.length === 0) return;
+    const t = window.setTimeout(() => setNow(Date.now()), 1000);
+    return () => window.clearTimeout(t);
+  });
+
+  if (shown.length === 0) return null;
+  return (
+    <div className="toast-stack" role="status" aria-live="polite">
+      {shown.map((a) => (
+        <button
+          key={a.id}
+          className={`toast sev-${a.severity}`}
+          onClick={() => {
+            setDismissed((d) => new Set(d).add(a.id));
+            onOpen();
+          }}
+        >
+          <strong>{a.app}</strong> → {a.host}
+          <div className="muted small">{a.message}</div>
+        </button>
+      ))}
     </div>
   );
 }

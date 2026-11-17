@@ -4,6 +4,7 @@ pub mod fs_utils;
 pub mod network;
 pub mod powershell;
 pub mod privacy;
+pub mod pro;
 pub mod security;
 pub mod startup;
 pub mod system_monitor;
