@@ -106,8 +106,8 @@ function download(name: string, text: string) {
 }
 
 /** A running log, built from recorded connections, of what an internet provider could log about this PC. */
-export default function IspHistory() {
-  const { flows, historyStart, latest } = useRecorder();
+export default function IspHistory({ active }: { active: boolean }) {
+  const { flows, historyStart, latest } = useRecorder(undefined, active);
   const [rangeIndex, setRangeIndex] = useState(0);
   const [search, setSearch] = useState("");
 

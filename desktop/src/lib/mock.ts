@@ -142,6 +142,18 @@ const NET_FLOWS: [string, string, SignatureInfo | null, string, number, string[]
   ["msedge.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", signed("Microsoft Corporation"), "142.250.185.78", 443, ["www.youtube.com"], "public", [], 0.6],
   ["msedge.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", signed("Microsoft Corporation"), "151.101.1.69", 443, ["stackoverflow.com"], "public", [], 0.5],
   ["Teams.exe", "C:\\Users\\me\\AppData\\Local\\Microsoft\\Teams\\ms-teams.exe", signed("Microsoft Corporation"), "52.113.194.132", 443, ["teams.microsoft.com"], "public", [], 1],
+  // DNS-name findings (src/lib/domains.ts) and the watchlist act on these.
+  ["svchost32.exe", "C:\\Users\\me\\AppData\\Roaming\\svchost32.exe", { status: "NotSigned", signer: null }, "94.130.12.27", 3333, ["pool.supportxmr.com"], "public",
+    [
+      { code: "unsigned", severity: "medium", message: "Executable is not digitally signed" },
+      { code: "suspicious-location", severity: "high", message: "Running from a user-writable folder (appdata\\roaming)" },
+    ],
+    1,
+  ],
+  ["sync-agent.exe", "C:\\Program Files\\SyncAgent\\sync-agent.exe", signed("Sync Agent Ltd"), "185.199.110.10", 443, ["jj-files.duckdns.org"], "public", [], 1],
+  ["sync-agent.exe", "C:\\Program Files\\SyncAgent\\sync-agent.exe", signed("Sync Agent Ltd"), "104.20.208.21", 443, ["pastebin.com"], "public", [], 1],
+  ["helper.exe", "C:\\ProgramData\\helper\\helper.exe", signed("Helper Software"), "45.9.148.114", 443, ["kq7vx2mzr9tbw.top"], "public", [], 1],
+  ["msedge.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", signed("Microsoft Corporation"), "66.254.114.41", 443, ["www.adultvideo-example.xxx"], "public", [], 1],
   ["Teams.exe", "C:\\Users\\me\\AppData\\Local\\Microsoft\\Teams\\ms-teams.exe", signed("Microsoft Corporation"), "52.114.128.10", 3478, ["worldaz.relay.teams.microsoft.com"], "public", [], 0.7],
   ["OneDrive.exe", "C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe", signed("Microsoft Corporation"), "13.107.42.12", 443, ["my.microsoftpersonalcontent.com"], "public", [], 0.8],
   ["Code.exe", "C:\\Users\\me\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe", signed("Microsoft Corporation"), "140.82.112.21", 443, ["api.github.com"], "public", [], 0.7],

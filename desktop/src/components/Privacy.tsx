@@ -19,7 +19,7 @@ const LEVEL_BADGE: Record<PrivacyFinding["level"], string> = {
   good: "pass",
 };
 
-export default function Privacy() {
+export default function Privacy({ active }: { active: boolean }) {
   const [info, setInfo] = useState<PrivacyInfo | null>(null);
   const [seconds, setSeconds] = useState(30);
   const [running, setRunning] = useState(false);
@@ -106,7 +106,7 @@ export default function Privacy() {
       </section>
 
       {report && <Results report={report} />}
-      <IspHistory />
+      <IspHistory active={active} />
     </div>
   );
 }

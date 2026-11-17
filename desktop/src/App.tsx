@@ -38,7 +38,7 @@ export default function App() {
   // Tabs stay mounted once opened so switching back doesn't redo a slow scan
   // (security probe, cleaner scan) or lose a disk tree the user was browsing.
   const [visited, setVisited] = useState<Set<Tab>>(new Set(["monitor"]));
-  const { alerts } = useRecorder();
+  const alerts = useRecorder((s) => s.alerts);
   const unread = alerts.filter((a) => !a.read).length;
   const { recording } = useFlightRecorder();
 
@@ -54,7 +54,7 @@ export default function App() {
       <nav className="sidebar">
         <div className="brand">
           <span className="brand-mark">⛨</span>
-          <span>Desktop Analyser</span>
+          <span className="nav-label">Desktop Analyser</span>
         </div>
         {TABS.map((t, i) => [
           t.pro && !TABS[i - 1]?.pro && (
@@ -62,11 +62,11 @@ export default function App() {
               Pro
             </div>
           ),
-          <button key={t.id} className={t.id === tab ? "nav-item active" : "nav-item"} onClick={() => open(t.id)}>
+          <button key={t.id} className={t.id === tab ? "nav-item active" : "nav-item"} onClick={() => open(t.id)} title={t.label}>
             <span className="nav-icon" aria-hidden>
               {t.icon}
             </span>
-            {t.label}
+            <span className="nav-label">{t.label}</span>
             {t.id === "network" && unread > 0 && (
               <span className="nav-count" aria-label={`${unread} new alerts`}>
                 {unread}
@@ -86,8 +86,8 @@ export default function App() {
           <section key={t.id} hidden={t.id !== tab} className="view">
             {t.id === "monitor" && <SystemMonitor active={tab === "monitor"} />}
             {t.id === "security" && <SecurityCenter />}
-            {t.id === "network" && <NetworkMonitor />}
-            {t.id === "privacy" && <Privacy />}
+            {t.id === "network" && <NetworkMonitor active={tab === "network"} />}
+            {t.id === "privacy" && <Privacy active={tab === "privacy"} />}
             {t.id === "disk" && <DiskAnalyzer />}
             {t.id === "cleaner" && <Cleaner />}
             {t.id === "startup" && <StartupApps />}
@@ -115,7 +115,9 @@ function AlertToasts({ alerts, onOpen }: { alerts: NetAlert[]; onOpen: () => voi
 
   useEffect(() => {
     if (shown.length === 0) return;
-    const t = window.setTimeout(() => setNow(Date.now()), 1000);
+    // Wake once, when the oldest toast expires, instead of re-rendering every second.
+    const expires = Math.min(...shown.map((a) => a.at + TOAST_MS));
+    const t = window.setTimeout(() => setNow(Date.now()), Math.max(0, expires - Date.now()) + 50);
     return () => window.clearTimeout(t);
   });
 

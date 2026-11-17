@@ -1,7 +1,8 @@
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 import { getNetworkSnapshot, NetFlag, NetworkSnapshot, Severity } from "./tauri";
 import { FlowEntry, mergeSnapshot } from "./network";
 import { errorMessage } from "./format";
+import { domainFindings, EMPTY_WATCHLIST, Watchlist } from "./domains";
 
 // Records network flows in the background, whichever tab is open, so history
 // survives restarts and alerts fire even when nobody is looking at Network.
@@ -10,6 +11,7 @@ import { errorMessage } from "./format";
 const POLL_MS = 3000;
 const HISTORY_KEY = "desktop-analyser:network-history";
 const ALERTS_KEY = "desktop-analyser:network-alerts";
+const WATCHLIST_KEY = "desktop-analyser:watchlist";
 const KEEP_MS = 30 * 24 * 3600_000;
 // shortcut: localStorage caps history at ~5 MB; move to IndexedDB if 5000 flows ever proves too few.
 const MAX_FLOWS = 5000;
@@ -41,6 +43,7 @@ export interface RecorderState {
   historyStart: number;
   sessionStart: number;
   paused: boolean;
+  watchlist: Watchlist;
 }
 
 type StoredFlow = Omit<FlowEntry, "pids" | "hostNames" | "addresses" | "flags"> & {
@@ -108,7 +111,10 @@ export function detectAlerts(prev: Map<string, FlowEntry>, next: Map<string, Flo
     if (f.lastSeen !== now) continue;
     const before = prev.get(f.key);
     for (const flag of f.flags.values()) {
-      if (flag.severity === "info" || before?.flags.has(flag.code) || recent(f.app, flag.code)) continue;
+      // Watchlist hits alert whenever seen live (once a day per app and rule): turning a rule on
+      // labels past connections at once, so "new on this flow" would never fire for them.
+      const alreadyKnown = before?.flags.has(flag.code) && !flag.code.startsWith("watch:");
+      if (flag.severity === "info" || alreadyKnown || recent(f.app, flag.code)) continue;
       out.push(make(f, flag.severity, flag.code, flag.message));
     }
     if (!knownApps.has(f.app) && f.scope === "public" && now - historyStart >= BASELINE_MS && !recent(f.app, "new-app")) {
@@ -116,6 +122,15 @@ export function detectAlerts(prev: Map<string, FlowEntry>, next: Map<string, Flo
     }
   }
   return out;
+}
+
+const DOMAIN_CODES = new Set(["mining-pool", "dynamic-dns", "tunnel", "paste-site", "generated-domain", "abused-tld"]);
+
+/** Recomputes the DNS-name findings (and watchlist matches) of one flow from its current names. */
+function withDomainFlags(f: FlowEntry, watchlist: Watchlist): FlowEntry {
+  const flags = new Map([...f.flags].filter(([code]) => !DOMAIN_CODES.has(code) && !code.startsWith("watch:")));
+  for (const finding of domainFindings(f.app, f.hostNames, watchlist)) flags.set(finding.code, finding);
+  return { ...f, flags };
 }
 
 const loaded = loadFlows();
@@ -127,6 +142,7 @@ let state: RecorderState = {
   historyStart: loaded.historyStart,
   sessionStart: Date.now(),
   paused: false,
+  watchlist: { ...EMPTY_WATCHLIST, ...read<Watchlist>(WATCHLIST_KEY) },
 };
 const listeners = new Set<() => void>();
 let lastSave = 0;
@@ -141,7 +157,13 @@ function save(force = false) {
   const now = Date.now();
   if (!force && now - lastSave < SAVE_EVERY_MS) return;
   lastSave = now;
-  const flows: StoredFlow[] = prune(state.flows, now).map((f) => ({
+  // Serialising the history can take tens of ms: do routine saves when the UI is idle, exits right away.
+  if (force || !("requestIdleCallback" in window)) write();
+  else window.requestIdleCallback(write, { timeout: 5000 });
+}
+
+function write() {
+  const flows: StoredFlow[] = prune(state.flows, Date.now()).map((f) => ({
     ...f,
     pids: [...f.pids],
     hostNames: [...f.hostNames],
@@ -176,6 +198,7 @@ async function poll() {
       return;
     }
     const flows = mergeSnapshot(state.flows, snapshot.connections, snapshot.capturedAtMs);
+    for (const [key, f] of flows) if (f.lastSeen === snapshot.capturedAtMs) flows.set(key, withDomainFlags(f, state.watchlist));
     const fresh = detectAlerts(state.flows, flows, state.alerts, state.historyStart, snapshot.capturedAtMs);
     set({ flows, latest: snapshot, error: snapshot.error, alerts: fresh.length ? [...fresh, ...state.alerts].slice(0, MAX_ALERTS) : state.alerts });
     if (fresh.length) {
@@ -206,6 +229,17 @@ export const recorder = {
     set({ alerts: state.alerts.map((a) => (a.read ? a : { ...a, read: true })) });
     save(true);
   },
+  /** Saves the watchlist. Past connections are re-labelled now; live ones on the next poll, which also alerts. */
+  setWatchlist: (watchlist: Watchlist) => {
+    const flows = new Map(state.flows);
+    for (const [key, f] of flows) if (f.liveCount === 0) flows.set(key, withDomainFlags(f, watchlist));
+    set({ watchlist, flows });
+    try {
+      localStorage.setItem(WATCHLIST_KEY, JSON.stringify(watchlist));
+    } catch {
+      // Kept for this session only.
+    }
+  },
   clearAlerts: () => {
     set({ alerts: [] });
     save(true);
@@ -215,12 +249,22 @@ export const recorder = {
 /** Current state outside React (the flight recorder samples it). */
 export const getRecorderState = (): RecorderState => state;
 
-export function useRecorder(): RecorderState {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => state,
-  );
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+};
+
+/**
+ * Subscribes to part of the recorder. `select` must return something already in
+ * the state (or a primitive) so unrelated polls don't re-render. While `active`
+ * is false the component keeps its last value and skips re-rendering on polls.
+ */
+export function useRecorder<T = RecorderState>(select: (s: RecorderState) => T = (s) => s as T, active = true): T {
+  const last = useRef<{ value: T } | null>(null);
+  return useSyncExternalStore(subscribe, () => {
+    if (active || last.current === null) last.current = { value: select(state) };
+    return last.current.value;
+  });
 }
