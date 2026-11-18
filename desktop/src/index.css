@@ -1524,10 +1524,9 @@ tr.selected td {
 .provider-choice {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
+  max-width: 420px;
   margin-bottom: 14px;
-}
-
-.provider-choice label.check {
-  align-items: flex-start;
+  font-size: 12px;
+  color: var(--muted);
 }

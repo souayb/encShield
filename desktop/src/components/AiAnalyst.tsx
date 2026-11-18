@@ -172,16 +172,17 @@ export default function AiAnalyst({ active }: { active: boolean }) {
           <h2>Connection</h2>
           <span className={`badge ${configured ? "pass" : "sev-info"}`}>{configured ? `Ready · ${PROVIDER_LABEL[settings.provider]} · ${settings.model || "default model"}` : "Not set up"}</span>
         </div>
-        <div className="provider-choice" role="radiogroup" aria-label="How to run the analysis">
-          {PROVIDERS.map((p) => (
-            <label key={p.id} className="check">
-              <input type="radio" name="ai-provider" checked={draft.provider === p.id} onChange={() => chooseProvider(p.id)} />
-              <span>
-                <strong>{p.label}</strong> <span className="muted small">— {p.detail}</span>
-              </span>
-            </label>
-          ))}
-        </div>
+        <label className="provider-choice">
+          Provider
+          <select value={draft.provider} onChange={(e) => chooseProvider(e.target.value as Provider)}>
+            {PROVIDERS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+          <span className="muted small">{PROVIDERS.find((p) => p.id === draft.provider)?.detail}</span>
+        </label>
         <div className="form-grid">
           {draft.provider === "openai" && (
             <label>
