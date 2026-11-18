@@ -24,6 +24,7 @@ import type {
 import { list, runHidden, runScript, script } from "./powershell";
 import { forwardRequest, ProxyRequest } from "./aiProxy";
 import { ClaudeCodeRequest, runClaudeCode } from "./claudeCode";
+import { CodexRequest, runCodex } from "./codexCli";
 import {
   classifyIp,
   commandReferences,
@@ -411,6 +412,8 @@ const HANDLERS: Record<string, Handler> = {
   ai_http: async (args) => forwardRequest(args.request as ProxyRequest),
   // AI Analyst through the Claude Code CLI on this PC (the user's own Claude plan).
   ai_claude_code: async (args) => runClaudeCode(args.request as ClaudeCodeRequest),
+  // ... or the OpenAI Codex CLI (the user's ChatGPT plan).
+  ai_codex: async (args) => runCodex(args.request as CodexRequest),
   // Read-only probes shared with the app (core/src/pro.rs); the UI normalizes their arrays.
   list_installed_apps: async () => JSON.parse(await runScript(script("../core/scripts/installed-apps.ps1"))),
   list_drivers: async () => JSON.parse(await runScript(script("../core/scripts/drivers.ps1"))),

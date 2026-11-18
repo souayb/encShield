@@ -536,3 +536,15 @@ export interface ClaudeCodeResult {
 export function aiClaudeCode(request: ClaudeCodeRequest): Promise<ClaudeCodeResult> {
   return call("ai_claude_code", { request });
 }
+
+export interface CodexRequest {
+  /** Empty: Codex's configured default model. */
+  model: string;
+  prompt: string;
+  jsonSchema: string;
+}
+
+/** Runs one review with the OpenAI Codex CLI installed on this PC (the app or the dev server starts it). */
+export function aiCodex(request: CodexRequest): Promise<ClaudeCodeResult> {
+  return call("ai_codex", { request });
+}

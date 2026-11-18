@@ -21,7 +21,12 @@ const DROP_REQUEST = new Set(["host", "origin", "referer", "content-length", "co
 const DROP_RESPONSE = new Set(["content-encoding", "content-length", "transfer-encoding", "connection"]);
 const TIMEOUT_MS = 600_000;
 
-/** Only Anthropic-style API calls: GET/POST, https (or http on this PC), a /v1/ path. */
+/** Model API paths only: Anthropic or OpenAI-compatible (`/v1/...`, `.../chat/completions`, `.../models`). */
+export function isModelApiPath(pathname: string): boolean {
+  return pathname.includes("/v1/") || /\/chat\/completions$/.test(pathname) || /\/models(\/[^/]+)?$/.test(pathname);
+}
+
+/** Only model API calls: GET/POST, https (or http on this PC), a model API path. */
 export function validateProxyRequest(r: ProxyRequest): void {
   if (r.method !== "GET" && r.method !== "POST") throw new Error("Only GET and POST are forwarded");
   let url: URL;
@@ -33,7 +38,7 @@ export function validateProxyRequest(r: ProxyRequest): void {
   if (url.username || url.password) throw new Error("API URLs can't contain credentials");
   const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
   if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) throw new Error("Only https API URLs (or http on this PC) are allowed");
-  if (!url.pathname.includes("/v1/")) throw new Error("Only Anthropic API paths (/v1/...) are forwarded");
+  if (!isModelApiPath(url.pathname)) throw new Error("Only model API paths (/v1/..., /chat/completions, /models) are forwarded");
 }
 
 export async function forwardRequest(r: ProxyRequest): Promise<ProxyResponse> {

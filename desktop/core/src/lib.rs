@@ -2,6 +2,7 @@ pub mod advanced;
 pub mod ai_proxy;
 pub mod claude_code;
 pub mod cleaner;
+pub mod codex_cli;
 pub mod disk_analyzer;
 pub mod fs_utils;
 pub mod network;

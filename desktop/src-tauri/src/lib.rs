@@ -26,6 +26,7 @@ pub fn run() {
             commands::advanced::get_power_info,
             commands::ai::ai_http,
             commands::ai::ai_claude_code,
+            commands::ai::ai_codex,
             commands::threat::investigate_program,
             commands::threat::stop_program,
             commands::threat::defender_scan,

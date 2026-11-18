@@ -1,6 +1,6 @@
 //! Sends the AI Analyst's API requests from the app process instead of its web view,
 //! so they carry no browser Origin: some Anthropic organizations refuse browser (CORS)
-//! requests. Only Anthropic-style API calls are forwarded (see `validate`); the Node
+//! requests. Only model API calls are forwarded (see `validate`); the Node
 //! counterpart for the browser preview is live/aiProxy.ts, with the same rules.
 
 use std::time::Duration;
@@ -57,10 +57,22 @@ pub fn validate(req: &ProxyRequest) -> Result<(), String> {
         }
     }
     let path = path.split(['?', '#']).next().unwrap_or("");
-    if !path.contains("/v1/") {
-        return Err("Only Anthropic API paths (/v1/...) are forwarded".into());
+    if !is_model_api_path(path) {
+        return Err("Only model API paths (/v1/..., /chat/completions, /models) are forwarded".into());
     }
     Ok(())
+}
+
+/// Anthropic or OpenAI-compatible model API paths: `/v1/...`, `.../chat/completions`, `.../models[/id]`.
+pub fn is_model_api_path(path: &str) -> bool {
+    if path.contains("/v1/") || path.ends_with("/chat/completions") || path.ends_with("/models") {
+        return true;
+    }
+    // .../models/<id>
+    match path.rsplit_once('/') {
+        Some((head, id)) => !id.is_empty() && head.ends_with("/models"),
+        None => false,
+    }
 }
 
 /// Blocking: call from a worker thread (the Tauri command uses `spawn_blocking`).
@@ -115,5 +127,12 @@ mod tests {
         assert!(validate(&req("GET", "https://intranet.example/admin")).is_err(), "not an API path");
         assert!(validate(&req("GET", "https://example.com/x?next=/v1/")).is_err(), "/v1/ only in the query");
         assert!(validate(&req("GET", "file:///C:/Windows/win.ini")).is_err());
+
+        // OpenAI-compatible servers: Ollama, LM Studio, GLM's cloud API.
+        assert!(validate(&req("POST", "http://localhost:11434/v1/chat/completions")).is_ok());
+        assert!(validate(&req("POST", "https://open.bigmodel.cn/api/paas/v4/chat/completions")).is_ok());
+        assert!(validate(&req("GET", "https://open.bigmodel.cn/api/paas/v4/models")).is_ok());
+        assert!(validate(&req("GET", "https://example.com/api/models/x/secrets")).is_err());
+        assert!(validate(&req("POST", "https://example.com/chat/completions/x")).is_err());
     }
 }

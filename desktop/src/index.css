@@ -240,6 +240,7 @@ button.link.danger {
 }
 
 input[type="text"],
+input[type="password"],
 input[type="search"] {
   padding: 8px 10px;
   border-radius: 6px;

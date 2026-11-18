@@ -1,20 +1,24 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { aiClaudeCode, aiHttp } from "./tauri";
+import { aiClaudeCode, aiCodex, aiHttp, ClaudeCodeResult } from "./tauri";
 import type { WindowId } from "./trafficSnapshot";
 
-// AI review of recorded network activity: a privacy-trimmed summary goes to Claude,
-// which returns a structured intrusion/anomaly report.
+// AI review of recorded network activity: a privacy-trimmed summary goes to a model,
+// which returns a structured intrusion/anomaly report validated against ReportSchema.
 
 // ---- settings
 
+/**
+ * "claude-code": the Claude Code CLI on this PC, signed in with the user's Claude plan.
+ * "codex": the OpenAI Codex CLI on this PC, signed in with the user's ChatGPT plan.
+ * "api": the Anthropic API (or an Anthropic-compatible endpoint) with a key or token.
+ * "openai": an OpenAI-compatible endpoint: local models (Ollama, LM Studio, llama.cpp, vLLM: GLM, Qwen...) or a cloud API.
+ */
+export type Provider = "claude-code" | "codex" | "api" | "openai";
+
 export interface AiSettings {
-  /**
-   * "claude-code": run the review with the Claude Code CLI on this PC, signed in with the user's
-   * Claude plan (Claude Code is the client). "api": call the Anthropic API with a key or token.
-   */
-  provider: "claude-code" | "api";
+  provider: Provider;
   /** An Anthropic API key, or a token from a company gateway; the SDK sends either as Authorization: Bearer. */
   secret: string;
   /** An Anthropic OAuth access token (API account login), which the API accepts only with the oauth beta. */
@@ -29,6 +33,22 @@ export const MODELS = [
   { id: "claude-opus-5-5", label: "Claude Opus 5.5 — most thorough (default)" },
   { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 — faster, cheaper" },
   { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 — fastest, cheapest" },
+];
+
+/** What a provider starts with when chosen. Codex's empty model means its own configured default. */
+export const PROVIDER_DEFAULTS: Record<Provider, { model: string; baseURL: string }> = {
+  "claude-code": { model: MODELS[0].id, baseURL: DEFAULT_BASE_URL },
+  codex: { model: "", baseURL: DEFAULT_BASE_URL },
+  api: { model: MODELS[0].id, baseURL: DEFAULT_BASE_URL },
+  openai: { model: "", baseURL: "http://localhost:11434/v1" },
+};
+
+/** Common OpenAI-compatible endpoints; the model list comes from the server ("Load models"). */
+export const OPENAI_PRESETS = [
+  { label: "Ollama (local)", baseURL: "http://localhost:11434/v1" },
+  { label: "LM Studio (local)", baseURL: "http://localhost:1234/v1" },
+  { label: "llama.cpp / vLLM (local)", baseURL: "http://localhost:8000/v1" },
+  { label: "GLM — Zhipu cloud", baseURL: "https://open.bigmodel.cn/api/paas/v4" },
 ];
 
 const SETTINGS_KEY = "desktop-analyser:ai-settings";
@@ -103,6 +123,16 @@ export async function testConnection(s: AiSettings): Promise<string> {
     if (r.isError) throw new Error(r.result || "Claude Code reported an error");
     return `Claude Code is signed in and ${r.model || s.model} answered`;
   }
+  if (s.provider === "codex") {
+    const r = await aiCodex({ model: s.model, prompt: "Reply with ok set to true. Don't run commands or read files.", jsonSchema: JSON.stringify(OK_SCHEMA) });
+    if (r.isError) throw new Error(r.result || "Codex reported an error");
+    return `Codex is signed in and ${r.model} answered`;
+  }
+  if (s.provider === "openai") {
+    const models = await listOpenAiModels(s);
+    if (s.model && !models.includes(s.model)) return `Server reachable, but it has no model "${s.model}". Available: ${models.slice(0, 8).join(", ") || "none"}`;
+    return s.model ? `Server reachable and ${s.model} is available` : `Server reachable: ${models.length} model(s). Pick one.`;
+  }
   const model = await client(s).beta.models.retrieve(s.model, s.oauth ? { betas: [OAUTH_BETA] } : undefined);
   return `${model.display_name} is available`;
 }
@@ -170,18 +200,122 @@ async function analyseWithClaudeCode(s: AiSettings, snapshot: object, windowId: 
     jsonSchema: JSON.stringify(z.toJSONSchema(ReportSchema, { target: "draft-07" })),
     prompt: userMessage(snapshot),
   });
-  // shortcut: Cancel stops waiting; the Claude Code process finishes in the background.
-  const r = signal
-    ? await Promise.race([run, new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Anthropic.APIUserAbortError()), { once: true }))])
-    : await run;
-  if (r.isError) throw new Error(`Claude Code: ${r.result || "the request failed"}`);
+  return cliReport("Claude Code", await untilAborted(run, signal), s, windowId);
+}
+
+/** The same review through the OpenAI Codex CLI on this PC (ChatGPT plan). */
+async function analyseWithCodex(s: AiSettings, snapshot: object, windowId: WindowId, signal?: AbortSignal): Promise<SavedReport> {
+  // Codex has no system prompt option, and is an agent: tell it plainly to answer from the data only.
+  const prompt = `${SYSTEM}\n\nDon't run commands, read files or browse: everything you need is in the message below.\n\n${userMessage(snapshot)}`;
+  const run = aiCodex({ model: s.model, prompt, jsonSchema: JSON.stringify(reportJsonSchema()) });
+  return cliReport("Codex", await untilAborted(run, signal), s, windowId);
+}
+
+// shortcut: Cancel stops waiting; a CLI run or a request already sent finishes in the background.
+function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  return Promise.race([work, new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Anthropic.APIUserAbortError()), { once: true }))]);
+}
+
+function cliReport(tool: string, r: ClaudeCodeResult, s: AiSettings, windowId: WindowId): SavedReport {
+  if (r.isError) throw new Error(`${tool}: ${r.result || "the request failed"}`);
   const parsed = ReportSchema.safeParse(r.structuredOutput);
-  if (!parsed.success) throw new Error("Claude Code's answer didn't match the report format. Try again.");
+  if (!parsed.success) throw new Error(`${tool}'s answer didn't match the report format. Try again.`);
   return { id: `ai-${Date.now()}`, at: Date.now(), window: windowId, model: r.model || s.model, report: parsed.data, inputTokens: r.inputTokens, outputTokens: r.outputTokens, servedBy: null };
+}
+
+/** The report schema as plain JSON Schema (draft 7, no $schema key): what CLIs and OpenAI-style structured outputs accept. */
+function reportJsonSchema(): object {
+  const { $schema: _ignored, ...schema } = z.toJSONSchema(ReportSchema, { target: "draft-07" }) as Record<string, unknown>;
+  return schema;
+}
+
+const OK_SCHEMA = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false };
+
+// ---- OpenAI-compatible endpoints (local models such as GLM or Qwen, or a cloud API)
+
+const openAiBase = (s: AiSettings) => s.baseURL.trim().replace(/\/+$/, "");
+
+async function openAiRequest(s: AiSettings, method: "GET" | "POST", path: string, body?: object): Promise<{ status: number; json: Record<string, unknown> }> {
+  const headers: [string, string][] = [["content-type", "application/json"]];
+  if (s.secret.trim()) headers.push(["authorization", `Bearer ${s.secret.trim()}`]);
+  const res = await aiHttp({ url: `${openAiBase(s)}${path}`, method, headers, body: body ? JSON.stringify(body) : null });
+  let json: Record<string, unknown> = {};
+  try {
+    json = JSON.parse(res.body) as Record<string, unknown>;
+  } catch {
+    // Some servers answer errors in plain text; the status says enough.
+  }
+  return { status: res.status, json };
+}
+
+function openAiError(status: number, json: Record<string, unknown>): Error {
+  const e = json.error as { message?: string } | string | undefined;
+  const message = typeof e === "string" ? e : e?.message;
+  return new Error(`The model server answered HTTP ${status}${message ? `: ${message}` : ""}.`);
+}
+
+/** Model ids the server offers (GET /models). */
+export async function listOpenAiModels(s: AiSettings): Promise<string[]> {
+  const { status, json } = await openAiRequest(s, "GET", "/models");
+  if (status < 200 || status >= 300) throw openAiError(status, json);
+  return ((json.data as { id?: string }[] | undefined) ?? []).map((m) => m.id ?? "").filter(Boolean).sort();
+}
+
+/** The JSON object in a model's text: tolerates reasoning blocks and code fences that some local models add. */
+export function extractJson(text: string): unknown {
+  const cleaned = text.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+  const fenced = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const candidate = fenced ? fenced[1] : cleaned.slice(cleaned.indexOf("{"), cleaned.lastIndexOf("}") + 1);
+  return JSON.parse(candidate);
+}
+
+async function analyseWithOpenAi(s: AiSettings, snapshot: object, windowId: WindowId, signal?: AbortSignal): Promise<SavedReport> {
+  if (!s.model.trim()) throw new Error("Pick a model first (Load models lists what the server has).");
+  const schema = reportJsonSchema();
+  const messages = (extra = "") => [
+    { role: "system", content: SYSTEM + extra },
+    { role: "user", content: userMessage(snapshot) },
+  ];
+  const call = (body: object) => untilAborted(openAiRequest(s, "POST", "/chat/completions", body), signal);
+  // Structured outputs first; servers without json_schema support get JSON mode plus the schema in the prompt.
+  let { status, json } = await call({ model: s.model, messages: messages(), stream: false, response_format: { type: "json_schema", json_schema: { name: "security_report", strict: true, schema } } });
+  if (status === 400 || status === 422) {
+    ({ status, json } = await call({
+      model: s.model,
+      messages: messages(`\n\nAnswer with one JSON object, nothing else, matching this JSON Schema:\n${JSON.stringify(schema)}`),
+      stream: false,
+      response_format: { type: "json_object" },
+    }));
+  }
+  if (status < 200 || status >= 300) throw openAiError(status, json);
+  const choice = (json.choices as { message?: { content?: string }; finish_reason?: string }[] | undefined)?.[0];
+  if (choice?.finish_reason === "length") throw new Error("The report was cut off at the model's output limit. Try a shorter time window.");
+  let output: unknown;
+  try {
+    output = extractJson(choice?.message?.content ?? "");
+  } catch {
+    throw new Error("The model didn't answer with JSON. Try a larger or instruction-tuned model.");
+  }
+  const parsed = ReportSchema.safeParse(output);
+  if (!parsed.success) throw new Error("The model's answer didn't match the report format. Try again, or a stronger model.");
+  const usage = json.usage as { prompt_tokens?: number; completion_tokens?: number } | undefined;
+  return {
+    id: `ai-${Date.now()}`,
+    at: Date.now(),
+    window: windowId,
+    model: (json.model as string | undefined) || s.model,
+    report: parsed.data,
+    inputTokens: usage?.prompt_tokens ?? 0,
+    outputTokens: usage?.completion_tokens ?? 0,
+    servedBy: null,
+  };
 }
 
 export async function analyseTraffic(s: AiSettings, snapshot: object, windowId: WindowId, signal?: AbortSignal): Promise<SavedReport> {
   if (s.provider === "claude-code") return analyseWithClaudeCode(s, snapshot, windowId, signal);
+  if (s.provider === "codex") return analyseWithCodex(s, snapshot, windowId, signal);
+  if (s.provider === "openai") return analyseWithOpenAi(s, snapshot, windowId, signal);
   // Haiku 5.5 has no server-side refusal fallback; on the others the API retries a declined request on a fallback model.
   const fallback = !s.model.startsWith("claude-haiku");
   const betas = [...(s.oauth ? [OAUTH_BETA] : []), ...(fallback ? ["server-side-fallback-2026-07-01"] : [])];
