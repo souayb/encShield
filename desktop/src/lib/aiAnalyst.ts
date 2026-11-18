@@ -1,9 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { maxSeverity } from "./network";
-import type { RecorderState } from "./recorder";
 import { aiHttp } from "./tauri";
+import type { WindowId } from "./trafficSnapshot";
 
 // AI review of recorded network activity: a privacy-trimmed summary goes to Claude,
 // which returns a structured intrusion/anomaly report.
@@ -85,75 +84,9 @@ export async function testConnection(s: AiSettings): Promise<string> {
   return `${model.display_name} is available`;
 }
 
-// ---- what is sent
-
-const WINDOWS = [
-  { id: "1h", label: "Last hour", ms: 3600_000 },
-  { id: "24h", label: "Last 24 hours", ms: 24 * 3600_000 },
-  { id: "7d", label: "Last 7 days", ms: 7 * 24 * 3600_000 },
-] as const;
-export { WINDOWS };
-export type WindowId = (typeof WINDOWS)[number]["id"];
-
-/** Upper bound on connections sent, flagged ones first, to keep the request small and its cost predictable. */
-const MAX_CONNECTIONS = 300;
-
-/** C:\Users\<name>\... -> %USERPROFILE%\... so the Windows account name isn't sent. */
-export function redactPath(p: string | null): string | null {
-  return p ? p.replace(/^[A-Za-z]:\\Users\\[^\\]+/i, "%USERPROFILE%") : p;
-}
-
-const iso = (ms: number) => new Date(ms).toISOString().slice(0, 19) + "Z";
-
-export function buildTrafficSnapshot(state: RecorderState, windowId: WindowId, now = Date.now()) {
-  const since = now - WINDOWS.find((w) => w.id === windowId)!.ms;
-  const flows = [...state.flows.values()].filter((f) => f.lastSeen >= since);
-  const rank = (f: (typeof flows)[number]) => {
-    const s = maxSeverity(f.flags.values());
-    return s === "high" ? 3 : s === "medium" ? 2 : s === "info" ? 1 : 0;
-  };
-  const kept = [...flows].sort((a, b) => rank(b) - rank(a) || b.lastSeen - a.lastSeen).slice(0, MAX_CONNECTIONS);
-
-  const apps = new Map<string, { app: string; folder: string | null; signature: string; connections: object[] }>();
-  for (const f of kept) {
-    const sig = f.signature ? (f.signature.status === "Valid" ? `signed by ${f.signature.signer ?? "unknown"}` : f.signature.status) : "unknown";
-    const entry = apps.get(f.app) ?? { app: f.app, folder: redactPath(f.exePath?.replace(/\\[^\\]+$/, "") ?? null), signature: sig, connections: [] };
-    entry.connections.push({
-      destination: f.hostLabel,
-      dns_names: [...f.hostNames].slice(0, 3),
-      ips: [...f.addresses].slice(0, 3),
-      port: f.remotePort,
-      service: f.service,
-      network: f.scope,
-      first_seen: iso(f.firstSeen),
-      last_seen: iso(f.lastSeen),
-      open_now: f.liveCount > 0,
-      peak_sockets: f.peakCount,
-      findings: [...f.flags.values()].map((x) => `${x.code} (${x.severity})`),
-    });
-    apps.set(f.app, entry);
-  }
-
-  return {
-    context: {
-      source: "Endpoint monitor on one Windows PC: netstat sampled every 3 s, host names from the Windows DNS cache, Authenticode signatures.",
-      window: `${iso(since)} to ${iso(now)}`,
-      recording_started: iso(state.historyStart),
-      dns_names_readable: (state.latest?.dnsNamesKnown ?? 0) > 0,
-      connections_in_window: flows.length,
-      connections_included: kept.length,
-    },
-    apps: [...apps.values()],
-    alerts: state.alerts
-      .filter((a) => a.at >= since)
-      .slice(0, 50)
-      .map((a) => ({ time: iso(a.at), app: a.app, destination: a.host, finding: a.code, severity: a.severity, detail: a.message })),
-    listening_on_all_interfaces: (state.latest?.listeners ?? [])
-      .filter((l) => l.allInterfaces)
-      .slice(0, 60)
-      .map((l) => ({ app: l.processName, protocol: l.protocol, port: l.port, service: l.service })),
-  };
-}
+// What is sent: see trafficSnapshot.ts.
+export { buildTrafficSnapshot, redactPath, WINDOWS } from "./trafficSnapshot";
+export type { WindowId } from "./trafficSnapshot";
 
 // ---- the report
 
@@ -250,7 +183,12 @@ export function describeError(e: unknown): string {
   if (e instanceof Anthropic.AuthenticationError) return `The key or token was rejected${reason ? `: "${reason}"` : ""}.`;
   if (e instanceof Anthropic.PermissionDeniedError) return `This key or token isn't allowed to do that${reason ? `: "${reason}"` : ""}.`;
   if (e instanceof Anthropic.NotFoundError) return "Model or endpoint not found. Check the model and the base URL.";
-  if (e instanceof Anthropic.RateLimitError) return "Rate limited by the API. Wait a minute and try again.";
+  if (e instanceof Anthropic.RateLimitError) {
+    // The SDK already retried with backoff; say which limit was hit and when it frees up.
+    const retryAfter = Number(e.headers?.get("retry-after"));
+    const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? ` Try again in about ${Math.ceil(retryAfter)} s.` : " Wait a minute and try again.";
+    return `Rate limited by the API${reason ? `: "${reason}"` : ""}.${wait} A shorter time window or a smaller model (Sonnet 5.5, Haiku 5.5) sends fewer tokens.`;
+  }
   if (e instanceof Anthropic.APIUserAbortError) return "Cancelled.";
   if (e instanceof Anthropic.APIConnectionError) {
     // The app's forwarder reports why (refused URL, DNS, proxy); the SDK keeps that as the cause.

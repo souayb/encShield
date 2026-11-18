@@ -123,6 +123,34 @@ use the WebView2 bootstrapper to keep Windows artifacts small (the offline runti
 exhausts the Actions storage quota); release builds keep the offline runtime described above. The macOS build isn't
 notarized and the Windows installers aren't code-signed, so first launches show the usual warnings.
 
+## Use with Claude Code or Claude Desktop (MCP)
+
+`mcp/server.ts` is an MCP server that gives your own Claude client (and so your Claude subscription) read-only access
+to this PC's security data. It reuses the browser preview's probes (`live/`), records connections every 5 s while it
+runs, and exposes no tool that changes the machine.
+
+| Tool | Returns |
+| --- | --- |
+| `suspicious_apps` | Apps with medium/high-risk network findings in the last N minutes |
+| `network_activity` | Per-app connections: destinations, DNS names, IPs, ports, times, findings (same summary as the AI Analyst) |
+| `listening_ports` | Programs accepting connections, and which are reachable from the network |
+| `security_posture` | The Security tab's checkup and score |
+| `startup_programs` | Everything launched at sign-in |
+| `installed_programs` | Installed programs, optionally only the recently installed or updated |
+| `system_overview` | CPU, memory and the busiest processes |
+| `investigate_program` | Where a program came from, its signature and how it starts (the Investigate panel) |
+
+Plus a `security_review` prompt that runs a full review and writes a report.
+
+- **Claude Code:** the repo's `.mcp.json` registers it. Run `npm install` in `desktop/` once, start `claude` at the
+  repo root, approve `desktop-analyser` when asked, then ask "review this PC for intrusions" or run
+  `/mcp__desktop-analyser__security_review`.
+- **Claude Desktop:** add to `claude_desktop_config.json` (absolute paths):
+  `"desktop-analyser": { "command": "node", "args": ["<repo>/desktop/node_modules/tsx/dist/cli.mjs", "<repo>/desktop/mcp/server.ts"] }`
+
+History starts when the server starts (Claude launches it per session); the app's own 30-day history stays in the
+app. Paths in summaries use `%USERPROFILE%` instead of your user name.
+
 ## Status
 
 - **Frontend**: type-checks and bundles (`npm run build`); all five tabs verified in a browser against the mock.
