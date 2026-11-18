@@ -123,9 +123,9 @@ use the WebView2 bootstrapper to keep Windows artifacts small (the offline runti
 exhausts the Actions storage quota); release builds keep the offline runtime described above. The macOS build isn't
 notarized and the Windows installers aren't code-signed, so first launches show the usual warnings.
 
-## Use with Claude Code or Claude Desktop (MCP)
+## Use with your own AI client (MCP): Claude Code, Codex, Claude Desktop, LM Studio
 
-`mcp/server.ts` is an MCP server that gives your own Claude client (and so your Claude subscription) read-only access
+`mcp/server.ts` is an MCP server that gives your own AI client (and so your Claude or ChatGPT subscription, or a local model) read-only access
 to this PC's security data. It reuses the browser preview's probes (`live/`), records connections every 5 s while it
 runs, and exposes no tool that changes the machine.
 
@@ -145,8 +145,10 @@ Plus a `security_review` prompt that runs a full review and writes a report.
 - **Claude Code:** the repo's `.mcp.json` registers it. Run `npm install` in `desktop/` once, start `claude` at the
   repo root, approve `desktop-analyser` when asked, then ask "review this PC for intrusions" or run
   `/mcp__desktop-analyser__security_review`.
-- **Claude Desktop:** add to `claude_desktop_config.json` (absolute paths):
-  `"desktop-analyser": { "command": "node", "args": ["<repo>/desktop/node_modules/tsx/dist/cli.mjs", "<repo>/desktop/mcp/server.ts"] }`
+- **Codex, Claude Desktop, LM Studio, or Claude Code outside this repo:** run `npm run mcp:config` in `desktop/`. It prints the
+  `codex mcp add` / `claude mcp add` commands and the JSON for Claude Desktop and LM Studio with this checkout's paths filled in.
+
+Tested end to end with Claude Code and with Codex (both called the tools and answered from the data, no shell commands).
 
 History starts when the server starts (Claude launches it per session); the app's own 30-day history stays in the
 app. Paths in summaries use `%USERPROFILE%` instead of your user name.

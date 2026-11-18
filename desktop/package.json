@@ -8,7 +8,8 @@
     "build": "tsc && tsc -p tsconfig.node.json && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "mcp": "tsx mcp/server.ts"
+    "mcp": "tsx mcp/server.ts",
+    "mcp:config": "tsx mcp/print-config.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.10.0",
