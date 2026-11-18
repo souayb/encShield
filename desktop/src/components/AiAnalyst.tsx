@@ -127,6 +127,10 @@ export default function AiAnalyst({ active }: { active: boolean }) {
               </button>
             </span>
           </label>
+          <label className="check oauth-check">
+            <input type="checkbox" checked={draft.oauth} onChange={(e) => setDraft({ ...draft, oauth: e.target.checked })} />
+            It's an Anthropic OAuth access token (API account login, e.g. from <code>ant auth</code>)
+          </label>
           <label>
             Base URL
             <input type="text" value={draft.baseURL} placeholder={DEFAULT_BASE_URL} spellCheck={false} onChange={(e) => setDraft({ ...draft, baseURL: e.target.value })} />
@@ -153,8 +157,8 @@ export default function AiAnalyst({ active }: { active: boolean }) {
         </div>
         <p className="muted small">
           The key stays on this PC and is sent only to the base URL above. Keep the default for Anthropic's API; change it to use an
-          Anthropic-compatible gateway or proxy. Claude.ai Pro/Max subscriptions can't be used here: Anthropic only allows API credentials in other
-          apps.
+          Anthropic-compatible gateway or proxy. Claude.ai Pro/Max subscription tokens (for example from Claude Code's <code>setup-token</code>) are
+          limited by Anthropic to Claude Code and are rejected here; use an API key, or connect Claude Code to this app's data instead.
         </p>
       </section>
 

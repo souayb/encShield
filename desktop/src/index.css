@@ -1512,3 +1512,10 @@ tr.selected td {
   gap: 8px;
   align-items: center;
 }
+
+.form-grid label.oauth-check {
+  flex-direction: row;
+  align-items: center;
+  align-self: end;
+  color: var(--text);
+}

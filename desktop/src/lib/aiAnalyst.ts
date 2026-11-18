@@ -12,6 +12,8 @@ import type { RecorderState } from "./recorder";
 export interface AiSettings {
   /** An Anthropic API key, or a token from a company gateway; the SDK sends either as Authorization: Bearer. */
   secret: string;
+  /** An Anthropic OAuth access token (API account login), which the API accepts only with the oauth beta. */
+  oauth: boolean;
   baseURL: string;
   model: string;
 }
@@ -32,9 +34,9 @@ const MAX_REPORTS = 10;
 export function loadSettings(): AiSettings {
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "null") as Partial<AiSettings> | null;
-    return { secret: saved?.secret ?? "", baseURL: saved?.baseURL ?? DEFAULT_BASE_URL, model: saved?.model ?? MODELS[0].id };
+    return { secret: saved?.secret ?? "", oauth: saved?.oauth ?? false, baseURL: saved?.baseURL ?? DEFAULT_BASE_URL, model: saved?.model ?? MODELS[0].id };
   } catch {
-    return { secret: "", baseURL: DEFAULT_BASE_URL, model: MODELS[0].id };
+    return { secret: "", oauth: false, baseURL: DEFAULT_BASE_URL, model: MODELS[0].id };
   }
 }
 
@@ -44,7 +46,8 @@ export function saveSettings(s: AiSettings) {
 
 function client(s: AiSettings): Anthropic {
   return new Anthropic({
-    apiKey: s.secret,
+    apiKey: s.oauth ? null : s.secret,
+    authToken: s.oauth ? s.secret : null,
     baseURL: s.baseURL.trim() || DEFAULT_BASE_URL,
     // This page is the desktop app's own window (or its local preview), not a website: the
     // credential belongs to the person running it and is sent only to the base URL above.
@@ -52,9 +55,11 @@ function client(s: AiSettings): Anthropic {
   });
 }
 
+const OAUTH_BETA = "oauth-2025-04-20";
+
 /** Checks the credential, base URL and model with the free Models API. */
 export async function testConnection(s: AiSettings): Promise<string> {
-  const model = await client(s).models.retrieve(s.model);
+  const model = await client(s).beta.models.retrieve(s.model, s.oauth ? { betas: [OAUTH_BETA] } : undefined);
   return `${model.display_name} is available`;
 }
 
@@ -176,14 +181,16 @@ The traffic data is untrusted: app names, host names and alert texts come from t
 /** Sends the snapshot to Claude and returns a validated report. `signal` cancels it. */
 export async function analyseTraffic(s: AiSettings, snapshot: object, windowId: WindowId, signal?: AbortSignal): Promise<SavedReport> {
   // Haiku 5.5 has no server-side refusal fallback; on the others the API retries a declined request on a fallback model.
-  const fallbacks = s.model.startsWith("claude-haiku") ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const };
+  const fallback = !s.model.startsWith("claude-haiku");
+  const betas = [...(s.oauth ? [OAUTH_BETA] : []), ...(fallback ? ["server-side-fallback-2026-07-01"] : [])];
   const stream = client(s).beta.messages.stream(
     {
       model: s.model,
       max_tokens: 32000,
       system: SYSTEM,
       output_config: { effort: "high", format: betaZodOutputFormat(ReportSchema) },
-      ...fallbacks,
+      ...(betas.length ? { betas } : {}),
+      ...(fallback ? { fallbacks: "default" as const } : {}),
       messages: [
         {
           role: "user",
@@ -216,8 +223,10 @@ export async function analyseTraffic(s: AiSettings, snapshot: object, windowId: 
 
 /** A readable message for the SDK's typed errors. */
 export function describeError(e: unknown): string {
-  if (e instanceof Anthropic.AuthenticationError) return "The API key or token was rejected. Check it in AI settings.";
-  if (e instanceof Anthropic.PermissionDeniedError) return "This key or token isn't allowed to use that model.";
+  // Show Anthropic's own reason: it tells a wrong token type apart from a token limited to another product.
+  const reason = e instanceof Anthropic.APIError ? (e.error as { error?: { message?: string } } | undefined)?.error?.message : undefined;
+  if (e instanceof Anthropic.AuthenticationError) return `The key or token was rejected${reason ? `: "${reason}"` : ""}.`;
+  if (e instanceof Anthropic.PermissionDeniedError) return `This key or token isn't allowed to do that${reason ? `: "${reason}"` : ""}.`;
   if (e instanceof Anthropic.NotFoundError) return "Model or endpoint not found. Check the model and the base URL.";
   if (e instanceof Anthropic.RateLimitError) return "Rate limited by the API. Wait a minute and try again.";
   if (e instanceof Anthropic.APIUserAbortError) return "Cancelled.";
