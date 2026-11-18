@@ -1452,3 +1452,63 @@ tr.selected td {
   flex: 1;
   min-width: 0;
 }
+
+/* AI Analyst */
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.secret-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.secret-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.payload-preview {
+  max-height: 360px;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px;
+  font-size: 12px;
+}
+
+.ai-findings {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 10px;
+}
+
+.ai-findings li {
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+}
+
+.ai-findings p {
+  margin: 6px 0;
+}
+
+.ai-finding-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}

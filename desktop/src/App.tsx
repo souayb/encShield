@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import SystemMonitor from "./components/SystemMonitor";
 import SecurityCenter from "./components/SecurityCenter";
 import NetworkMonitor from "./components/NetworkMonitor";
@@ -11,12 +11,14 @@ import Drivers from "./components/Drivers";
 import PowerFreq from "./components/PowerFreq";
 import Benchmarks from "./components/Benchmarks";
 import FlightRecorder from "./components/FlightRecorder";
+// Loaded on first open: the Anthropic SDK and its schema library are most of its weight.
+const AiAnalyst = lazy(() => import("./components/AiAnalyst"));
 import { useFlightRecorder } from "./lib/flight";
 import { formatClock } from "./lib/format";
 import { DataSource, dataSource, setBrowserDataSource } from "./lib/tauri";
 import { NetAlert, startRecorder, useRecorder } from "./lib/recorder";
 
-type Tab = "monitor" | "security" | "network" | "privacy" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight";
+type Tab = "monitor" | "security" | "network" | "privacy" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "ai";
 
 const TABS: { id: Tab; label: string; icon: string; advanced?: boolean }[] = [
   { id: "monitor", label: "System Monitor", icon: "◔" },
@@ -31,6 +33,7 @@ const TABS: { id: Tab; label: string; icon: string; advanced?: boolean }[] = [
   { id: "power", label: "Power & Freq", icon: "ϟ", advanced: true },
   { id: "bench", label: "Benchmarks", icon: "◷", advanced: true },
   { id: "flight", label: "Flight Recorder", icon: "◉", advanced: true },
+  { id: "ai", label: "AI Analyst", icon: "✦", advanced: true },
 ];
 
 export default function App() {
@@ -96,6 +99,11 @@ export default function App() {
             {t.id === "power" && <PowerFreq active={tab === "power"} />}
             {t.id === "bench" && <Benchmarks />}
             {t.id === "flight" && <FlightRecorder />}
+            {t.id === "ai" && (
+              <Suspense fallback={<div className="panel">Loading…</div>}>
+                <AiAnalyst active={tab === "ai"} />
+              </Suspense>
+            )}
           </section>
         ))}
       </main>
