@@ -4,6 +4,8 @@ name: Desktop
 # under desktop/. Pushing a tag like v0.2.0 also publishes them as a GitHub Release.
 on:
   push:
+    # Both lists are needed: with only `tags`, GitHub ignores branch pushes.
+    branches: ["**"]
     paths: ["desktop/**", ".github/workflows/desktop.yml"]
     tags: ["v*"]
   pull_request:
