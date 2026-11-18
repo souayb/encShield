@@ -1,8 +1,8 @@
+pub mod advanced;
 pub mod cleaner;
 pub mod disk_analyzer;
 pub mod network;
 pub mod privacy;
-pub mod pro;
 pub mod security;
 pub mod startup;
 pub mod system_monitor;

@@ -15,11 +15,11 @@ Cross-platform (Windows first, macOS) system analyzer with a cleaner and a secur
 | **Disk Analyzer** | Native folder picker or one-click drive scan, adjustable depth, size-sorted tree with share-of-parent bars, double-click to reveal in Explorer. |
 | **Cleaner** | Temp files (user + system), Windows Update download cache, crash dumps, Windows error reports, INetCache, DirectX shader cache, Edge/Chrome/Brave/Firefox caches (every profile), and the Recycle Bin. Grouped by category with select-all. |
 | **Startup Apps** | Everything launched at sign-in from the registry Run keys (user, machine, 32-bit) and Startup folders, with enable/disable toggles. |
-| **Installed Apps** (Pro) | Desktop programs registered with Windows (Settings › Apps), with publisher, version, install date and size; sort and filter; flags programs installed or updated in the last 14 days. **Uninstall** one or several: each runs the program's own uninstaller. The UI sends only an id (`<root>\|<key>`); `pro.rs` and `uninstall-app.ps1` resolve it against the three Uninstall roots and reject any key name with a path separator. |
-| **Drivers** (Pro) | Every device driver in use, with provider, version, date and signature; views for unsigned, third-party, and third-party drivers older than 6 years. Read-only. |
-| **Power & Freq** (Pro) | Effective CPU speed (base clock × `% Processor Performance`, so boost shows above 100%), per-processor speed, ACPI thermal zones (no admin needed), power source, battery and power plan, with history graphs. CPU package power needs a hardware-sensor driver, so it isn't shown. |
-| **Benchmarks** (Pro) | Single-core, multi-core and memory-bandwidth tests in Web Workers (about 12 s), a score where 1000 is an AMD Ryzen 7 250 laptop, and run history. They measure the app's JavaScript engine, so compare runs in this app, not with native benchmarks. |
-| **Flight Recorder** (Pro) | Records CPU, memory, per-core load, the busiest processes, open internet connections and alerts every 2 s on any tab (up to an hour), stored in IndexedDB. Replay with a timeline and 1×/4×/16× playback, or export JSON. |
+| **Installed Apps** (Advanced) | Desktop programs registered with Windows (Settings › Apps), with publisher, version, install date and size; sort and filter; flags programs installed or updated in the last 14 days. **Uninstall** one or several: each runs the program's own uninstaller. The UI sends only an id (`<root>\|<key>`); `advanced.rs` and `uninstall-app.ps1` resolve it against the three Uninstall roots and reject any key name with a path separator. |
+| **Drivers** (Advanced) | Every device driver in use, with provider, version, date and signature; views for unsigned, third-party, and third-party drivers older than 6 years. Read-only. |
+| **Power & Freq** (Advanced) | Effective CPU speed (base clock × `% Processor Performance`, so boost shows above 100%), per-processor speed, ACPI thermal zones (no admin needed), power source, battery and power plan, with history graphs. CPU package power needs a hardware-sensor driver, so it isn't shown. |
+| **Benchmarks** (Advanced) | Single-core, multi-core and memory-bandwidth tests in Web Workers (about 12 s), a score where 1000 is an AMD Ryzen 7 250 laptop, and run history. They measure the app's JavaScript engine, so compare runs in this app, not with native benchmarks. |
+| **Flight Recorder** (Advanced) | Records CPU, memory, per-core load, the busiest processes, open internet connections and alerts every 2 s on any tab (up to an hour), stored in IndexedDB. Replay with a timeline and 1×/4×/16× playback, or export JSON. |
 
 ## Layout
 
@@ -114,8 +114,13 @@ npm run dev                    # frontend only, in a browser: live data from thi
 
 Run the app as administrator to unlock the BitLocker/SMB cmdlets, all-users startup entries and system temp folders.
 
-CI: `.github/workflows/desktop-windows.yml` runs the core tests and clippy, and builds the Windows installers on
-`windows-latest` for every change under `desktop/`. The installers are uploaded as a workflow artifact.
+CI: `.github/workflows/desktop.yml` builds installers for all three systems on every change under `desktop/`:
+Windows (`.msi`, `.exe`; plus the full core tests and clippy), macOS (one universal `.dmg` for Apple Silicon and Intel)
+and Linux (`.AppImage`, `.deb`, `.rpm`, built on Ubuntu 22.04 so the AppImage runs on older distributions). Each is
+uploaded as a workflow artifact (kept 14 days); pushing a `v*` tag puts them on a GitHub Release instead. Branch builds
+use the WebView2 bootstrapper to keep Windows artifacts small (the offline runtime makes each build ~420 MB and
+exhausts the Actions storage quota); release builds keep the offline runtime described above. The macOS build isn't
+notarized and the Windows installers aren't code-signed, so first launches show the usual warnings.
 
 ## Status
 

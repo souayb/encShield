@@ -18,7 +18,7 @@ import { NetAlert, startRecorder, useRecorder } from "./lib/recorder";
 
 type Tab = "monitor" | "security" | "network" | "privacy" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight";
 
-const TABS: { id: Tab; label: string; icon: string; pro?: boolean }[] = [
+const TABS: { id: Tab; label: string; icon: string; advanced?: boolean }[] = [
   { id: "monitor", label: "System Monitor", icon: "◔" },
   { id: "security", label: "Security", icon: "⛨" },
   { id: "network", label: "Network", icon: "⇄" },
@@ -26,11 +26,11 @@ const TABS: { id: Tab; label: string; icon: string; pro?: boolean }[] = [
   { id: "disk", label: "Disk Analyzer", icon: "▤" },
   { id: "cleaner", label: "Cleaner", icon: "✧" },
   { id: "startup", label: "Startup Apps", icon: "⏻" },
-  { id: "apps", label: "Installed Apps", icon: "▦", pro: true },
-  { id: "drivers", label: "Drivers", icon: "⚙", pro: true },
-  { id: "power", label: "Power & Freq", icon: "ϟ", pro: true },
-  { id: "bench", label: "Benchmarks", icon: "◷", pro: true },
-  { id: "flight", label: "Flight Recorder", icon: "◉", pro: true },
+  { id: "apps", label: "Installed Apps", icon: "▦", advanced: true },
+  { id: "drivers", label: "Drivers", icon: "⚙", advanced: true },
+  { id: "power", label: "Power & Freq", icon: "ϟ", advanced: true },
+  { id: "bench", label: "Benchmarks", icon: "◷", advanced: true },
+  { id: "flight", label: "Flight Recorder", icon: "◉", advanced: true },
 ];
 
 export default function App() {
@@ -57,9 +57,9 @@ export default function App() {
           <span className="nav-label">Desktop Analyser</span>
         </div>
         {TABS.map((t, i) => [
-          t.pro && !TABS[i - 1]?.pro && (
-            <div key="pro" className="nav-section">
-              Pro
+          t.advanced && !TABS[i - 1]?.advanced && (
+            <div key="advanced" className="nav-section">
+              Advanced
             </div>
           ),
           <button key={t.id} className={t.id === tab ? "nav-item active" : "nav-item"} onClick={() => open(t.id)} title={t.label}>
