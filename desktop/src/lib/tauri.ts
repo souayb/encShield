@@ -513,3 +513,26 @@ export interface ProxyResponse {
 export function aiHttp(request: ProxyRequest): Promise<ProxyResponse> {
   return call("ai_http", { request });
 }
+
+export interface ClaudeCodeRequest {
+  model: string;
+  systemPrompt: string;
+  jsonSchema: string;
+  prompt: string;
+  /** A token from `claude setup-token`; without one, Claude Code's own sign-in is used. */
+  oauthToken?: string | null;
+}
+
+export interface ClaudeCodeResult {
+  structuredOutput: unknown;
+  isError: boolean;
+  result: string;
+  inputTokens: number;
+  outputTokens: number;
+  model: string;
+}
+
+/** Runs one review with the Claude Code CLI installed on this PC (the app or the dev server starts it). */
+export function aiClaudeCode(request: ClaudeCodeRequest): Promise<ClaudeCodeResult> {
+  return call("ai_claude_code", { request });
+}

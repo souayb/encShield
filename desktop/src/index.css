@@ -1519,3 +1519,14 @@ tr.selected td {
   align-self: end;
   color: var(--text);
 }
+
+.provider-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.provider-choice label.check {
+  align-items: flex-start;
+}

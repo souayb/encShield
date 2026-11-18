@@ -23,6 +23,7 @@ import type {
 } from "../src/lib/tauri";
 import { list, runHidden, runScript, script } from "./powershell";
 import { forwardRequest, ProxyRequest } from "./aiProxy";
+import { ClaudeCodeRequest, runClaudeCode } from "./claudeCode";
 import {
   classifyIp,
   commandReferences,
@@ -408,6 +409,8 @@ const HANDLERS: Record<string, Handler> = {
   investigate_program: investigate,
   // AI Analyst API calls, sent from here so they carry no browser Origin (see aiProxy.ts).
   ai_http: async (args) => forwardRequest(args.request as ProxyRequest),
+  // AI Analyst through the Claude Code CLI on this PC (the user's own Claude plan).
+  ai_claude_code: async (args) => runClaudeCode(args.request as ClaudeCodeRequest),
   // Read-only probes shared with the app (core/src/pro.rs); the UI normalizes their arrays.
   list_installed_apps: async () => JSON.parse(await runScript(script("../core/scripts/installed-apps.ps1"))),
   list_drivers: async () => JSON.parse(await runScript(script("../core/scripts/drivers.ps1"))),

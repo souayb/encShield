@@ -49,7 +49,7 @@ export default function AiAnalyst({ active }: { active: boolean }) {
   const [investigating, setInvestigating] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
 
-  const configured = settings.secret.trim() !== "";
+  const configured = settings.provider === "claude-code" || settings.secret.trim() !== "";
   const dirty = JSON.stringify(draft) !== JSON.stringify(settings);
   const snapshot = useMemo(() => buildTrafficSnapshot(recorder, windowId), [recorder, windowId]);
   const payload = useMemo(() => JSON.stringify(snapshot), [snapshot]);
@@ -110,16 +110,30 @@ export default function AiAnalyst({ active }: { active: boolean }) {
       <section className="card">
         <div className="card-header wrap">
           <h2>Connection</h2>
-          <span className={`badge ${configured ? "pass" : "sev-info"}`}>{configured ? `Ready · ${settings.model}` : "Not set up"}</span>
+          <span className={`badge ${configured ? "pass" : "sev-info"}`}>{configured ? `Ready · ${settings.provider === "claude-code" ? "Claude subscription" : "API"} · ${settings.model}` : "Not set up"}</span>
+        </div>
+        <div className="provider-choice" role="radiogroup" aria-label="How to run the analysis">
+          <label className="check">
+            <input type="radio" name="ai-provider" checked={draft.provider === "claude-code"} onChange={() => setDraft({ ...draft, provider: "claude-code" })} />
+            <span>
+              <strong>Claude subscription</strong> <span className="muted small">— runs Claude Code on this PC with your Pro/Max/Team plan</span>
+            </span>
+          </label>
+          <label className="check">
+            <input type="radio" name="ai-provider" checked={draft.provider === "api"} onChange={() => setDraft({ ...draft, provider: "api" })} />
+            <span>
+              <strong>Anthropic API</strong> <span className="muted small">— an API key or gateway token, billed per use</span>
+            </span>
+          </label>
         </div>
         <div className="form-grid">
           <label>
-            API key or token
+            {draft.provider === "claude-code" ? "Subscription token (optional)" : "API key or token"}
             <span className="secret-row">
               <input
                 type={showSecret ? "text" : "password"}
                 value={draft.secret}
-                placeholder="sk-ant-… or a gateway token"
+                placeholder={draft.provider === "claude-code" ? "sk-ant-oat… from claude setup-token" : "sk-ant-api… or a gateway token"}
                 autoComplete="off"
                 spellCheck={false}
                 onChange={(e) => setDraft({ ...draft, secret: e.target.value })}
@@ -129,14 +143,18 @@ export default function AiAnalyst({ active }: { active: boolean }) {
               </button>
             </span>
           </label>
-          <label className="check oauth-check">
-            <input type="checkbox" checked={draft.oauth} onChange={(e) => setDraft({ ...draft, oauth: e.target.checked })} />
-            Anthropic OAuth access token (API account login)
-          </label>
-          <label>
-            Base URL
-            <input type="text" value={draft.baseURL} placeholder={DEFAULT_BASE_URL} spellCheck={false} onChange={(e) => setDraft({ ...draft, baseURL: e.target.value })} />
-          </label>
+          {draft.provider === "api" && (
+            <>
+              <label className="check oauth-check">
+                <input type="checkbox" checked={draft.oauth} onChange={(e) => setDraft({ ...draft, oauth: e.target.checked })} />
+                Anthropic OAuth access token (API account login)
+              </label>
+              <label>
+                Base URL
+                <input type="text" value={draft.baseURL} placeholder={DEFAULT_BASE_URL} spellCheck={false} onChange={(e) => setDraft({ ...draft, baseURL: e.target.value })} />
+              </label>
+            </>
+          )}
           <label>
             Model
             <select value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })}>
@@ -148,21 +166,35 @@ export default function AiAnalyst({ active }: { active: boolean }) {
             </select>
           </label>
         </div>
-        {credentialKind(draft.secret) === "subscription" && <div className="info">{SUBSCRIPTION_HINT}</div>}
+        {draft.provider === "api" && credentialKind(draft.secret) === "subscription" && (
+          <div className="info">
+            {SUBSCRIPTION_HINT} Choose <strong>Claude subscription</strong> above to use it.
+          </div>
+        )}
+        {draft.provider === "claude-code" && draft.secret.trim() !== "" && credentialKind(draft.secret) !== "subscription" && (
+          <div className="error">That isn't a subscription token: those come from `claude setup-token` and start with sk-ant-oat.</div>
+        )}
         <div className="button-row">
           <button className="primary" onClick={save} disabled={!dirty}>
             Save
           </button>
-          <button onClick={test} disabled={!draft.secret.trim() || testing === "Testing…"}>
+          <button onClick={test} disabled={(draft.provider === "api" && !draft.secret.trim()) || testing === "Testing…"}>
             Test connection
           </button>
           {testing && <span className={testing.startsWith("✗") ? "text-fail small" : "muted small"}>{testing}</span>}
         </div>
-        <p className="muted small">
-          The key stays on this PC and is sent only to the base URL above. Keep the default for Anthropic's API; change it to use an
-          Anthropic-compatible gateway or proxy. Claude.ai Pro/Max subscription tokens (for example from Claude Code's <code>setup-token</code>) are
-          limited by Anthropic to Claude Code and are rejected here; use an API key, or connect Claude Code to this app's data instead.
-        </p>
+        {draft.provider === "claude-code" ? (
+          <p className="muted small">
+            Runs the <code>claude</code> command installed on this PC, which is Anthropic's own client, so your plan's normal limits apply. Leave the
+            token empty to use the account Claude Code is signed in with, or paste one from <code>claude setup-token</code>. Claude Code gets no tools:
+            it only reads the traffic summary below and writes the report.
+          </p>
+        ) : (
+          <p className="muted small">
+            The key stays on this PC and is sent only to the base URL above. Keep the default for Anthropic's API; change it to use an
+            Anthropic-compatible gateway or proxy.
+          </p>
+        )}
       </section>
 
       <section className="card">
@@ -191,10 +223,10 @@ export default function AiAnalyst({ active }: { active: boolean }) {
         <p className="muted small">
           Sends {snapshot.context.connections_included} connection{snapshot.context.connections_included === 1 ? "" : "s"} from {snapshot.apps.length} app
           {snapshot.apps.length === 1 ? "" : "s"}, {snapshot.alerts.length} alert{snapshot.alerts.length === 1 ? "" : "s"} and the open ports (
-          {(payload.length / 1024).toFixed(1)} KB, about {Math.round(payload.length / 3.5 / 1000)}k tokens) to {settings.baseURL || DEFAULT_BASE_URL}. App
+          {(payload.length / 1024).toFixed(1)} KB, about {Math.round(payload.length / 3.5 / 1000)}k tokens) to {settings.provider === "claude-code" ? "Claude Code (your Claude plan)" : settings.baseURL || DEFAULT_BASE_URL}. App
           names, folders (your user name removed), destinations, IPs and ports are included; file contents and traffic payloads are not.
         </p>
-        {!configured && <div className="info">Add an API key or token above to enable analysis.</div>}
+        {!configured && <div className="info">Add an API key or token above, or choose Claude subscription, to enable analysis.</div>}
         {configured && snapshot.apps.length === 0 && <div className="info">No connections recorded in this window yet.</div>}
         {running && <div className="info">Claude is reviewing the activity… this can take a minute.</div>}
         {error && <div className="error">{error}</div>}
