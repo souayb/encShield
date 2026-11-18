@@ -1,4 +1,5 @@
 pub mod advanced;
+pub mod ai;
 pub mod cleaner;
 pub mod disk_analyzer;
 pub mod network;

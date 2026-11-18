@@ -1,4 +1,5 @@
 pub mod advanced;
+pub mod ai_proxy;
 pub mod cleaner;
 pub mod disk_analyzer;
 pub mod fs_utils;

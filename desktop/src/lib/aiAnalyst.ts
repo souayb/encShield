@@ -3,6 +3,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { maxSeverity } from "./network";
 import type { RecorderState } from "./recorder";
+import { aiHttp } from "./tauri";
 
 // AI review of recorded network activity: a privacy-trimmed summary goes to Claude,
 // which returns a structured intrusion/anomaly report.
@@ -49,13 +50,34 @@ function client(s: AiSettings): Anthropic {
     apiKey: s.oauth ? null : s.secret,
     authToken: s.oauth ? s.secret : null,
     baseURL: s.baseURL.trim() || DEFAULT_BASE_URL,
-    // This page is the desktop app's own window (or its local preview), not a website: the
-    // credential belongs to the person running it and is sent only to the base URL above.
+    // Requests leave from the app (or the dev server), not this page; see proxyFetch.
+    // The page is the desktop app's own window, not a website, so the SDK's browser guard doesn't apply.
     dangerouslyAllowBrowser: true,
+    fetch: proxyFetch,
   });
 }
 
 const OAUTH_BETA = "oauth-2025-04-20";
+
+const NULL_BODY_STATUS = new Set([101, 204, 205, 304]);
+
+/**
+ * fetch for the SDK that hands the request to the app (Rust) or the dev server, so it is
+ * sent without a browser Origin. Some organizations refuse browser (CORS) requests.
+ */
+async function proxyFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (init?.body != null && typeof init.body !== "string") throw new Error("Unsupported request body");
+  const signal = init?.signal;
+  const abortError = () => new DOMException("The request was cancelled", "AbortError");
+  if (signal?.aborted) throw abortError();
+  const pending = aiHttp({ url, method: init?.method ?? "GET", headers: [...new Headers(init?.headers).entries()], body: init?.body ?? null });
+  // shortcut: cancelling stops waiting here; the request already sent still runs to completion upstream.
+  const res = signal
+    ? await Promise.race([pending, new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(abortError()), { once: true }))])
+    : await pending;
+  return new Response(NULL_BODY_STATUS.has(res.status) ? null : res.body, { status: res.status, headers: res.headers });
+}
 
 /** Checks the credential, base URL and model with the free Models API. */
 export async function testConnection(s: AiSettings): Promise<string> {
@@ -230,7 +252,11 @@ export function describeError(e: unknown): string {
   if (e instanceof Anthropic.NotFoundError) return "Model or endpoint not found. Check the model and the base URL.";
   if (e instanceof Anthropic.RateLimitError) return "Rate limited by the API. Wait a minute and try again.";
   if (e instanceof Anthropic.APIUserAbortError) return "Cancelled.";
-  if (e instanceof Anthropic.APIConnectionError) return "Couldn't reach the API: check the base URL and your network (a proxy may block it).";
+  if (e instanceof Anthropic.APIConnectionError) {
+    // The app's forwarder reports why (refused URL, DNS, proxy); the SDK keeps that as the cause.
+    const cause = e.cause instanceof Error ? e.cause.message : "";
+    return `Couldn't reach the API${cause ? `: ${cause}` : ""}. Check the base URL and your network (a proxy may block it).`;
+  }
   if (e instanceof Anthropic.APIError) return `API error ${e.status ?? ""}: ${e.message}`;
   return e instanceof Error ? e.message : String(e);
 }

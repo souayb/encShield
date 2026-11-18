@@ -22,6 +22,7 @@ import type {
   SystemSnapshot,
 } from "../src/lib/tauri";
 import { list, runHidden, runScript, script } from "./powershell";
+import { forwardRequest, ProxyRequest } from "./aiProxy";
 import {
   classifyIp,
   commandReferences,
@@ -405,6 +406,8 @@ const HANDLERS: Record<string, Handler> = {
     note: "Capturing needs an administrator prompt, so it only runs in the desktop app.",
   }),
   investigate_program: investigate,
+  // AI Analyst API calls, sent from here so they carry no browser Origin (see aiProxy.ts).
+  ai_http: async (args) => forwardRequest(args.request as ProxyRequest),
   // Read-only probes shared with the app (core/src/pro.rs); the UI normalizes their arrays.
   list_installed_apps: async () => JSON.parse(await runScript(script("../core/scripts/installed-apps.ps1"))),
   list_drivers: async () => JSON.parse(await runScript(script("../core/scripts/drivers.ps1"))),

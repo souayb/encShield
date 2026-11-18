@@ -384,6 +384,14 @@ export async function mockInvoke<T>(command: string, args: Record<string, unknow
         powerPlan: "Balanced",
       } as T;
     }
+    case "ai_http": {
+      // Mock mode has no server side: call directly (works with APIs that allow browser requests, e.g. a local test API).
+      const r = args.request as { url: string; method: string; headers: [string, string][]; body: string | null };
+      const res = await fetch(r.url, { method: r.method, headers: r.headers, body: r.body ?? undefined });
+      const headers: [string, string][] = [];
+      res.headers.forEach((value, name) => headers.push([name, value]));
+      return { status: res.status, headers, body: await res.text() } as T;
+    }
     default:
       throw new Error(`mock: unknown command ${command}`);
   }

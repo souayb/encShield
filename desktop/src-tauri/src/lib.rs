@@ -24,6 +24,7 @@ pub fn run() {
             commands::advanced::uninstall_app,
             commands::advanced::list_drivers,
             commands::advanced::get_power_info,
+            commands::ai::ai_http,
             commands::threat::investigate_program,
             commands::threat::stop_program,
             commands::threat::defender_scan,

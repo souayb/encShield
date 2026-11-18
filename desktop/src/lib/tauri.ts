@@ -495,3 +495,21 @@ export async function getPowerInfo(): Promise<PowerInfo> {
   const raw = await call<PowerInfo>("get_power_info");
   return { ...raw, corePerformancePct: many(raw.corePerformancePct), thermalZones: many(raw.thermalZones) };
 }
+
+export interface ProxyRequest {
+  url: string;
+  method: string;
+  headers: [string, string][];
+  body: string | null;
+}
+
+export interface ProxyResponse {
+  status: number;
+  headers: [string, string][];
+  body: string;
+}
+
+/** One AI Analyst API request, sent by the app (Rust) or the dev server instead of the web view. */
+export function aiHttp(request: ProxyRequest): Promise<ProxyResponse> {
+  return call("ai_http", { request });
+}
