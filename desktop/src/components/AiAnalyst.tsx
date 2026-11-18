@@ -6,11 +6,13 @@ import {
   analyseTraffic,
   buildTrafficSnapshot,
   DEFAULT_BASE_URL,
+  credentialKind,
   describeError,
   loadReports,
   loadSettings,
   MODELS,
   SavedReport,
+  SUBSCRIPTION_HINT,
   saveReports,
   saveSettings,
   testConnection,
@@ -71,7 +73,7 @@ export default function AiAnalyst({ active }: { active: boolean }) {
     try {
       setTesting(`✓ ${await testConnection(draft)}`);
     } catch (e) {
-      setTesting(`✗ ${describeError(e)}`);
+      setTesting(`✗ ${describeError(e, draft.secret)}`);
     }
   }
 
@@ -86,7 +88,7 @@ export default function AiAnalyst({ active }: { active: boolean }) {
       saveReports(next);
       setOpenId(saved.id);
     } catch (e) {
-      setError(describeError(e));
+      setError(describeError(e, settings.secret));
     } finally {
       setRunning(false);
       abort.current = null;
@@ -129,7 +131,7 @@ export default function AiAnalyst({ active }: { active: boolean }) {
           </label>
           <label className="check oauth-check">
             <input type="checkbox" checked={draft.oauth} onChange={(e) => setDraft({ ...draft, oauth: e.target.checked })} />
-            It's an Anthropic OAuth access token (API account login, e.g. from <code>ant auth</code>)
+            Anthropic OAuth access token (API account login)
           </label>
           <label>
             Base URL
@@ -146,6 +148,7 @@ export default function AiAnalyst({ active }: { active: boolean }) {
             </select>
           </label>
         </div>
+        {credentialKind(draft.secret) === "subscription" && <div className="info">{SUBSCRIPTION_HINT}</div>}
         <div className="button-row">
           <button className="primary" onClick={save} disabled={!dirty}>
             Save

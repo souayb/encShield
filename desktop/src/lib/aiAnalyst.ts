@@ -176,18 +176,44 @@ export async function analyseTraffic(s: AiSettings, snapshot: object, windowId: 
   };
 }
 
-/** A readable message for the SDK's typed errors. */
-export function describeError(e: unknown): string {
+/** What kind of credential this looks like, from Anthropic's key prefixes. */
+export function credentialKind(secret: string): "api-key" | "subscription" | "other" {
+  const s = secret.trim();
+  if (s.startsWith("sk-ant-api")) return "api-key";
+  if (s.startsWith("sk-ant-oat")) return "subscription";
+  return "other";
+}
+
+export const SUBSCRIPTION_HINT =
+  "This looks like a Claude subscription (OAuth) token (sk-ant-oat…). Anthropic accepts those only from Claude Code and answers other apps with errors such as a bare 429 \"Error\". Use an API key (sk-ant-api…), or let Claude Code analyse this PC through the MCP server.";
+
+/** A readable message for the SDK's typed errors. `secret` lets it explain subscription-token rejections. */
+export function describeError(e: unknown, secret = ""): string {
+  // With a subscription token, waiting or a smaller model won't help: say what will.
+  if (e instanceof Anthropic.APIError && [400, 401, 403, 429].includes(e.status ?? 0) && credentialKind(secret) === "subscription") {
+    return `The API refused this token (HTTP ${e.status}${e.requestID ? `, request ${e.requestID}` : ""}). ${SUBSCRIPTION_HINT}`;
+  }
+  return describeErrorOnly(e);
+}
+
+function describeErrorOnly(e: unknown): string {
   // Show Anthropic's own reason: it tells a wrong token type apart from a token limited to another product.
-  const reason = e instanceof Anthropic.APIError ? (e.error as { error?: { message?: string } } | undefined)?.error?.message : undefined;
-  if (e instanceof Anthropic.AuthenticationError) return `The key or token was rejected${reason ? `: "${reason}"` : ""}.`;
-  if (e instanceof Anthropic.PermissionDeniedError) return `This key or token isn't allowed to do that${reason ? `: "${reason}"` : ""}.`;
+  const given = e instanceof Anthropic.APIError ? (e.error as { error?: { message?: string } } | undefined)?.error?.message : undefined;
+  // A bare "Error" says nothing; give the status and request id so it can be looked up.
+  const reason =
+    given && given !== "Error"
+      ? given
+      : e instanceof Anthropic.APIError
+        ? `HTTP ${e.status}${given ? ` "${given}"` : ""}${e.requestID ? `, request ${e.requestID}` : ""}`
+        : undefined;
+  if (e instanceof Anthropic.AuthenticationError) return `The key or token was rejected${reason ? `: ${reason}` : ""}.`;
+  if (e instanceof Anthropic.PermissionDeniedError) return `This key or token isn't allowed to do that${reason ? `: ${reason}` : ""}.`;
   if (e instanceof Anthropic.NotFoundError) return "Model or endpoint not found. Check the model and the base URL.";
   if (e instanceof Anthropic.RateLimitError) {
     // The SDK already retried with backoff; say which limit was hit and when it frees up.
     const retryAfter = Number(e.headers?.get("retry-after"));
     const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? ` Try again in about ${Math.ceil(retryAfter)} s.` : " Wait a minute and try again.";
-    return `Rate limited by the API${reason ? `: "${reason}"` : ""}.${wait} A shorter time window or a smaller model (Sonnet 5.5, Haiku 5.5) sends fewer tokens.`;
+    return `Rate limited by the API${reason ? ` (${reason})` : ""}.${wait} A shorter time window or a smaller model (Sonnet 5.5, Haiku 5.5) sends fewer tokens.`;
   }
   if (e instanceof Anthropic.APIUserAbortError) return "Cancelled.";
   if (e instanceof Anthropic.APIConnectionError) {
