@@ -5,6 +5,8 @@ import LineChart from "./LineChart";
 
 const POLL_MS = 20_000;
 const FOLDER_KEY = "facelock.folder";
+/** The facelock.py VERSION this page was written for; an older install lacks commands the page uses. */
+const NEEDS_VERSION = 3;
 
 const STATE: Record<FaceLockStatus["state"], { label: string; badge: string }> = {
   watching: { label: "Watching", badge: "pass" },
@@ -232,6 +234,14 @@ export default function FaceLock({ active }: { active: boolean }) {
       {busy && <div className="info">{busy}</div>}
       {note && <div className="info">{note}</div>}
       {error && <div className="error">{error}</div>}
+      {status.version < NEEDS_VERSION && !busy && (
+        <div className="error">
+          The FaceLock in this folder is older than this page, so some buttons (cameras, rename) won't work.{" "}
+          <button className="link" onClick={() => install(true)}>
+            Update FaceLock
+          </button>
+        </div>
+      )}
       {nobody && !busy && <div className="info">Nobody is enrolled yet. Add yourself under Allowed people, then press Start.</div>}
 
       <div className="stat-grid four">

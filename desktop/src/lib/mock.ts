@@ -462,7 +462,7 @@ function faceLockMock([command, target, value, extra]: string[]) {
   switch (command) {
     case "status":
       return {
-        ok: true, version: 2, home: "C:\\Users\\demo\\FaceLock", running: true, state: d.paused ? "paused" : "watching", paused: d.paused,
+        ok: true, version: 3, home: "C:\\Users\\demo\\FaceLock", running: true, state: d.paused ? "paused" : "watching", paused: d.paused,
         model: "sface", threshold: d.settings.threshold, camera: d.settings.camera, keep_lock_photos: d.settings.keep_lock_photos, photo_days: d.settings.photo_days, strikes_to_lock: 2,
         people: d.people,
         models: [

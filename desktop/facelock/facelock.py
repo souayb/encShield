@@ -38,7 +38,8 @@ import time
 import cv2
 import numpy as np
 
-VERSION = 2
+# Raise with every change the app's page depends on, together with NEEDS_VERSION in src/components/FaceLock.tsx.
+VERSION = 3
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Data folder. Tests point FACELOCK_HOME at a temporary folder.
 HOME = os.environ.get("FACELOCK_HOME") or HERE
