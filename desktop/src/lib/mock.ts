@@ -392,6 +392,10 @@ export async function mockInvoke<T>(command: string, args: Record<string, unknow
       res.headers.forEach((value, name) => headers.push([name, value]));
       return { status: res.status, headers, body: await res.text() } as T;
     }
+    case "facelock":
+      return faceLockMock(args.args as string[]) as T;
+    case "facelock_update":
+      return "FaceLock installed and running." as T;
     default:
       throw new Error(`mock: unknown command ${command}`);
   }
@@ -438,4 +442,69 @@ function privacyReport(seconds: number): PrivacyReport {
     ],
     error: null,
   };
+}
+
+// FaceLock demo: one false lock to review, one stranger, a second model that isn't usable yet.
+const faceLockDemo = {
+  paused: false,
+  people: [{ name: "Owner", samples: { sface: 75, adaface: 0 } as Record<string, number>, crops: 0 }],
+  events: [
+    { id: "20261119-091502-120", time: Date.now() / 1000 - 3 * 3600, kind: "clear", score: 0.24, model: "sface", signin_after: 6, label: null as string | null, has_photo: false, can_teach: true },
+    { id: "20261118-174011-480", time: Date.now() / 1000 - 19 * 3600, kind: "unclear", score: null, model: "sface", signin_after: 240, label: null as string | null, has_photo: false, can_teach: false },
+    { id: "20261117-120344-015", time: Date.now() / 1000 - 47 * 3600, kind: "clear", score: 0.08, model: "sface", signin_after: 1800, label: "stranger" as string | null, has_photo: false, can_teach: true },
+  ],
+  settings: { threshold: 0.3, keep_lock_photos: true, photo_days: 7, camera: 0 } as Record<string, number | boolean>,
+};
+
+function faceLockMock([command, target, value, extra]: string[]) {
+  const d = faceLockDemo;
+  const event = d.events.find((e) => e.id === target);
+  switch (command) {
+    case "status":
+      return {
+        ok: true, version: 2, home: "C:\\Users\\demo\\FaceLock", running: true, state: d.paused ? "paused" : "watching", paused: d.paused,
+        model: "sface", threshold: d.settings.threshold, camera: d.settings.camera, keep_lock_photos: d.settings.keep_lock_photos, photo_days: d.settings.photo_days, strikes_to_lock: 2,
+        people: d.people,
+        models: [
+          { id: "sface", builtin: true, path: "", exists: true, threshold: d.settings.threshold, dim: null, active: true, samples: d.people.reduce((n, p) => n + (p.samples.sface ?? 0), 0) },
+          { id: "adaface", builtin: false, path: "C:\\Users\\demo\\FaceLock\\models\\adaface_ir101.onnx", exists: true, threshold: 0.3, dim: 512, active: false, samples: 0 },
+        ],
+        locks: { day: 1, week: d.events.length, false_week: d.events.filter((e) => (e.label ? e.label !== "stranger" : e.signin_after <= 30)).length, to_review: d.events.filter((e) => !e.label).length },
+        score: { checks: 5210, typical: 0.612, lowest: 0.24 },
+        hours: Array.from({ length: 30 }, (_, i) => ({ hour: String(i), checks: 200, average: 0.55 + 0.1 * Math.sin(i / 3), lowest: 0.3 })),
+      };
+    case "events":
+      return { ok: true, events: d.events };
+    case "evaluate":
+      return { ok: true, models: [{ id: "sface", threshold: d.settings.threshold, samples: 75, strangers: 1, suggested: null, you: { median: 0.914, worst5: 0.658, rejected: 0 }, others: { median: 0.08, highest5: 0.08, accepted: 0 } }] };
+    case "label":
+      if (event) event.label = value === "--stranger" ? "stranger" : extra;
+      return { ok: true };
+    case "enroll": {
+      const person = d.people.find((p) => p.name === value);
+      if (person) person.samples.sface += 25;
+      else d.people.push({ name: value, samples: { sface: 25, adaface: 25 }, crops: 25 });
+      return { ok: true };
+    }
+    case "person-remove":
+      if (d.people.length === 1) throw new Error("That would leave nobody FaceLock recognises, so it would lock everyone. Add another person first, or pause FaceLock.");
+      d.people = d.people.filter((p) => p.name !== target);
+      return { ok: true };
+    case "person-rename":
+      d.people = d.people.map((p) => (p.name === target ? { ...p, name: value } : p));
+      return { ok: true };
+    case "cameras":
+      return { ok: true, cameras: [{ index: 0, size: "640x480" }, { index: 1, size: "1280x720" }] };
+    case "model-use":
+      throw new Error("Only 0 face samples exist for adaface; FaceLock would lock everyone. Add samples for it first (Add samples captures them for every model).");
+    case "set":
+      d.settings[target] = target === "keep_lock_photos" ? value === "true" : Number(value);
+      return { ok: true };
+    case "pause":
+    case "resume":
+      d.paused = command === "pause";
+      return { ok: true };
+    default:
+      return { ok: true };
+  }
 }

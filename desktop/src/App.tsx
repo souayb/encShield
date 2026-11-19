@@ -10,6 +10,7 @@ import InstalledApps from "./components/InstalledApps";
 import Drivers from "./components/Drivers";
 import PowerFreq from "./components/PowerFreq";
 import Benchmarks from "./components/Benchmarks";
+import FaceLock from "./components/FaceLock";
 import FlightRecorder from "./components/FlightRecorder";
 // Loaded on first open: the Anthropic SDK and its schema library are most of its weight.
 const AiAnalyst = lazy(() => import("./components/AiAnalyst"));
@@ -18,7 +19,7 @@ import { formatClock } from "./lib/format";
 import { DataSource, dataSource, setBrowserDataSource } from "./lib/tauri";
 import { NetAlert, startRecorder, useRecorder } from "./lib/recorder";
 
-type Tab = "monitor" | "security" | "network" | "privacy" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "ai";
+type Tab = "monitor" | "security" | "network" | "privacy" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai";
 
 const TABS: { id: Tab; label: string; icon: string; advanced?: boolean }[] = [
   { id: "monitor", label: "System Monitor", icon: "◔" },
@@ -33,6 +34,7 @@ const TABS: { id: Tab; label: string; icon: string; advanced?: boolean }[] = [
   { id: "power", label: "Power & Freq", icon: "ϟ", advanced: true },
   { id: "bench", label: "Benchmarks", icon: "◷", advanced: true },
   { id: "flight", label: "Flight Recorder", icon: "◉", advanced: true },
+  { id: "facelock", label: "FaceLock", icon: "☺", advanced: true },
   { id: "ai", label: "AI Analyst", icon: "✦", advanced: true },
 ];
 
@@ -99,6 +101,7 @@ export default function App() {
             {t.id === "power" && <PowerFreq active={tab === "power"} />}
             {t.id === "bench" && <Benchmarks />}
             {t.id === "flight" && <FlightRecorder />}
+            {t.id === "facelock" && <FaceLock active={tab === "facelock"} />}
             {t.id === "ai" && (
               <Suspense fallback={<div className="panel">Loading…</div>}>
                 <AiAnalyst active={tab === "ai"} />

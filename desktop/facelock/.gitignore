@@ -1,0 +1,15 @@
+# Downloaded by install.ps1
+# Personal biometric data - never commit
+# Runtime
+*.bak
+PAUSED
+__pycache__/
+config.json
+events/
+facelock.log
+models/*.onnx
+owner.npy
+people/
+state.json
+stats.json
+strangers/

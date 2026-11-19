@@ -239,6 +239,7 @@ button.link.danger {
   color: var(--fail);
 }
 
+input[type="number"],
 input[type="text"],
 input[type="password"],
 input[type="search"] {
@@ -1529,4 +1530,29 @@ tr.selected td {
   margin-bottom: 14px;
   font-size: 12px;
   color: var(--muted);
+}
+
+/* FaceLock */
+.button-row .grow {
+  flex: 1;
+  min-width: 220px;
+}
+
+.inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.inline-field input[type="number"] {
+  width: 80px;
+}
+
+.face-photo {
+  display: block;
+  width: 84px;
+  height: 84px;
+  border-radius: 6px;
 }

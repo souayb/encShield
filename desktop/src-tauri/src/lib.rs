@@ -27,6 +27,8 @@ pub fn run() {
             commands::ai::ai_http,
             commands::ai::ai_claude_code,
             commands::ai::ai_codex,
+            commands::facelock::facelock,
+            commands::facelock::facelock_update,
             commands::threat::investigate_program,
             commands::threat::stop_program,
             commands::threat::defender_scan,

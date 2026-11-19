@@ -25,6 +25,7 @@ import { list, runHidden, runScript, script } from "./powershell";
 import { forwardRequest, ProxyRequest } from "./aiProxy";
 import { ClaudeCodeRequest, runClaudeCode } from "./claudeCode";
 import { CodexRequest, runCodex } from "./codexCli";
+import { runFaceLock, updateFaceLock } from "./facelock";
 import {
   classifyIp,
   commandReferences,
@@ -414,6 +415,9 @@ const HANDLERS: Record<string, Handler> = {
   ai_claude_code: async (args) => runClaudeCode(args.request as ClaudeCodeRequest),
   // ... or the OpenAI Codex CLI (the user's ChatGPT plan).
   ai_codex: async (args) => runCodex(args.request as CodexRequest),
+  // FaceLock (Advanced): its own command line, in the folder the user chose (see facelock.ts).
+  facelock: async (args) => runFaceLock(args.folder, args.args),
+  facelock_update: async (args) => updateFaceLock(args.folder),
   // Read-only probes shared with the app (core/src/pro.rs); the UI normalizes their arrays.
   list_installed_apps: async () => JSON.parse(await runScript(script("../core/scripts/installed-apps.ps1"))),
   list_drivers: async () => JSON.parse(await runScript(script("../core/scripts/drivers.ps1"))),

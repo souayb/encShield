@@ -20,6 +20,7 @@ Cross-platform (Windows first, macOS) system analyzer with a cleaner and a secur
 | **Power & Freq** (Advanced) | Effective CPU speed (base clock × `% Processor Performance`, so boost shows above 100%), per-processor speed, ACPI thermal zones (no admin needed), power source, battery and power plan, with history graphs. CPU package power needs a hardware-sensor driver, so it isn't shown. |
 | **Benchmarks** (Advanced) | Single-core, multi-core and memory-bandwidth tests in Web Workers (about 12 s), a score where 1000 is an AMD Ryzen 7 250 laptop, and run history. They measure the app's JavaScript engine, so compare runs in this app, not with native benchmarks. |
 | **Flight Recorder** (Advanced) | Records CPU, memory, per-core load, the busiest processes, open internet connections and alerts every 2 s on any tab (up to an hour), stored in IndexedDB. Replay with a timeline and 1×/4×/16× playback, or export JSON. |
+| **FaceLock** (Advanced) | Locks the PC when the webcam sees a face that isn't an allowed person. It is a local Python program (`facelock/`, OpenCV, installed in `%USERPROFILE%\FaceLock`; **Install / Update FaceLock** copies the bundled version and runs its installer: Python packages, the two face models and start at sign-in, keeping enrolled faces; it needs Python 3.12) that this page drives through its command line. **Monitor**: state, pause/restart, locks and false locks in the last 7 days, your match score per hour against the lock threshold. **Review locks**: each lock shows the time, the score, how soon someone signed back in and a small photo of the face (kept 7 days by default, deleted once you answer; can be turned off); answering with an allowed person's name adds that face to their samples, answering *a stranger* keeps only its numbers to measure how well a threshold keeps others out. **Allowed people**: add a person or more samples from the webcam, rename or remove a person (never the last one). **Settings**: lock threshold, lock photos, and which camera to use (the monitor switches within a second). **Models**: add your own ONNX face-embedding model (112×112 aligned RGB crop scaled to −1…1, e.g. ArcFace or AdaFace); kept face crops are re-embedded with it, each model shows the share of allowed people it would reject and strangers it would accept, with a suggested threshold after 5 marked strangers; switching is refused while allowed people have fewer than 10 samples for that model. Nothing leaves the PC. |
 | **AI Analyst** (Advanced) | Claude reviews the recorded network activity (last hour, 24 h or 7 days) and returns a structured report: overall risk, findings by severity and category (intrusion, malware, command & control, data exfiltration, anomaly, exposed service, policy, privacy) with the evidence and what to do, plus what looked normal. Four ways to run it, each answering against the same report schema: **Claude subscription** (default) runs the Claude Code CLI on this PC (`claude -p`, no tools, no saved session) with Claude Code's own sign-in or a `claude setup-token` token (passed as `CLAUDE_CODE_OAUTH_TOKEN`, API keys removed from that process); **ChatGPT subscription** runs the OpenAI Codex CLI (`codex exec`, read-only sandbox, empty temporary folder, no saved session) signed in with your ChatGPT account; **Local or OpenAI-compatible model** talks to any OpenAI chat API (Ollama, LM Studio, llama.cpp, vLLM with GLM, Qwen and others, or GLM's cloud), lists the server's models, and uses strict structured output, falling back to JSON mode with the schema in the prompt where unsupported (reasoning blocks and code fences are stripped); **Anthropic API** takes an API key or gateway token and an optional Anthropic-compatible base URL (GLM's is `https://open.bigmodel.cn/api/anthropic`), with Claude Opus 5.5 by default and Sonnet 5.5 or Haiku 5.5 for lower cost. **See what is sent** shows the exact data before anything leaves the PC: app names, folders with the Windows user name replaced by `%USERPROFILE%`, destinations, IPs, ports, findings, alerts and listening ports, capped at 300 connections; never file contents or traffic payloads. The traffic is passed as untrusted data so names on the monitored machine can't steer the analysis. Server-side refusal fallbacks are on for Opus and Sonnet. API calls are sent by the app (Rust, `core/src/ai_proxy.rs`) or, in the browser preview, by the dev server (`live/aiProxy.ts`), never by the window itself, so organizations that disable browser (CORS) access work; the forwarder accepts only GET/POST to an `https` (or local `http`) URL with a `/v1/` path. Reports are kept locally (last 10). The key is stored in the app's local storage for now (an OS keychain is the planned upgrade). Subscription tokens can't be used with the Anthropic API option: Anthropic accepts them only from Claude Code, which is why the subscription option runs Claude Code. |
 
 ## Layout
@@ -89,6 +90,21 @@ C++ Build Tools + Windows SDK), skipping anything already present, then builds t
 powershell -ExecutionPolicy Bypass -File scripts/setup-windows.ps1 -Build
 ```
 
+## Self-hosted CI runners
+
+Both workflows (`.github/workflows/desktop.yml`, `mobile.yml`) run on GitHub's runners unless the repository variable
+`CI_RUNNERS` names a self-hosted runner for a job. It is a JSON object: keys `windows`, `macos`, `linux` (desktop) and
+`check`, `android`, `ios` (mobile); values are a runner label or a list of labels. Jobs without an entry stay on GitHub's runners.
+
+```sh
+gh variable set CI_RUNNERS --body '{"windows": ["self-hosted", "Windows"], "linux": ["self-hosted", "Linux"]}'
+gh variable delete CI_RUNNERS   # back to GitHub's runners
+```
+
+A runner needs Git Bash (Windows), Node 22 and `rustup`; a Linux one also needs passwordless `sudo apt-get` for the WebKit
+packages. A PC whose Defender attack-surface rules block unsigned executables (as on the main development PC) can't compile Rust,
+so it can't be the Windows runner.
+
 ## Local dev (Windows)
 
 Prerequisites: [Rust](https://rustup.rs) (MSVC toolchain), Node.js 20+, and the
@@ -108,7 +124,7 @@ npm run dev                    # frontend only, in a browser: live data from thi
 
 `npm run dev` serves the UI in a plain browser at http://localhost:1420. Its dev server includes a **live bridge** (`live/`) that runs the same PowerShell probes as the app (`core/scripts/*.ps1`, compiled into the Rust code with `include_str!`), so the browser shows this PC's real data without compiling anything. That matters on managed machines where security policy blocks freshly built executables.
 
-- **Read-only.** Ending processes, cleaning, quarantine, firewall and startup changes are refused by the bridge; they only work in the desktop app, where Rust re-validates every request.
+- **Read-only.** Ending processes, cleaning, quarantine, firewall and startup changes are refused by the bridge; they only work in the desktop app, where Rust re-validates every request. The exception is FaceLock, whose commands only change FaceLock's own folder.
 - **Local only.** It exists only under `vite` (never in a build), answers only `localhost` requests carrying a custom header, and checks Host/Origin, so other websites can't read your data through it.
 - **Same logic.** Grading, flags and the netstat parser are ported to TypeScript in `live/ports.ts`. The Rust versions are authoritative and unit-tested; keep the two in step.
 - The sidebar badge shows the source (live or mock) and switches between them.

@@ -548,3 +548,67 @@ export interface CodexRequest {
 export function aiCodex(request: CodexRequest): Promise<ClaudeCodeResult> {
   return call("ai_codex", { request });
 }
+
+/** Native file picker; `null` if cancelled. In a browser, asks for the path. */
+export async function pickFile(name: string, extensions: string[]): Promise<string | null> {
+  if (!isTauri) return window.prompt(`Full path of the ${name} file`) || null;
+  const result = await tauriOpen({ multiple: false, filters: [{ name, extensions }] });
+  return typeof result === "string" ? result : null;
+}
+
+// FaceLock prints snake_case JSON (desktop/facelock/facelock.py); kept as is.
+export interface FaceLockStatus {
+  version: number;
+  home: string;
+  running: boolean;
+  state: "watching" | "paused" | "locked" | "trusted" | "stopped";
+  paused: boolean;
+  model: string;
+  threshold: number;
+  camera: number;
+  keep_lock_photos: boolean;
+  photo_days: number;
+  strikes_to_lock: number;
+  people: { name: string; samples: Record<string, number>; crops: number }[];
+  models: { id: string; builtin: boolean; path: string; exists: boolean; threshold: number; dim: number | null; active: boolean; samples: number }[];
+  locks: { day: number; week: number; false_week: number; to_review: number };
+  /** The allowed person's match scores while in view, last 24 recorded hours. */
+  score: { checks: number; typical: number | null; lowest: number | null };
+  hours: { hour: string; checks: number; average: number; lowest: number }[];
+}
+
+export interface FaceLockEvent {
+  id: string;
+  /** Unix seconds. */
+  time: number;
+  /** clear: a face scored below the threshold; unclear: a face that couldn't be checked. */
+  kind: "clear" | "unclear";
+  score: number | null;
+  model: string;
+  /** Seconds until someone signed back in; null if nobody has yet. */
+  signin_after: number | null;
+  /** An allowed person's name, "stranger", or null while not reviewed. */
+  label: string | null;
+  has_photo: boolean;
+  can_teach: boolean;
+}
+
+export interface FaceLockQuality {
+  id: string;
+  threshold: number;
+  samples: number;
+  strangers: number;
+  suggested: number | null;
+  you?: { median: number; worst5: number; rejected: number };
+  others?: { median: number; highest5: number; accepted: number };
+}
+
+/** Runs one FaceLock command in its folder ("" = %USERPROFILE%\FaceLock) and returns what it prints. */
+export function faceLock<T = unknown>(folder: string, args: string[]): Promise<T> {
+  return call("facelock", { folder, args });
+}
+
+/** Installs this app's FaceLock scripts into the folder (the previous facelock.py is kept as .bak) and runs FaceLock's installer; returns its output. */
+export function faceLockUpdate(folder: string): Promise<string> {
+  return call("facelock_update", { folder });
+}

@@ -4,6 +4,7 @@ pub mod claude_code;
 pub mod cleaner;
 pub mod codex_cli;
 pub mod disk_analyzer;
+pub mod facelock;
 pub mod fs_utils;
 pub mod network;
 pub mod powershell;

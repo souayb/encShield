@@ -22,7 +22,7 @@ permissions:
 jobs:
   check:
     name: typecheck + engine tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNERS || '{}').check || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,7 +44,7 @@ jobs:
         run: cargo test -p security-engine
 
   android:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNERS || '{}').android || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: phone/apps/mobile
@@ -88,7 +88,7 @@ jobs:
           make_latest: ${{ !contains(github.ref_name, '-') }}
 
   ios:
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNNERS || '{}').ios || 'macos-latest' }}
     defaults:
       run:
         working-directory: phone/apps/mobile
