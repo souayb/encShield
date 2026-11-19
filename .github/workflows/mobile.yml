@@ -83,6 +83,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist-mobile/*.apk
+          # v1.2.3-beta.1 and similar are pre-releases, not the latest release.
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}
 
   ios:
     runs-on: macos-latest
@@ -132,4 +135,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist-mobile/*.ipa
+          # v1.2.3-beta.1 and similar are pre-releases, not the latest release.
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}
 

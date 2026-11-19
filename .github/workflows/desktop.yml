@@ -138,6 +138,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist-installers/*
+          # v1.2.3-beta.1 and similar are pre-releases, not the latest release.
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}
           append_body: true
           body: |
             Desktop Analyser (${{ matrix.name }}). The macOS build isn't notarized: right-click the app and choose Open the
