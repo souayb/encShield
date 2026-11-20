@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { CheckStatus, runSecurityChecks, SecurityCheck, SecurityReport } from "../lib/tauri";
 import { errorMessage, hostOs } from "../lib/format";
+
+const DEVICE = hostOs === "macos" ? "Mac" : "PC";
 import QuarantineCard from "./QuarantineCard";
 
 const STATUS_LABEL: Record<CheckStatus, string> = {
@@ -118,10 +120,10 @@ export default function SecurityCenter() {
 
 function scoreHeadline(score: number | null): string {
   if (score === null) return "Not enough information to score";
-  if (score >= 90) return "Your PC is well protected";
+  if (score >= 90) return `Your ${DEVICE} is well protected`;
   if (score >= 70) return "Mostly protected — a few things to review";
   if (score >= 50) return "Several protections need attention";
-  return "Your PC is at risk";
+  return `Your ${DEVICE} is at risk`;
 }
 
 function ScoreRing({ score }: { score: number | null }) {

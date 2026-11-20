@@ -109,7 +109,7 @@ export default function NetworkMonitor({ active }: { active: boolean }) {
           <h1>Network</h1>
           <p className="muted">
             Which app is talking to which server. Recorded since {new Date(sessionStart).toLocaleTimeString()}, sampled every{" "}
-            {POLL_INTERVAL_MS / 1000}s{latest ? ` · ${latest.dnsNamesKnown} DNS names learned` : ""}.
+            {POLL_INTERVAL_MS / 1000}s{latest && hostOs === "windows" ? ` · ${latest.dnsNamesKnown} DNS names learned` : ""}.
           </p>
         </div>
         <div className="button-row">

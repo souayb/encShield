@@ -73,7 +73,8 @@ pub fn read_launch_plist(path: &Path) -> Option<LaunchItem> {
     let command = match (program, args.is_empty()) {
         (Some(p), true) => p,
         (Some(p), false) => std::iter::once(quote(&p)).chain(args.iter().skip(1).map(|a| quote(a))).collect::<Vec<_>>().join(" "),
-        (None, _) => args.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" "),
+        (None, true) => "(no program set: this item launches nothing)".to_string(),
+        (None, false) => args.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" "),
     };
     let disabled_in_plist = dict.get("Disabled").and_then(|v| v.as_boolean()).unwrap_or(false);
     Some(LaunchItem { label, command, disabled_in_plist })

@@ -29,7 +29,7 @@ fn reads_codesign_output() {
 #[test]
 fn finds_the_enclosing_app() {
     let exe = Path::new("/Applications/Google Chrome.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper");
-    assert_eq!(enclosing_app(exe), Some(Path::new("/Applications/Google Chrome.app/Contents/Frameworks/Helper.app")));
+    assert_eq!(enclosing_app(exe), Some(Path::new("/Applications/Google Chrome.app")));
     assert_eq!(enclosing_app(Path::new("/usr/local/bin/tool")), None);
 }
 

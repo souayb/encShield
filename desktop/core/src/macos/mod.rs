@@ -132,9 +132,10 @@ pub fn parse_codesign_details(text: &str) -> (&'static str, Option<String>) {
     }
 }
 
-/// The `.app` bundle an executable belongs to, if any.
+/// The installed app an executable belongs to: the outermost `.app`, so a
+/// helper nested inside Chrome's framework resolves to Google Chrome itself.
 pub fn enclosing_app(path: &Path) -> Option<&Path> {
-    path.ancestors().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")))
+    path.ancestors().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app"))).last()
 }
 
 /// `2026-11-20T08:15:00Z` from a `SystemTime`.
