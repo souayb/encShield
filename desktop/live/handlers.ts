@@ -22,6 +22,7 @@ import type {
   SystemSnapshot,
 } from "../src/lib/tauri";
 import { list, runHidden, runScript, script } from "./powershell";
+import { rustCall } from "./rust";
 import {
   classifyIp,
   commandReferences,
@@ -423,6 +424,8 @@ const inFlight = new Map<string, Promise<unknown>>();
 
 export async function handle(command: string, args: Args): Promise<unknown> {
   if (READ_ONLY_COMMANDS.has(command)) throw new Error(READ_ONLY_MESSAGE);
+  // macOS / Linux: no PowerShell, so use the Rust core the desktop app runs.
+  if (process.platform !== "win32") return rustCall(command, args);
   const handler = HANDLERS[command];
   if (!handler) throw new Error(`Unknown command ${command}`);
   const key = `${command}:${JSON.stringify(args)}`;
