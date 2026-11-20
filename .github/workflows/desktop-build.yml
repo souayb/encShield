@@ -1,0 +1,131 @@
+name: Desktop build (one platform)
+
+# Reusable: builds, tests and packages Desktop Analyser for one platform on the runner it's
+# given. desktop.yml calls it on GitHub's runners and, as a fallback, on self-hosted ones.
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: windows, macos or linux
+        required: true
+        type: string
+      runs-on:
+        description: Runner label or list of labels, as JSON (e.g. "macos-latest" or ["self-hosted","macOS"])
+        required: true
+        type: string
+
+jobs:
+  build:
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Platform settings
+        id: platform
+        run: |
+          case "${{ inputs.platform }}" in
+            windows)
+              echo "rust-targets=" >> "$GITHUB_OUTPUT"
+              echo "tauri-args=" >> "$GITHUB_OUTPUT"
+              echo "bundle-dir=desktop/target/release/bundle" >> "$GITHUB_OUTPUT"
+              echo "files=msi/*.msi nsis/*.exe" >> "$GITHUB_OUTPUT" ;;
+            macos)
+              # One universal app for Apple Silicon and Intel Macs.
+              echo "rust-targets=aarch64-apple-darwin,x86_64-apple-darwin" >> "$GITHUB_OUTPUT"
+              echo "tauri-args=--target universal-apple-darwin" >> "$GITHUB_OUTPUT"
+              echo "bundle-dir=desktop/target/universal-apple-darwin/release/bundle" >> "$GITHUB_OUTPUT"
+              echo "files=dmg/*.dmg" >> "$GITHUB_OUTPUT" ;;
+            linux)
+              echo "rust-targets=" >> "$GITHUB_OUTPUT"
+              echo "tauri-args=" >> "$GITHUB_OUTPUT"
+              echo "bundle-dir=desktop/target/release/bundle" >> "$GITHUB_OUTPUT"
+              echo "files=appimage/*.AppImage deb/*.deb rpm/*.rpm" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "Unknown platform: ${{ inputs.platform }}" >&2; exit 1 ;;
+          esac
+
+      - name: Install Linux build dependencies
+        if: inputs.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev libxdo-dev file
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ steps.platform.outputs.rust-targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: ${{ inputs.platform }}
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Test desktop-core
+        # Platform probes are chosen at runtime, so the whole suite runs everywhere
+        # (the macOS job also runs the live probes against the runner).
+        run: cargo test -p desktop-core
+
+      - name: Clippy
+        if: inputs.platform == 'windows'
+        run: cargo clippy --workspace --all-targets
+
+      - name: Build installers
+        run: |
+          # Releases keep the offline WebView2 runtime (installs with no internet, see README).
+          # Branch builds use the 2 MB bootstrapper instead: the offline runtime makes each
+          # Windows build ~420 MB, which exhausts the Actions artifact storage quota.
+          if [ "${{ startsWith(github.ref, 'refs/tags/v') }}" = "true" ]; then
+            npm run tauri build -- ${{ steps.platform.outputs.tauri-args }}
+          else
+            npm run tauri build -- ${{ steps.platform.outputs.tauri-args }} \
+              --config '{"bundle":{"windows":{"webviewInstallMode":{"type":"embedBootstrapper","silent":true}}}}'
+          fi
+
+      - name: Collect installers
+        working-directory: ${{ steps.platform.outputs.bundle-dir }}
+        run: |
+          # A self-hosted runner keeps its workspace between runs: start from an empty folder.
+          rm -rf "$GITHUB_WORKSPACE/dist-installers"
+          mkdir -p "$GITHUB_WORKSPACE/dist-installers"
+          for pattern in ${{ steps.platform.outputs.files }}; do
+            for f in $pattern; do
+              [ -f "$f" ] && cp "$f" "$GITHUB_WORKSPACE/dist-installers/"
+            done
+          done
+          ls -la "$GITHUB_WORKSPACE/dist-installers"
+          [ -n "$(ls -A "$GITHUB_WORKSPACE/dist-installers")" ]
+
+      - name: Upload build (branches)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-analyser-${{ inputs.platform }}
+          path: dist-installers/*
+          if-no-files-found: error
+          retention-days: 14
+
+      # Tagged builds go straight onto the Release (not counted against the artifact quota).
+      - name: Attach to GitHub Release (tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-installers/*
+          # v1.2.3-beta.1 and similar are pre-releases, not the latest release.
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}
+          append_body: true
+          body: |
+            Desktop Analyser (${{ inputs.platform }}). The macOS build isn't notarized: right-click the app and choose Open the
+            first time. Windows installers include the offline WebView2 runtime.

@@ -2,14 +2,20 @@ name: Desktop
 
 # Builds Desktop Analyser installers for Windows, macOS and Linux on every change
 # under desktop/. Pushing a tag like v0.2.0 also publishes them as a GitHub Release.
+#
+# Runners (see desktop/README.md, "Self-hosted CI runners"):
+# - Builds run on GitHub's runners, or on a self-hosted one for a platform the CI_RUNNERS variable names.
+# - Fallback: when SELF_HOSTED_FALLBACK names self-hosted runners, any platform whose GitHub runner
+#   never started (spending limit, billing, an outage) is rebuilt on yours. A build that ran and
+#   failed is a real failure and isn't retried.
 on:
   push:
     # Both lists are needed: with only `tags`, GitHub ignores branch pushes.
     branches: ["**"]
-    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", ".github/workflows/desktop.yml", ".github/workflows/desktop-build.yml"]
     tags: ["v*"]
   pull_request:
-    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+    paths: ["desktop/**", ".github/workflows/desktop.yml", ".github/workflows/desktop-build.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -18,127 +24,75 @@ concurrency:
 
 permissions:
   contents: write # attach installers to a Release on tag builds
+  actions: read # the fallback planner reads which jobs got a runner
 
 jobs:
   build:
-    name: ${{ matrix.name }}
-    # A self-hosted runner replaces GitHub's for a platform when the CI_RUNNERS variable names one (see desktop/README.md).
-    runs-on: ${{ fromJSON(vars.CI_RUNNERS || '{}')[matrix.name] || matrix.os }}
+    name: ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: windows
-            os: windows-latest
-            rust-targets: ""
-            tauri-args: ""
-            bundle-dir: desktop/target/release/bundle
-            files: |
-              msi/*.msi
-              nsis/*.exe
-          - name: macos
-            os: macos-latest
-            # One universal app for Apple Silicon and Intel Macs.
-            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
-            tauri-args: --target universal-apple-darwin
-            bundle-dir: desktop/target/universal-apple-darwin/release/bundle
-            files: |
-              dmg/*.dmg
-          - name: linux
-            # Older glibc than ubuntu-latest, so the AppImage runs on more distributions.
-            os: ubuntu-22.04
-            rust-targets: ""
-            tauri-args: ""
-            bundle-dir: desktop/target/release/bundle
-            files: |
-              appimage/*.AppImage
-              deb/*.deb
-              rpm/*.rpm
-    defaults:
-      run:
-        working-directory: desktop
-        shell: bash
+        platform: [windows, macos, linux]
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      platform: ${{ matrix.platform }}
+      # Linux builds on 22.04: older glibc than ubuntu-latest, so the AppImage runs on more distributions.
+      runs-on: ${{ toJSON(fromJSON(vars.CI_RUNNERS || '{}')[matrix.platform] || fromJSON('{"windows":"windows-latest","macos":"macos-latest","linux":"ubuntu-22.04"}')[matrix.platform]) }}
+
+  fallback-plan:
+    name: Plan self-hosted fallback
+    needs: build
+    if: ${{ always() && needs.build.result == 'failure' && vars.SELF_HOSTED_FALLBACK != '' }}
+    # The planner itself runs on your runner: when GitHub's can't start, neither could this job.
+    runs-on: ${{ fromJSON(vars.SELF_HOSTED_FALLBACK || '{}').plan || 'self-hosted' }}
+    outputs:
+      platforms: ${{ steps.plan.outputs.platforms }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Linux build dependencies
-        if: matrix.name == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev libxdo-dev file
-
-      - uses: actions/setup-node@v4
+      - name: Find platforms whose GitHub runner never started
+        id: plan
+        uses: actions/github-script@v7
+        env:
+          FALLBACK: ${{ vars.SELF_HOSTED_FALLBACK }}
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
+          script: |
+            const fallback = JSON.parse(process.env.FALLBACK);
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              run_id: context.runId,
+              attempt_number: Number(process.env.GITHUB_RUN_ATTEMPT),
+              per_page: 100,
+            });
+            // Hosted build jobs are named "<platform> / build". One that GitHub refused to start
+            // (spending limit, billing) fails with no runner assigned and no steps run.
+            const notStarted = jobs
+              .filter((j) => / \/ build$/.test(j.name) && !j.name.includes("(self-hosted)"))
+              .filter((j) => j.conclusion === "failure" && !j.runner_id && (j.steps ?? []).length === 0)
+              .map((j) => j.name.split(" / ")[0]);
+            const platforms = notStarted.filter((p) => fallback[p]);
+            const skipped = notStarted.filter((p) => !fallback[p]);
+            core.info(`GitHub runner never started for: ${notStarted.join(", ") || "none"}`);
+            core.info(`Rebuilding on self-hosted runners: ${platforms.join(", ") || "none"}`);
+            if (skipped.length) core.warning(`No self-hosted fallback configured for: ${skipped.join(", ")}`);
+            await core.summary
+              .addHeading("Self-hosted fallback", 3)
+              .addList([
+                `GitHub runner never started: ${notStarted.join(", ") || "none"}`,
+                `Rebuilt on self-hosted runners: ${platforms.join(", ") || "none"}`,
+                ...(skipped.length ? [`No fallback runner configured: ${skipped.join(", ")}`] : []),
+              ])
+              .write();
+            core.setOutput("platforms", JSON.stringify(platforms));
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.rust-targets }}
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktop
-          key: ${{ matrix.name }}
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Test desktop-core
-        # Platform probes are chosen at runtime, so the whole suite runs everywhere
-        # (the macOS job also runs the live probes against the runner).
-        run: cargo test -p desktop-core
-
-      - name: Clippy
-        if: matrix.name == 'windows'
-        run: cargo clippy --workspace --all-targets
-
-      - name: Build installers
-        run: |
-          # Releases keep the offline WebView2 runtime (installs with no internet, see README).
-          # Branch builds use the 2 MB bootstrapper instead: the offline runtime makes each
-          # Windows build ~420 MB, which exhausts the Actions artifact storage quota.
-          if [ "${{ startsWith(github.ref, 'refs/tags/v') }}" = "true" ]; then
-            npm run tauri build -- ${{ matrix.tauri-args }}
-          else
-            npm run tauri build -- ${{ matrix.tauri-args }} \
-              --config '{"bundle":{"windows":{"webviewInstallMode":{"type":"embedBootstrapper","silent":true}}}}'
-          fi
-
-      - name: Collect installers
-        id: collect
-        working-directory: ${{ matrix.bundle-dir }}
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/dist-installers"
-          while IFS= read -r pattern; do
-            [ -z "$pattern" ] && continue
-            for f in $pattern; do
-              [ -f "$f" ] && cp "$f" "$GITHUB_WORKSPACE/dist-installers/"
-            done
-          done <<< "${{ matrix.files }}"
-          ls -la "$GITHUB_WORKSPACE/dist-installers"
-          [ -n "$(ls -A "$GITHUB_WORKSPACE/dist-installers")" ]
-
-      - name: Upload build (branches)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: desktop-analyser-${{ matrix.name }}
-          path: dist-installers/*
-          if-no-files-found: error
-          retention-days: 14
-
-      # Tagged builds go straight onto the Release (not counted against the artifact quota).
-      - name: Attach to GitHub Release (tags)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist-installers/*
-          # v1.2.3-beta.1 and similar are pre-releases, not the latest release.
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          make_latest: ${{ !contains(github.ref_name, '-') }}
-          append_body: true
-          body: |
-            Desktop Analyser (${{ matrix.name }}). The macOS build isn't notarized: right-click the app and choose Open the
-            first time. Windows installers include the offline WebView2 runtime.
+  fallback:
+    name: ${{ matrix.platform }} (self-hosted)
+    needs: fallback-plan
+    if: ${{ always() && needs.fallback-plan.result == 'success' && needs.fallback-plan.outputs.platforms != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.fallback-plan.outputs.platforms || '[]') }}
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      platform: ${{ matrix.platform }}
+      runs-on: ${{ toJSON(fromJSON(vars.SELF_HOSTED_FALLBACK || '{}')[matrix.platform]) }}
