@@ -603,8 +603,10 @@ name = "desktop-core"
 version = "0.1.0"
 dependencies = [
  "dirs 5.0.1",
+ "plist",
  "serde",
  "serde_json",
+ "sha2",
  "sysinfo",
  "tempfile",
  "trash",

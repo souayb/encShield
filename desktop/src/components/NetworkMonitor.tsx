@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { getNetworkSnapshot, ListenerView, NetworkSnapshot, Severity } from "../lib/tauri";
 import { buildGraph, FlowEntry, FlowGraph, maxSeverity, mergeSnapshot } from "../lib/network";
-import { errorMessage } from "../lib/format";
+import { errorMessage, hostOs } from "../lib/format";
 import InvestigatePanel from "./InvestigatePanel";
 
 const POLL_INTERVAL_MS = 3000;
@@ -252,8 +252,10 @@ export default function NetworkMonitor({ active }: { active: boolean }) {
         </div>
         {tableRows.length === 0 && <p className="muted">Nothing to show.</p>}
         <p className="muted small">
-          Connections are sampled, so calls shorter than a few seconds may be missed. Host names come from the Windows DNS cache: an IP with no
-          name means the app connected without a normal DNS lookup.
+          Connections are sampled, so calls shorter than a few seconds may be missed.{" "}
+          {hostOs === "windows"
+            ? "Host names come from the Windows DNS cache: an IP with no name means the app connected without a normal DNS lookup."
+            : "macOS doesn't expose its DNS cache, so servers are shown by IP address. Use the Privacy tab to see the names your traffic reveals."}
         </p>
       </section>
 

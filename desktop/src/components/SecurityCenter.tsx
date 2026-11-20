@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { CheckStatus, runSecurityChecks, SecurityCheck, SecurityReport } from "../lib/tauri";
-import { errorMessage } from "../lib/format";
+import { errorMessage, hostOs } from "../lib/format";
 import QuarantineCard from "./QuarantineCard";
 
 const STATUS_LABEL: Record<CheckStatus, string> = {
@@ -56,7 +56,7 @@ export default function SecurityCenter() {
         <div>
           <h1>Security</h1>
           <p className="muted">
-            {report?.osName ? `${report.osName}${report.osBuild ? ` ${report.osBuild}` : ""}` : "Windows security posture checkup"}
+            {report?.osName ? `${report.osName}${report.osBuild ? ` ${report.osBuild}` : ""}` : hostOs === "macos" ? "macOS security posture checkup" : "Windows security posture checkup"}
             {lastRun && ` · checked ${lastRun.toLocaleTimeString()}`}
           </p>
         </div>
@@ -68,7 +68,7 @@ export default function SecurityCenter() {
       {error && <div className="error">{error}</div>}
       {report?.error && <div className="error">{report.error}</div>}
 
-      {loading && !report && <div className="card">Inspecting Defender, firewall, encryption and account settings… this can take a few seconds.</div>}
+      {loading && !report && <div className="card">{hostOs === "macos" ? "Inspecting FileVault, Gatekeeper, firewall, updates and account settings…" : "Inspecting Defender, firewall, encryption and account settings… this can take a few seconds."}</div>}
 
       {report && report.supported && report.checks.length > 0 && (
         <>
@@ -83,7 +83,7 @@ export default function SecurityCenter() {
                 {counts.unknown > 0 && <span className="badge unknown">{counts.unknown} unknown</span>}
               </div>
               {!report.isAdmin && counts.unknown > 0 && (
-                <p className="muted small">Some checks need administrator rights. Restart the app with "Run as administrator" to read them.</p>
+                <p className="muted small">{hostOs === "windows" ? 'Some checks need administrator rights. Restart the app with "Run as administrator" to read them.' : "Some settings couldn't be read on this Mac."}</p>
               )}
             </div>
           </div>

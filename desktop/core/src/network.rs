@@ -12,6 +12,10 @@
 //!   Names are remembered for the whole session because cache entries expire.
 //! - Authenticode signatures of each process executable, checked once per path.
 //!
+//! On macOS, sockets come from `nettop` and signatures from `codesign`
+//! (`crate::macos::network`). macOS has no readable DNS cache, so host names
+//! aren't known there and the raw-IP heuristic is skipped.
+//!
 //! Polling only sees connections that are open at the moment of the sample,
 //! so very short calls can be missed.
 
@@ -131,6 +135,10 @@ pub struct NetworkMonitor {
     dns_refreshing: Arc<AtomicBool>,
     dns_refreshed: Option<Instant>,
     signatures: HashMap<String, SignatureInfo>,
+    /// macOS: `codesign --verify` hashes the whole binary (seconds for large
+    /// apps), so checks run on a background thread and land here.
+    pending_signatures: Arc<Mutex<Vec<(String, SignatureInfo)>>>,
+    signatures_checking: Arc<AtomicBool>,
 }
 
 const DNS_REFRESH_INTERVAL: Duration = Duration::from_secs(15);
@@ -152,6 +160,8 @@ impl NetworkMonitor {
             dns_refreshing: Arc::default(),
             dns_refreshed: None,
             signatures: HashMap::new(),
+            pending_signatures: Arc::default(),
+            signatures_checking: Arc::default(),
         }
     }
 
@@ -173,19 +183,26 @@ impl NetworkMonitor {
 
     pub fn snapshot(&mut self) -> NetworkSnapshot {
         let captured_at_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-        if std::env::consts::OS != "windows" {
+        let os = std::env::consts::OS;
+        if os != "windows" && os != "macos" {
             return NetworkSnapshot {
                 supported: false,
                 captured_at_ms,
                 connections: vec![],
                 listeners: vec![],
                 dns_names_known: 0,
-                error: Some("Network monitoring is currently implemented for Windows only".into()),
+                error: Some("Network monitoring is currently available on Windows and macOS".into()),
             };
         }
+        let has_dns_cache = os == "windows";
 
-        let sockets = match powershell::run_hidden("netstat.exe", &["-ano"], &[], NETSTAT_TIMEOUT) {
-            Ok(output) => parse_netstat(&output),
+        let read = if os == "macos" {
+            crate::macos::network::read_sockets()
+        } else {
+            powershell::run_hidden("netstat.exe", &["-ano"], &[], NETSTAT_TIMEOUT).map(|output| parse_netstat(&output))
+        };
+        let sockets = match read {
+            Ok(sockets) => sockets,
             Err(error) => {
                 return NetworkSnapshot {
                     supported: true,
@@ -198,7 +215,9 @@ impl NetworkMonitor {
             }
         };
 
-        self.refresh_dns_in_background();
+        if has_dns_cache {
+            self.refresh_dns_in_background();
+        }
 
         let pids: Vec<Pid> = sockets.iter().map(|s| Pid::from_u32(s.pid)).collect::<BTreeSet<_>>().into_iter().collect();
         self.sys.refresh_processes(ProcessesToUpdate::Some(&pids), true);
@@ -223,7 +242,19 @@ impl NetworkMonitor {
             .into_iter()
             .take(MAX_SIGNATURE_CHECKS_PER_POLL)
             .collect();
-        if !unchecked.is_empty() {
+        if os == "macos" {
+            let finished = std::mem::take(&mut *self.pending_signatures.lock().unwrap_or_else(|p| p.into_inner()));
+            self.signatures.extend(finished);
+            let unchecked: Vec<String> = unchecked.into_iter().filter(|exe| !self.signatures.contains_key(exe)).collect();
+            if !unchecked.is_empty() && !self.signatures_checking.swap(true, Ordering::AcqRel) {
+                let (pending, checking) = (self.pending_signatures.clone(), self.signatures_checking.clone());
+                std::thread::spawn(move || {
+                    let results = crate::macos::network::check_signatures(&unchecked);
+                    pending.lock().unwrap_or_else(|p| p.into_inner()).extend(results);
+                    checking.store(false, Ordering::Release);
+                });
+            }
+        } else if !unchecked.is_empty() {
             // A failed check only loses the "unsigned" flag, not the snapshot.
             if let Ok(results) = check_signatures(&unchecked) {
                 self.signatures.extend(results);
@@ -242,7 +273,11 @@ impl NetworkMonitor {
                     let remote_scope = classify_ip(&remote_ip);
                     let remote_hosts = dns.get(&remote_ip).map(rank_host_names).unwrap_or_default();
                     let signature = exe_path.as_ref().and_then(|exe| self.signatures.get(exe)).cloned();
-                    let flags = connection_flags(remote_scope, remote_port, &remote_hosts, exe_path.as_deref(), signature.as_ref());
+                    let mut flags = connection_flags(remote_scope, remote_port, &remote_hosts, exe_path.as_deref(), signature.as_ref());
+                    if !has_dns_cache {
+                        // No DNS source: every connection would look like a raw-IP one.
+                        flags.retain(|f| f.code != "raw-ip");
+                    }
                     connections.push(ConnectionView {
                         id: format!("{}|{}|{}|{}|{}", socket.protocol, socket.local_port, remote_ip, remote_port, socket.pid),
                         protocol: socket.protocol.into(),
@@ -412,7 +447,7 @@ pub fn service_name(port: u16) -> Option<&'static str> {
 /// Ports normal desktop software uses to reach the internet. Anything else to
 /// a public address is worth a look, not necessarily bad.
 fn is_common_outbound_port(port: u16) -> bool {
-    matches!(port, 80 | 443 | 53 | 853 | 123 | 22 | 465 | 587 | 993 | 995 | 143 | 3478 | 5228 | 8080 | 8443)
+    matches!(port, 80 | 443 | 53 | 853 | 123 | 22 | 465 | 587 | 993 | 995 | 143 | 3478 | 5223 | 5228 | 8080 | 8443)
         // Microsoft Teams / WebRTC media relays.
         || (3478..=3481).contains(&port)
 }
@@ -430,22 +465,27 @@ pub fn connection_flags(
     }
 
     if let Some(sig) = signature {
-        if sig.status != "Valid" {
-            let message = match sig.status.as_str() {
-                "NotSigned" => "Executable is not digitally signed".to_string(),
-                "HashMismatch" => "Executable's signature doesn't match its contents (possibly tampered)".to_string(),
-                other => format!("Executable signature is not valid ({other})"),
-            };
-            let severity = if sig.status == "NotSigned" { Severity::Medium } else { Severity::High };
+        let flag = match sig.status.as_str() {
+            "Valid" | "Unknown" => None,
+            "NotSigned" => Some((Severity::Medium, "Executable is not digitally signed".to_string())),
+            // macOS: local builds and many Homebrew tools. Signed, but nobody vouches for it.
+            "AdHoc" => Some((Severity::Info, "Executable is signed ad hoc, with no publisher identity".to_string())),
+            "HashMismatch" | "Invalid" => Some((Severity::High, "Executable's signature doesn't match its contents (possibly tampered)".to_string())),
+            other => Some((Severity::High, format!("Executable signature is not valid ({other})"))),
+        };
+        if let Some((severity, message)) = flag {
             flags.push(Flag { code: "unsigned", severity, message });
         }
     }
 
     if let Some(exe) = exe_path {
         let lower = exe.to_lowercase().replace('/', "\\");
-        let suspicious_dir = ["\\appdata\\local\\temp\\", "\\windows\\temp\\", "\\downloads\\", "\\$recycle.bin\\", "\\users\\public\\"]
-            .iter()
-            .find(|dir| lower.contains(*dir));
+        let dirs: &[&str] = if exe.starts_with('/') {
+            &["\\downloads\\", "\\.trash\\", "\\users\\shared\\", "\\tmp\\", "\\private\\var\\tmp\\"]
+        } else {
+            &["\\appdata\\local\\temp\\", "\\windows\\temp\\", "\\downloads\\", "\\$recycle.bin\\", "\\users\\public\\"]
+        };
+        let suspicious_dir = dirs.iter().find(|dir| lower.contains(*dir));
         if let Some(dir) = suspicious_dir {
             flags.push(Flag {
                 code: "suspicious-location",

@@ -363,3 +363,37 @@ fn identifies_tunnel_interfaces() {
     assert!(is_tunnel_interface("utun4"));
     assert!(!is_tunnel_interface("en0"));
 }
+
+#[test]
+fn reads_linux_default_route_interface() {
+    let table = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
+        docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n\
+        wlp3s0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n\
+        enp0s31f6\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n";
+    assert_eq!(linux::parse_default_interface(table).as_deref(), Some("enp0s31f6"));
+    assert_eq!(linux::parse_default_interface("Iface\tDestination\n"), None);
+}
+
+#[test]
+fn linux_capture_arguments_are_validated() {
+    let file = Path::new("/tmp/desktop-analyser-capture-1/capture.pcap");
+    let args = linux::build_args("/usr/bin/timeout", "/usr/sbin/tcpdump", Some("wlp3s0"), file, 30).unwrap();
+    assert_eq!(args[..5], ["/usr/bin/timeout", "-s", "INT", "30", "/usr/sbin/tcpdump"]);
+    assert!(args.windows(2).any(|w| w == ["-i", "wlp3s0"]));
+    assert!(args.windows(2).any(|w| w == ["-w", "/tmp/desktop-analyser-capture-1/capture.pcap"]));
+    assert_eq!(args.last().unwrap(), "port 53 or port 853 or port 443");
+
+    let any = linux::build_args("/usr/bin/timeout", "/usr/sbin/tcpdump", None, file, 30).unwrap();
+    assert!(any.windows(2).any(|w| w == ["-i", "any"]));
+
+    assert!(linux::build_args("t", "d", Some("eth0; rm -rf ~"), file, 30).is_err());
+    assert!(linux::build_args("t", "d", Some("eth0"), Path::new("/tmp/it's/capture.pcap"), 30).is_err());
+    assert!(linux::build_args("t", "d", Some("eth0"), Path::new("relative/capture.pcap"), 30).is_err());
+}
+
+#[test]
+fn linux_pkexec_refusal_is_explained() {
+    assert!(linux::explain_failure(126, "").contains("declined"));
+    assert!(linux::explain_failure(127, "Error executing command as another user").contains("declined"));
+    assert!(linux::explain_failure(1, "tcpdump: eth9: No such device").contains("No such device"));
+}

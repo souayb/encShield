@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { listStartupEntries, setStartupEntryEnabled, StartupEntry, StartupReport } from "../lib/tauri";
-import { errorMessage } from "../lib/format";
+import { errorMessage, hostOs } from "../lib/format";
 
 export default function StartupApps() {
   const [report, setReport] = useState<StartupReport | null>(null);
@@ -29,7 +29,7 @@ export default function StartupApps() {
     setError(null);
     try {
       await setStartupEntryEnabled(entry.id, !entry.enabled);
-      // Update in place rather than rescanning: the scan is a PowerShell round trip.
+      // Update in place rather than rescanning: the scan is a slow round trip on Windows.
       setReport((prev) =>
         prev && { ...prev, entries: prev.entries.map((e) => (e.id === entry.id ? { ...e, enabled: !entry.enabled } : e)) },
       );
@@ -48,7 +48,9 @@ export default function StartupApps() {
         <div>
           <h1>Startup Apps</h1>
           <p className="muted">
-            Programs that launch when you sign in. Disabling one keeps it installed; it just won't start automatically.
+            {hostOs === "macos"
+              ? "Launch agents (start when you sign in) and launch daemons (start with the Mac). Disabling one keeps it installed; it just won't start automatically from the next sign-in or restart. Apple's own items are not listed."
+              : "Programs that launch when you sign in. Disabling one keeps it installed; it just won't start automatically."}
           </p>
         </div>
         <button onClick={refresh} disabled={loading}>
@@ -57,7 +59,7 @@ export default function StartupApps() {
       </header>
 
       {error && <div className="error">{error}</div>}
-      {report && !report.supported && <div className="card">Startup app management is currently available on Windows only.</div>}
+      {report && !report.supported && <div className="card">Startup app management is currently available on Windows and macOS.</div>}
 
       {report?.supported && (
         <section className="card">
@@ -65,7 +67,7 @@ export default function StartupApps() {
             <h2>
               {enabledCount} of {report.entries.length} enabled
             </h2>
-            {!report.isAdmin && <span className="muted small">All-users entries need administrator rights to change.</span>}
+            {!report.isAdmin && <span className="muted small">All-users entries need {hostOs === "macos" ? "an administrator account" : "administrator rights"} to change.</span>}
           </div>
           {report.entries.length === 0 ? (
             <p className="muted">No startup programs found.</p>

@@ -1,4 +1,5 @@
 //! Programs Windows launches at sign-in (registry Run keys + Startup folders),
+//! or, on macOS, launchd agents and daemons (`crate::macos::startup`),
 //! with enable/disable via the same `StartupApproved` registry values Task
 //! Manager's Startup tab uses. Disabling never deletes the entry or the
 //! program, so it is always reversible.
@@ -59,6 +60,9 @@ fn approved_key_for_source(source: &str) -> Option<String> {
 }
 
 pub fn list_startup_entries() -> Result<StartupReport, String> {
+    if std::env::consts::OS == "macos" {
+        return crate::macos::startup::list();
+    }
     if std::env::consts::OS != "windows" {
         return Ok(StartupReport { supported: false, is_admin: false, entries: vec![] });
     }
@@ -84,6 +88,9 @@ pub fn parse_startup_report(json: &str) -> Result<StartupReport, String> {
 }
 
 pub fn set_startup_entry_enabled(id: &str, enabled: bool) -> Result<(), String> {
+    if std::env::consts::OS == "macos" {
+        return crate::macos::startup::set_enabled(id, enabled);
+    }
     // Re-list rather than trusting the id: only an entry that actually exists
     // right now, from a known source, can be toggled.
     let report = list_startup_entries()?;

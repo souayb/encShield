@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { DirEntryNode, DiskSnapshot, getSystemSnapshot, pickFolder, revealInFileManager, scanDirectory } from "../lib/tauri";
-import { errorMessage, formatBytes } from "../lib/format";
+import { errorMessage, fileManagerName, formatBytes } from "../lib/format";
 
 const DEPTH_OPTIONS = [2, 3, 4, 6];
 const DEFAULT_SCAN_DEPTH = 3;
@@ -56,7 +56,7 @@ export default function DiskAnalyzer() {
       <header className="view-header">
         <div>
           <h1>Disk Analyzer</h1>
-          <p className="muted">Find what's taking up space. Click a folder to expand it; double-click to open it in Explorer.</p>
+          <p className="muted">Find what's taking up space. Click a folder to expand it; double-click to open it in {fileManagerName}.</p>
         </div>
       </header>
 

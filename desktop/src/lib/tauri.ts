@@ -274,7 +274,7 @@ export function getNetworkSnapshot(): Promise<NetworkSnapshot> {
 export type PrivacyLevel = "high" | "medium" | "info" | "good";
 
 export interface PrivacyInfo {
-  platform: "windows" | "macos" | "other";
+  platform: "windows" | "macos" | "linux" | "other";
   supported: boolean;
   tool: string;
   note: string;
@@ -348,6 +348,8 @@ export interface FileFacts {
   zoneId: number | null;
   referrerUrl: string | null;
   hostUrl: string | null;
+  /** macOS: the app that downloaded the file. */
+  downloadAgent?: string | null;
   scheduledTasks: ScheduledTaskRef[];
   services: ServiceRef[];
   installedProgram: { name: string; publisher: string; installLocation: string } | null;

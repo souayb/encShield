@@ -1,6 +1,7 @@
 pub mod cleaner;
 pub mod disk_analyzer;
 pub mod fs_utils;
+pub mod macos;
 pub mod network;
 pub mod powershell;
 pub mod privacy;

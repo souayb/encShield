@@ -18,3 +18,16 @@ export function formatDuration(totalSeconds: number): string {
 export function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
+
+export type HostOs = "windows" | "macos" | "linux";
+
+/** The OS the UI runs on, from the webview's user agent (no extra Tauri plugin needed). */
+export const hostOs: HostOs = (() => {
+  const ua = typeof navigator === "undefined" ? "" : navigator.userAgent;
+  if (/Windows/i.test(ua)) return "windows";
+  if (/Mac OS X|Macintosh/i.test(ua)) return "macos";
+  return "linux";
+})();
+
+/** What the platform calls its file manager, for "Show in …" buttons. */
+export const fileManagerName = hostOs === "windows" ? "Explorer" : hostOs === "macos" ? "Finder" : "file manager";

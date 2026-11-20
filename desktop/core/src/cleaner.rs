@@ -231,8 +231,10 @@ fn junk_roots_for_current_os() -> Vec<JunkRoot> {
             }
         }
         _ => {
-            // Linux fallback, useful for developing/testing this feature itself.
-            add("cache", "User cache directory", home.join(".cache"));
+            // Linux and other Unixes: the XDG cache holds browser, thumbnail
+            // and app caches. The trash is left alone; emptying it here would
+            // orphan its `.trashinfo` records.
+            add("cache", "User cache directory", std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".cache")));
         }
     }
 

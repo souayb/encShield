@@ -12,7 +12,7 @@ import {
   setStartupEntryEnabled,
   stopProgram,
 } from "../lib/tauri";
-import { errorMessage, formatBytes } from "../lib/format";
+import { errorMessage, fileManagerName, formatBytes, hostOs } from "../lib/format";
 import { QUARANTINE_CHANGED } from "./QuarantineCard";
 
 type Busy = null | "stop" | "scan" | "block" | "quarantine" | string;
@@ -117,37 +117,41 @@ export default function InvestigatePanel({ path, onClose, onChanged }: { path: s
                       })
                     }
                   />
-                  <ActionButton
-                    label="Scan with Defender"
-                    hint="removes it if it's known malware"
-                    disabled={!file.exists || busy !== null}
-                    busy={busy === "scan"}
-                    onClick={() =>
-                      run("scan", null, async () => {
-                        const result = await defenderScan(path);
-                        if (!result.threatFound) return result.message;
-                        setNotice({ tone: "warn", text: result.message });
-                        return null;
-                      })
-                    }
-                  />
-                  <ActionButton
-                    label="Block internet access"
-                    hint={data.isAdmin ? "firewall rule, in and out" : "needs administrator"}
-                    disabled={blocked || busy !== null}
-                    busy={busy === "block"}
-                    onClick={() =>
-                      run(
-                        "block",
-                        `Add Windows Firewall rules that block all network traffic for ${name}?`,
-                        async () => {
-                          await blockProgramNetwork(path);
-                          return `${name} can no longer reach the network. Remove the "Desktop Analyser block" rules in Windows Defender Firewall to undo.`;
-                        },
-                        false,
-                      )
-                    }
-                  />
+                  {hostOs === "windows" && (
+                    <>
+                      <ActionButton
+                        label="Scan with Defender"
+                        hint="removes it if it's known malware"
+                        disabled={!file.exists || busy !== null}
+                        busy={busy === "scan"}
+                        onClick={() =>
+                          run("scan", null, async () => {
+                            const result = await defenderScan(path);
+                            if (!result.threatFound) return result.message;
+                            setNotice({ tone: "warn", text: result.message });
+                            return null;
+                          })
+                        }
+                      />
+                      <ActionButton
+                        label="Block internet access"
+                        hint={data.isAdmin ? "firewall rule, in and out" : "needs administrator"}
+                        disabled={blocked || busy !== null}
+                        busy={busy === "block"}
+                        onClick={() =>
+                          run(
+                            "block",
+                            `Add Windows Firewall rules that block all network traffic for ${name}?`,
+                            async () => {
+                              await blockProgramNetwork(path);
+                              return `${name} can no longer reach the network. Remove the "Desktop Analyser block" rules in Windows Defender Firewall to undo.`;
+                            },
+                            false,
+                          )
+                        }
+                      />
+                    </>
+                  )}
                   <ActionButton
                     label="Quarantine"
                     hint="stop, then move into a locked folder (restorable)"
@@ -186,7 +190,8 @@ export default function InvestigatePanel({ path, onClose, onChanged }: { path: s
                 <dl className="facts">
                   {file.hostUrl && <Fact label="Download URL">{showFullUrls ? file.hostUrl : redact(file.hostUrl)}</Fact>}
                   {file.referrerUrl && <Fact label="From page">{showFullUrls ? file.referrerUrl : redact(file.referrerUrl)}</Fact>}
-                  {file.zoneId !== null && <Fact label="Windows zone">{zoneName(file.zoneId)}</Fact>}
+                  {file.zoneId !== null && <Fact label={hostOs === "windows" ? "Windows zone" : "Quarantine flag"}>{hostOs === "windows" ? zoneName(file.zoneId) : "Downloaded from the internet (checked by Gatekeeper)"}</Fact>}
+                  {file.downloadAgent && <Fact label="Downloaded by">{file.downloadAgent}</Fact>}
                   {file.createdUtc && <Fact label="Arrived on disk">{new Date(file.createdUtc).toLocaleString()}</Fact>}
                   {data.instances.map((i) => (
                     <Fact key={i.pid} label={`Running (PID ${i.pid})`}>
@@ -295,7 +300,7 @@ export default function InvestigatePanel({ path, onClose, onChanged }: { path: s
                       Look up hash on VirusTotal ↗
                     </button>
                   )}
-                  {file.exists && <button onClick={() => revealInFileManager(path).catch((e) => setError(errorMessage(e)))}>Show in Explorer</button>}
+                  {file.exists && <button onClick={() => revealInFileManager(path).catch((e) => setError(errorMessage(e)))}>Show in {fileManagerName}</button>}
                 </div>
               </section>
             </>
