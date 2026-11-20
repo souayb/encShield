@@ -32,8 +32,9 @@ class SecurityEngineModule(reactContext: ReactApplicationContext) :
     @ReactMethod
     fun evaluateScan(findings: ReadableArray, ruleset: ReadableMap, promise: Promise) {
         try {
-            val engineFindings = (0 until findings.size()).map { i ->
-                readableMapToEngineFinding(findings.getMap(i))
+            // getMap is nullable since React Native 0.80; a null entry isn't a finding, so skip it.
+            val engineFindings = (0 until findings.size()).mapNotNull { i ->
+                findings.getMap(i)?.let { readableMapToEngineFinding(it) }
             }
             val engineRuleset = readableMapToEngineRuleset(ruleset)
 
@@ -110,8 +111,8 @@ class SecurityEngineModule(reactContext: ReactApplicationContext) :
         }
 
         val bandsArray = map.getArray("scoreBands")
-        val bands = (0 until (bandsArray?.size() ?: 0)).map { i ->
-            val bandMap = bandsArray!!.getMap(i)
+        val bands = (0 until (bandsArray?.size() ?: 0)).mapNotNull { i ->
+            val bandMap = bandsArray?.getMap(i) ?: return@mapNotNull null
             EngineScoreBand(
                 band = bandMap.getString("band") ?: "",
                 minScore = bandMap.getInt("minScore"),

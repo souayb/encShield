@@ -1,20 +1,56 @@
 # Desktop Analyser
 
-Cross-platform (Windows first, macOS) system analyzer with a cleaner and a security checkup, built on Tauri
+Cross-platform (Windows, macOS, Linux) system analyzer with a cleaner and a security checkup, built on Tauri
 (Rust core + React frontend).
+
+## Platform support
+
+The app builds and runs on all three. Every tab, including the Advanced section, works on Windows and macOS; on
+Linux, the tabs that aren't implemented yet say so plainly.
+
+| Tab | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| System Monitor, Disk Analyzer | ✓ | ✓ | ✓ |
+| Cleaner | ✓ (full list below) | ✓ user caches (incl. browsers), logs, crash reports, Trash | `~/.cache` (`$XDG_CACHE_HOME`) |
+| Security | ✓ 13 checks | ✓ 13 checks (see below) | not yet |
+| Network | ✓ `netstat` + DNS cache + Authenticode | ✓ `nettop` + `codesign` (no host names: macOS has no readable DNS cache) | not yet |
+| Privacy (ISP view) | ✓ `pktmon` + UAC | ✓ `tcpdump` + password prompt | ✓ `tcpdump` + polkit (`pkexec`) |
+| Startup Apps | ✓ Run keys + Startup folders | ✓ LaunchAgents + LaunchDaemons (`launchctl enable/disable`) | not yet |
+| Investigate & remove | ✓ | ✓ download URL/page/app (quarantine + "where from" attributes), signer, SHA-256, app bundle, launch items; stop, quarantine | stop, quarantine |
+| Installed Apps (Advanced) | ✓ registered programs, own uninstaller | ✓ apps in /Applications and ~/Applications; uninstall moves to the Trash (apps that are part of macOS refused) | not yet |
+| Drivers (Advanced) | ✓ device drivers | ✓ loaded kernel extensions (`kmutil`) and system extensions | not yet |
+| Power & Freq (Advanced) | ✓ clocks, thermal zones, power plan | ✓ thermal state, P/E cores, battery, power mode; Apple silicon clocks and temperatures need root (`powermetrics`), so they're explained, not shown | not yet |
+| Benchmarks, Flight Recorder (Advanced) | ✓ | ✓ | ✓ |
+| FaceLock (Advanced) | ✓ scheduled task, Python 3.12 | ✓ LaunchAgent, private Python environment (`install.sh`), lock via the login framework; no global pause hotkey (pause from the app) | not yet |
+| AI Analyst (Advanced) | ✓ | ✓ finds `claude`/`codex` in ~/.local/bin, Homebrew, npm and nvm folders even when the app is opened from Finder | ✓ |
+
+**macOS security checks:** FileVault, Gatekeeper, XProtect definition age, automatic security updates, days since the
+last macOS update, System Integrity Protection, firewall and stealth mode, Remote Login (SSH), Screen Sharing,
+password after sleep, automatic login, and the Guest account. All are read as a standard user with built-in tools
+(`fdesetup`, `spctl`, `csrutil`, `socketfilterfw`, `system_profiler`, `defaults`, `launchctl`, `sysadminctl`) and
+graded by the same scoring as Windows. Defender scans, firewall blocking and scheduled tasks are Windows features, so
+those Investigate actions are hidden on macOS.
+
 
 ## Features
 
 | Tab | What it does |
 | --- | --- |
-| **System Monitor** | Live CPU (per core), memory, swap and drive usage; host/OS/uptime; process list with filter, sort by CPU/memory/name, and **End process** (with confirmation; refuses the app itself and OS pseudo-processes). |
+| **System Monitor** | Live CPU and memory graphs (last 3 minutes, hover for exact values), a small graph per logical processor, swap and drive usage; host/OS/uptime; process list with filter (Ctrl+F; name, PID or path), **Search online**, sort by CPU/memory/name, and **End process** (with confirmation; refuses the app itself and OS pseudo-processes). |
 | **Security** | Windows security posture score (0–100) with per-check status and how-to-fix guidance: antivirus real-time protection (Defender or a third-party AV registered with Security Center), definition age, tamper protection, SmartScreen, firewall on every profile, SMBv1, Remote Desktop + NLA, BitLocker on the system drive, UAC, stored auto-logon password, Guest account, Secure Boot, and days since the last OS update. Checks that can't be read without admin rights are shown as *Unknown* and excluded from the score rather than counted as failures. |
-| **Network** | Live map of **which app talks to which server**: apps on the left, servers on the right (grouped by the domain the app actually looked up, taken from the Windows DNS cache), edges colored by risk. The session is recorded, so connections that already closed stay visible (dashed). Click a node to filter the connection list. Each connection shows the publisher (Authenticode signer) and findings: **unsigned** executable, running from a **user-writable folder** (Temp, Downloads, Public, Recycle Bin), **raw-IP** connection with no DNS lookup, and **unusual remote port**. Also lists listening ports and flags those reachable from the network. |
-| **Privacy** | "What can my ISP see?" Records 15–60 s of your own internet traffic (only DNS, DNS-over-TLS and HTTPS/QUIC ports) and reports what an observer on the wire can read despite HTTPS: **plaintext DNS lookups** and who answers them (your router, a public resolver, or likely the ISP), **server names (SNI)** in TLS handshakes (and which connections hide them with ECH), whether **encrypted DNS** is in use, and **where the data went** by volume. Findings come with plain-language fixes. Needs administrator rights: **macOS** runs `tcpdump` behind the standard password prompt, **Windows** runs the built-in `pktmon` behind UAC. QUIC (HTTP/3) is counted but its server names aren't decoded. |
+| **Network** | Live map of **which app talks to which server**: apps on the left, servers on the right (grouped by the domain the app actually looked up, taken from the Windows DNS cache), edges colored by risk. The session is recorded, so connections that already closed stay visible (dashed). Click a node to filter the connection list. Each connection shows the publisher (Authenticode signer) and findings: **unsigned** executable, running from a **user-writable folder** (Temp, Downloads, Public, Recycle Bin), **raw-IP** connection with no DNS lookup, and **unusual remote port**. Also lists listening ports and flags those reachable from the network. **History and alerts:** connections are recorded in the background on every tab and kept for 30 days (pick this session, 24 h, 7 days or all history). A new medium/high finding, or an app going online for the first time, raises an **alert**: a toast on any tab, a count on the Network menu item, an alert list with Show/Investigate, and optional desktop notifications. One alert per app and finding per day. **From DNS names** (`src/lib/domains.ts`): crypto-mining pools (high), dynamic-DNS hosts, random-looking machine-generated domains, tunnelling services and paste/file-drop sites (medium for background programs, informational for browsers), and rarely legitimate domain endings (informational). **Suspicious apps** summarises every app with a medium/high finding in the chosen period. **Watchlist**: alert when any app reaches an adult or gambling site, or a host containing one of your own words; matches whole name parts for short words ("sex-shop" matches, "essex" doesn't). DNS-name checks need a readable Windows DNS cache; behind Netskope and similar clients it's empty and the page says so. |
+| **Privacy** | "What can my ISP see?" Records 15–60 s of your own internet traffic (only DNS, DNS-over-TLS and HTTPS/QUIC ports) and reports what an observer on the wire can read despite HTTPS: **plaintext DNS lookups** and who answers them (your router, a public resolver, or likely the ISP), **server names (SNI)** in TLS handshakes (and which connections hide them with ECH), whether **encrypted DNS** is in use, and **where the data went** by volume. Findings come with plain-language fixes. Needs administrator rights: **macOS** runs `tcpdump` behind the standard password prompt, **Linux** runs `tcpdump` through `pkexec` (the desktop's polkit prompt; install `tcpdump` if it's missing), **Windows** runs the built-in `pktmon` behind UAC. QUIC (HTTP/3) is counted but its server names aren't decoded. Below the recording, **Your ISP's log of you** lists every internet server the recorded history contacted, whether its name was likely readable (looked up by name) or only its address, which apps, and when; filter it and **Export CSV**. It needs no admin rights, says when a VPN or traffic-steering client (Netskope, Zscaler, GlobalProtect, …) means the ISP sees the tunnel instead, and when this PC's DNS cache is unreadable. |
 | **Investigate & remove** | From any process (System Monitor) or connection (Network), click **Investigate**. The panel shows **where the program came from**: the download URL and the page that started the download (Mark-of-the-Web; query strings hidden by default because they often carry tokens), when it arrived, which process launched it, the installed program it belongs to, publisher/signature and SHA-256 (with a VirusTotal hash lookup). It also shows **how it restarts itself** (startup entries, scheduled tasks, services) and gives a verdict. Actions: **Stop it**, **Scan with Microsoft Defender** (Defender removes known malware itself), **Block internet access** (firewall rules, admin), disable each startup entry or scheduled task, and **Quarantine** (stop + move to a locked folder). Quarantined files are listed under Security with **Restore** and **Delete permanently**. |
 | **Disk Analyzer** | Native folder picker or one-click drive scan, adjustable depth, size-sorted tree with share-of-parent bars, double-click to reveal in Explorer. |
 | **Cleaner** | Temp files (user + system), Windows Update download cache, crash dumps, Windows error reports, INetCache, DirectX shader cache, Edge/Chrome/Brave/Firefox caches (every profile), and the Recycle Bin. Grouped by category with select-all. |
 | **Startup Apps** | Everything launched at sign-in from the registry Run keys (user, machine, 32-bit) and Startup folders, with enable/disable toggles. |
+| **Installed Apps** (Advanced) | Desktop programs registered with Windows (Settings › Apps), with publisher, version, install date and size; sort and filter; flags programs installed or updated in the last 14 days. **Uninstall** one or several: each runs the program's own uninstaller. The UI sends only an id (`<root>\|<key>`); `advanced.rs` and `uninstall-app.ps1` resolve it against the three Uninstall roots and reject any key name with a path separator. |
+| **Drivers** (Advanced) | Every device driver in use, with provider, version, date and signature; views for unsigned, third-party, and third-party drivers older than 6 years. Read-only. |
+| **Power & Freq** (Advanced) | Effective CPU speed (base clock × `% Processor Performance`, so boost shows above 100%), per-processor speed, ACPI thermal zones (no admin needed), power source, battery and power plan, with history graphs. CPU package power needs a hardware-sensor driver, so it isn't shown. |
+| **Benchmarks** (Advanced) | Single-core, multi-core and memory-bandwidth tests in Web Workers (about 12 s), a score where 1000 is an AMD Ryzen 7 250 laptop, and run history. They measure the app's JavaScript engine, so compare runs in this app, not with native benchmarks. |
+| **Flight Recorder** (Advanced) | Records CPU, memory, per-core load, the busiest processes, open internet connections and alerts every 2 s on any tab (up to an hour), stored in IndexedDB. Replay with a timeline and 1×/4×/16× playback, or export JSON. |
+| **FaceLock** (Advanced) | Locks the PC when the webcam sees a face that isn't an allowed person. It is a local Python program (`facelock/`, OpenCV, installed in `%USERPROFILE%\FaceLock`; **Install / Update FaceLock** copies the bundled version and runs its installer: Python packages, the two face models and start at sign-in, keeping enrolled faces; it needs Python 3.12) that this page drives through its command line. **Monitor**: state, pause/restart, locks and false locks in the last 7 days, your match score per hour against the lock threshold. **Review locks**: each lock shows the time, the score, how soon someone signed back in and a small photo of the face (kept 7 days by default, deleted once you answer; can be turned off); answering with an allowed person's name adds that face to their samples, answering *a stranger* keeps only its numbers to measure how well a threshold keeps others out. **Allowed people**: add a person or more samples from the webcam, rename or remove a person (never the last one). **Settings**: lock threshold, lock photos, and which camera to use (the monitor switches within a second). **Models**: add your own ONNX face-embedding model (112×112 aligned RGB crop scaled to −1…1, e.g. ArcFace or AdaFace); kept face crops are re-embedded with it, each model shows the share of allowed people it would reject and strangers it would accept, with a suggested threshold after 5 marked strangers; switching is refused while allowed people have fewer than 10 samples for that model. Nothing leaves the PC. |
+| **AI Analyst** (Advanced) | Claude reviews the recorded network activity (last hour, 24 h or 7 days) and returns a structured report: overall risk, findings by severity and category (intrusion, malware, command & control, data exfiltration, anomaly, exposed service, policy, privacy) with the evidence and what to do, plus what looked normal. Four ways to run it, each answering against the same report schema: **Claude subscription** (default) runs the Claude Code CLI on this PC (`claude -p`, no tools, no saved session) with Claude Code's own sign-in or a `claude setup-token` token (passed as `CLAUDE_CODE_OAUTH_TOKEN`, API keys removed from that process); **ChatGPT subscription** runs the OpenAI Codex CLI (`codex exec`, read-only sandbox, empty temporary folder, no saved session) signed in with your ChatGPT account; **Local or OpenAI-compatible model** talks to any OpenAI chat API (Ollama, LM Studio, llama.cpp, vLLM with GLM, Qwen and others, or GLM's cloud), lists the server's models, and uses strict structured output, falling back to JSON mode with the schema in the prompt where unsupported (reasoning blocks and code fences are stripped); **Anthropic API** takes an API key or gateway token and an optional Anthropic-compatible base URL (GLM's is `https://open.bigmodel.cn/api/anthropic`), with Claude Opus 5.5 by default and Sonnet 5.5 or Haiku 5.5 for lower cost. **See what is sent** shows the exact data before anything leaves the PC: app names, folders with the Windows user name replaced by `%USERPROFILE%`, destinations, IPs, ports, findings, alerts and listening ports, capped at 300 connections; never file contents or traffic payloads. The traffic is passed as untrusted data so names on the monitored machine can't steer the analysis. Server-side refusal fallbacks are on for Opus and Sonnet. API calls are sent by the app (Rust, `core/src/ai_proxy.rs`) or, in the browser preview, by the dev server (`live/aiProxy.ts`), never by the window itself, so organizations that disable browser (CORS) access work; the forwarder accepts only GET/POST to an `https` (or local `http`) URL with a `/v1/` path. Reports are kept locally (last 10). The key is stored in the app's local storage for now (an OS keychain is the planned upgrade). Subscription tokens can't be used with the Anthropic API option: Anthropic accepts them only from Claude Code, which is why the subscription option runs Claude Code. |
 
 ## Layout
 
@@ -24,7 +60,9 @@ core/       desktop-core — plain Rust library, zero Tauri dependency. All real
               system_monitor.rs  CPU/memory/disk/process sampling + process termination (sysinfo)
               disk_analyzer.rs   recursive folder-size tree scanner
               cleaner.rs         junk/cache/temp scan + safe delete (trash-based) + Recycle Bin (Shell API)
-              privacy/           ISP-visibility capture: mac.rs (tcpdump), windows.rs (pktmon), capture_file.rs (pcap/pcapng + IP/TCP/UDP), protocols.rs (DNS, TLS ClientHello), mod.rs (analysis + findings)
+              macos/             macOS backends: security.rs (posture probe + grading), startup.rs (launchd),
+                                 network.rs (nettop parser, parallel codesign), provenance.rs (quarantine/where-from xattrs)
+              privacy/           ISP-visibility capture: mac.rs (tcpdump), linux.rs (tcpdump via pkexec), windows.rs (pktmon), capture_file.rs (pcap/pcapng + IP/TCP/UDP), protocols.rs (DNS, TLS ClientHello), mod.rs (analysis + findings)
               network.rs         netstat parser, IP scoping, DNS-cache + signature enrichment, suspicious-traffic heuristics
               security.rs        Windows posture probe + pure, unit-tested grading/scoring
               startup.rs         startup entry listing + enable/disable
@@ -47,17 +85,26 @@ rather than permanent removal. The exceptions are items already in the macOS tra
 entry itself, which are permanently emptied (matching "empty trash" semantics). The UI asks for confirmation and
 says explicitly when something is permanent.
 
-**Startup apps.** Disabling writes the same `StartupApproved` registry value Task Manager uses; the entry and the
+**Startup apps (macOS).** Disabling runs `launchctl disable` for the item's label, the same override macOS uses for
+its own Login Items switches; the plist and program are untouched. Labels are re-listed and validated (`[A-Za-z0-9._@-]`)
+before use. Agents change in the user's own launchd domain; daemons go through the standard administrator password prompt.
+
+**Startup apps (Windows).** Disabling writes the same `StartupApproved` registry value Task Manager uses; the entry and the
 program are never deleted, so it's always reversible (here or in Task Manager). The frontend can only name an
 entry id. The backend re-lists entries, checks that the id exists, picks the registry key from a fixed
 table, and passes values to PowerShell through environment variables rather than string interpolation. Entries for
 all users need the app to run as administrator.
 
-**Network monitor.** Read-only and local: `netstat -ano` every 3 s (only its non-localized parts are parsed), the DNS client cache every 15 s on a background thread, and `Get-AuthenticodeSignature` once per executable, with paths passed through the environment. Nothing is sent off the machine. Because it samples, calls that open and close within a few seconds can be missed. Catching every connection would need ETW tracing, which requires admin.
+**Network monitor (macOS).** Read-only and local: `nettop` (every process, no admin needed) every 3 s, and
+`codesign` once per executable on a background thread, because verifying a large app takes seconds. Only real
+modification counts as tampering; Finder metadata or legacy resource formats don't. Apple platform binaries are not
+re-verified.
+
+**Network monitor (Windows).** Read-only and local: `netstat -ano` every 3 s (only its non-localized parts are parsed), the DNS client cache every 15 s on a background thread, and `Get-AuthenticodeSignature` once per executable, with paths passed through the environment. Nothing is sent off the machine. Because it samples, calls that open and close within a few seconds can be missed. Catching every connection would need ETW tracing, which requires admin.
 
 **Privacy capture.** Always user-initiated and time-boxed (10–60 s). Only ports 53, 853 and 443 are recorded, each packet truncated to 1600 bytes, so payloads beyond a TLS hello are never stored. The privileged command is built only from validated values (interface name, a folder this app just created); on Windows the elevated script is passed as an encoded command rather than a file, so there is nothing on disk to swap. The capture lives in a private temp folder that is deleted on every exit path as soon as it's parsed; only aggregate counts are returned to the UI and nothing leaves the machine. If a VPN is the default route, the report says the capture shows traffic inside the tunnel.
 
-**Investigate & remove.** Every destructive action re-validates the path in Rust and refuses anything under `%SystemRoot%` and the app itself. Quarantine is a move, not a delete: the file goes to `%LOCALAPPDATA%DesktopAnalyseruarantine\`\ as\ \`\<id\>\.quarantine\`\ \(not\ executable\)\ with\ a\ JSON\ manifest\,\ so\ it\ can\ be\ restored\ to\ its\ original\ path\.\ Only\ \*Delete\ permanently\*\ removes\ it\.\ A\ scheduled\ task\ can\ only\ be\ disabled\ if\ the\ probe\ confirms\ it\ launches\ that\ program\.\ Paths\ and\ task\ names\ reach\ PowerShell\ through\ environment\ variables\,\ never\ string\ interpolation\.\
+**Investigate & remove.** Every destructive action re-validates the path in Rust and refuses anything under `%SystemRoot%` (on macOS/Linux: `/System`, `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`, `/usr/lib`, …) and the app itself. Quarantine is a move, not a delete: the file goes to `%LOCALAPPDATA%DesktopAnalyseruarantine\`\ as\ \`\<id\>\.quarantine\`\ \(not\ executable\)\ with\ a\ JSON\ manifest\,\ so\ it\ can\ be\ restored\ to\ its\ original\ path\.\ Only\ \*Delete\ permanently\*\ removes\ it\.\ A\ scheduled\ task\ can\ only\ be\ disabled\ if\ the\ probe\ confirms\ it\ launches\ that\ program\.\ Paths\ and\ task\ names\ reach\ PowerShell\ through\ environment\ variables\,\ never\ string\ interpolation\.\
 \
 \*\*Security\ probe\.\*\*\ Read-only. One PowerShell script (no window, 45 s timeout) gathers facts; grading happens in
 Rust (`security::evaluate`), which is unit-tested independently of Windows.
@@ -74,7 +121,12 @@ The offline runtime makes the installer about 130 MB larger. Windows 11 and upda
 WebView2, so if you only target those, switch to `{ "type": "embedBootstrapper" }` (adds about 2 MB and downloads
 the runtime only when it's missing).
 
-## Building (one command)
+On **macOS**, the build produces `Desktop Analyser_<version>_universal.dmg` (Apple Silicon + Intel). It isn't
+signed or notarized yet, so the first launch needs right-click > **Open** (or `xattr -dr com.apple.quarantine
+"/Applications/Desktop Analyser.app"`). On **Linux**, it produces a `.deb`, an `.rpm` and a portable `.AppImage`; the
+packages recommend `tcpdump` for the Privacy tab, and WebKitGTK comes from the distribution.
+
+## Building on Windows (one command)
 
 On a fresh Windows machine, this installs every build prerequisite via winget (Node.js LTS, Rust/MSVC, VS 2022
 C++ Build Tools + Windows SDK), skipping anything already present, then builds the installers:
@@ -82,6 +134,21 @@ C++ Build Tools + Windows SDK), skipping anything already present, then builds t
 ```bash
 powershell -ExecutionPolicy Bypass -File scripts/setup-windows.ps1 -Build
 ```
+
+## Self-hosted CI runners
+
+Both workflows (`.github/workflows/desktop.yml`, `mobile.yml`) run on GitHub's runners unless the repository variable
+`CI_RUNNERS` names a self-hosted runner for a job. It is a JSON object: keys `windows`, `macos`, `linux` (desktop) and
+`check`, `android`, `ios` (mobile); values are a runner label or a list of labels. Jobs without an entry stay on GitHub's runners.
+
+```sh
+gh variable set CI_RUNNERS --body '{"windows": ["self-hosted", "Windows"], "linux": ["self-hosted", "Linux"]}'
+gh variable delete CI_RUNNERS   # back to GitHub's runners
+```
+
+A runner needs Git Bash (Windows), Node 22 and `rustup`; a Linux one also needs passwordless `sudo apt-get` for the WebKit
+packages. A PC whose Defender attack-surface rules block unsigned executables (as on the main development PC) can't compile Rust,
+so it can't be the Windows runner.
 
 ## Local dev (Windows)
 
@@ -98,19 +165,86 @@ npm run tauri build            # MSI + NSIS installers in target/release/bundle/
 npm run dev                    # frontend only, in a browser: live data from this PC (read-only), or mock data
 ```
 
+## Local dev (macOS)
+
+Prerequisites: Xcode Command Line Tools (`xcode-select --install`), [Rust](https://rustup.rs) and Node.js 20+.
+
+```bash
+cd desktop
+npm install
+npm run tauri dev
+npm run tauri build                                            # .app + .dmg for this Mac's architecture
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+npm run tauri build -- --target universal-apple-darwin         # universal .dmg, as CI builds it
+```
+
+## Local dev (Linux)
+
+Prerequisites: [Rust](https://rustup.rs), Node.js 20+, and WebKitGTK 4.1 with the usual build tools. On Debian/Ubuntu
+(22.04 or newer):
+
+```bash
+sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev \
+  build-essential curl wget file patchelf tcpdump
+cd desktop
+npm install
+npm run tauri dev
+npm run tauri build            # .deb, .rpm and .AppImage in target/release/bundle/
+```
+
+Fedora: `sudo dnf install webkit2gtk4.1-devel openssl-devel libappindicator-gtk3-devel librsvg2-devel libxdo-devel tcpdump`
+plus `@development-tools`.
+
 ## Live browser mode
 
 `npm run dev` serves the UI in a plain browser at http://localhost:1420. Its dev server includes a **live bridge** (`live/`) that runs the same PowerShell probes as the app (`core/scripts/*.ps1`, compiled into the Rust code with `include_str!`), so the browser shows this PC's real data without compiling anything. That matters on managed machines where security policy blocks freshly built executables.
 
-- **Read-only.** Ending processes, cleaning, quarantine, firewall and startup changes are refused by the bridge; they only work in the desktop app, where Rust re-validates every request.
+- **Read-only.** Ending processes, cleaning, quarantine, firewall and startup changes are refused by the bridge; they only work in the desktop app, where Rust re-validates every request. The exception is FaceLock, whose commands only change FaceLock's own folder.
 - **Local only.** It exists only under `vite` (never in a build), answers only `localhost` requests carrying a custom header, and checks Host/Origin, so other websites can't read your data through it.
 - **Same logic.** Grading, flags and the netstat parser are ported to TypeScript in `live/ports.ts`. The Rust versions are authoritative and unit-tested; keep the two in step.
 - The sidebar badge shows the source (live or mock) and switches between them.
+- **Windows only.** The bridge runs PowerShell, so on macOS and Linux the browser falls back to mock data. Use
+  `npm run tauri dev` there for real data.
 
 Run the app as administrator to unlock the BitLocker/SMB cmdlets, all-users startup entries and system temp folders.
 
-CI: `.github/workflows/desktop-windows.yml` runs the core tests and clippy, and builds the Windows installers on
-`windows-latest` for every change under `desktop/`. The installers are uploaded as a workflow artifact.
+CI: `.github/workflows/desktop.yml` builds installers for all three systems on every change under `desktop/`:
+Windows (`.msi`, `.exe`; plus clippy), macOS (one universal `.dmg` for Apple Silicon and Intel)
+and Linux (`.AppImage`, `.deb`, `.rpm`, built on Ubuntu 22.04 so the AppImage runs on older distributions). The full core test suite runs on all three; on macOS that includes live probes against the runner. Each is
+uploaded as a workflow artifact (kept 14 days); pushing a `v*` tag puts them on a GitHub Release instead. Branch builds
+use the WebView2 bootstrapper to keep Windows artifacts small (the offline runtime makes each build ~420 MB and
+exhausts the Actions storage quota); release builds keep the offline runtime described above. The macOS build isn't
+notarized and the Windows installers aren't code-signed, so first launches show the usual warnings.
+
+## Use with your own AI client (MCP): Claude Code, Codex, Claude Desktop, LM Studio
+
+`mcp/server.ts` is an MCP server that gives your own AI client (and so your Claude or ChatGPT subscription, or a local model) read-only access
+to this PC's security data. It reuses the browser preview's probes (`live/`), records connections every 5 s while it
+runs, and exposes no tool that changes the machine.
+
+| Tool | Returns |
+| --- | --- |
+| `suspicious_apps` | Apps with medium/high-risk network findings in the last N minutes |
+| `network_activity` | Per-app connections: destinations, DNS names, IPs, ports, times, findings (same summary as the AI Analyst) |
+| `listening_ports` | Programs accepting connections, and which are reachable from the network |
+| `security_posture` | The Security tab's checkup and score |
+| `startup_programs` | Everything launched at sign-in |
+| `installed_programs` | Installed programs, optionally only the recently installed or updated |
+| `system_overview` | CPU, memory and the busiest processes |
+| `investigate_program` | Where a program came from, its signature and how it starts (the Investigate panel) |
+
+Plus a `security_review` prompt that runs a full review and writes a report.
+
+- **Claude Code:** the repo's `.mcp.json` registers it. Run `npm install` in `desktop/` once, start `claude` at the
+  repo root, approve `desktop-analyser` when asked, then ask "review this PC for intrusions" or run
+  `/mcp__desktop-analyser__security_review`.
+- **Codex, Claude Desktop, LM Studio, or Claude Code outside this repo:** run `npm run mcp:config` in `desktop/`. It prints the
+  `codex mcp add` / `claude mcp add` commands and the JSON for Claude Desktop and LM Studio with this checkout's paths filled in.
+
+Tested end to end with Claude Code and with Codex (both called the tools and answered from the data, no shell commands).
+
+History starts when the server starts (Claude launches it per session); the app's own 30-day history stays in the
+app. Paths in summaries use `%USERPROFILE%` instead of your user name.
 
 ## Status
 
@@ -118,6 +252,8 @@ CI: `.github/workflows/desktop-windows.yml` runs the core tests and clippy, and 
 - **Windows probes**: the security, startup-listing, startup-toggle, DNS-cache and signature PowerShell scripts were run on Windows 11
   25H2 as a standard user, invoked exactly as the Rust code does (`-EncodedCommand`). Every posture field was readable
   without elevation.
-- **Rust (`core` + `src-tauri`)**: written against the locked crate versions but not yet compiled — the machine it
-  was written on had no MSVC Build Tools and no crates.io access. The Windows CI workflow is the first real compile;
-  expect possible small fixes there.
+- **Rust (`core` + `src-tauri`)**: compiles, passes clippy and the core tests, and builds the universal `.dmg` on
+  macOS 26 (Apple Silicon); the app launches from it. The macOS probes have a live test (`live_probes_work_on_this_mac`)
+  and were checked by hand against a real Mac: security report, launchd toggle round trip, network polling (~50 ms per
+  poll after the first), and download provenance. `desktop-core` also type-checks for `x86_64-unknown-linux-gnu`.
+  The Windows and Linux bundles are built by CI.

@@ -1,4 +1,6 @@
 //! Windows security posture checks (Defender, firewall, BitLocker, UAC, ...).
+//! The macOS checks live in `crate::macos::security` and share the report
+//! types, grading helpers and scoring defined here.
 //!
 //! Split in two so the logic is testable on any host: `collect_raw_posture`
 //! gathers facts through one PowerShell script (Windows only), and the pure
@@ -116,6 +118,9 @@ where
 }
 
 pub fn run_security_checks() -> SecurityReport {
+    if std::env::consts::OS == "macos" {
+        return crate::macos::security::run_checks();
+    }
     if std::env::consts::OS != "windows" {
         return SecurityReport {
             supported: false,
@@ -124,7 +129,7 @@ pub fn run_security_checks() -> SecurityReport {
             os_build: None,
             is_admin: false,
             checks: vec![],
-            error: Some("Security checks are currently implemented for Windows only".into()),
+            error: Some("Security checks are currently available on Windows and macOS".into()),
         };
     }
 
@@ -194,14 +199,14 @@ pub fn score(checks: &[SecurityCheck]) -> Option<u8> {
     (possible > 0).then(|| ((earned * 100 + possible / 2) / possible) as u8)
 }
 
-struct CheckSpec {
-    id: &'static str,
-    category: &'static str,
-    title: &'static str,
-    weight: u8,
+pub(crate) struct CheckSpec {
+    pub id: &'static str,
+    pub category: &'static str,
+    pub title: &'static str,
+    pub weight: u8,
 }
 
-fn check(spec: CheckSpec, status: CheckStatus, detail: impl Into<String>, remediation: Option<&str>) -> SecurityCheck {
+pub(crate) fn check(spec: CheckSpec, status: CheckStatus, detail: impl Into<String>, remediation: Option<&str>) -> SecurityCheck {
     SecurityCheck {
         id: spec.id.into(),
         category: spec.category.into(),
@@ -217,7 +222,7 @@ fn check(spec: CheckSpec, status: CheckStatus, detail: impl Into<String>, remedi
     }
 }
 
-const UNREADABLE: &str = "Could not be read (may require running as administrator)";
+pub(crate) const UNREADABLE: &str = "Could not be read (may require running as administrator)";
 
 fn antivirus_check(raw: &RawPosture) -> SecurityCheck {
     let spec = CheckSpec { id: "antivirus", category: "Malware protection", title: "Antivirus real-time protection", weight: 3 };
@@ -540,7 +545,7 @@ mod tests {
 
     #[test]
     fn unsupported_os_reports_cleanly() {
-        if std::env::consts::OS != "windows" {
+        if !matches!(std::env::consts::OS, "windows" | "macos") {
             let report = run_security_checks();
             assert!(!report.supported);
             assert!(report.checks.is_empty());

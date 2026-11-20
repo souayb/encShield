@@ -13,5 +13,5 @@
     "allowImportingTsExtensions": true,
     "jsx": "react-jsx"
   },
-  "include": ["live", "vite.config.ts"]
+  "include": ["live", "mcp", "vite.config.ts"]
 }

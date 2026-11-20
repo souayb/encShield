@@ -274,7 +274,7 @@ export function getNetworkSnapshot(): Promise<NetworkSnapshot> {
 export type PrivacyLevel = "high" | "medium" | "info" | "good";
 
 export interface PrivacyInfo {
-  platform: "windows" | "macos" | "other";
+  platform: "windows" | "macos" | "linux" | "other";
   supported: boolean;
   tool: string;
   note: string;
@@ -348,6 +348,8 @@ export interface FileFacts {
   zoneId: number | null;
   referrerUrl: string | null;
   hostUrl: string | null;
+  /** macOS: the app that downloaded the file. */
+  downloadAgent?: string | null;
   scheduledTasks: ScheduledTaskRef[];
   services: ServiceRef[];
   installedProgram: { name: string; publisher: string; installLocation: string } | null;
@@ -430,4 +432,192 @@ export async function openExternal(url: string): Promise<void> {
   }
   const { open } = await import("@tauri-apps/plugin-shell");
   await open(url);
+}
+
+/** PowerShell's ConvertTo-Json collapses a 1-item array to an object and an empty one to null. */
+function many<T>(value: T | T[] | null | undefined): T[] {
+  return value == null ? [] : Array.isArray(value) ? value : [value];
+}
+
+export interface InstalledApp {
+  /** "<root>|<registry key>", stable across scans. */
+  id: string;
+  name: string;
+  publisher: string;
+  version: string;
+  /** yyyy-mm-dd, when the installer recorded one. */
+  installDate: string | null;
+  sizeBytes: number | null;
+  location: string;
+  scope: "user" | "machine";
+  canUninstall: boolean;
+}
+
+export async function listInstalledApps(): Promise<{ isAdmin: boolean; apps: InstalledApp[] }> {
+  const raw = await call<{ isAdmin: boolean; apps: InstalledApp | InstalledApp[] | null }>("list_installed_apps");
+  return { isAdmin: Boolean(raw.isAdmin), apps: many(raw.apps) };
+}
+
+/** Starts the program's own uninstaller (which may ask for elevation and confirmation itself). */
+export function uninstallApp(id: string): Promise<void> {
+  return call("uninstall_app", { id });
+}
+
+export interface DriverInfo {
+  device: string;
+  deviceClass: string;
+  provider: string;
+  version: string;
+  /** yyyy-mm-dd */
+  date: string | null;
+  signed: boolean;
+  signer: string;
+  inf: string;
+}
+
+export async function listDrivers(): Promise<DriverInfo[]> {
+  return many((await call<{ drivers: DriverInfo | DriverInfo[] | null }>("list_drivers")).drivers);
+}
+
+export interface PowerInfo {
+  cpuName: string;
+  baseMhz: number;
+  cores: number;
+  logical: number;
+  /** Effective speed as % of base clock; above 100 means boosting. */
+  performancePct: number;
+  corePerformancePct: number[];
+  thermalZones: { name: string; celsius: number }[];
+  batteryPercent: number | null;
+  onAc: boolean;
+  powerPlan: string | null;
+  /** macOS only: the system's throttling signal ("Nominal", "Serious (throttling)", ...). */
+  thermalState?: string | null;
+  /** macOS (Apple silicon): performance and efficiency core counts. */
+  performanceCores?: number | null;
+  efficiencyCores?: number | null;
+  /** What this system can't report, in plain words. */
+  note?: string | null;
+}
+
+export async function getPowerInfo(): Promise<PowerInfo> {
+  const raw = await call<PowerInfo>("get_power_info");
+  return { ...raw, corePerformancePct: many(raw.corePerformancePct), thermalZones: many(raw.thermalZones) };
+}
+
+export interface ProxyRequest {
+  url: string;
+  method: string;
+  headers: [string, string][];
+  body: string | null;
+}
+
+export interface ProxyResponse {
+  status: number;
+  headers: [string, string][];
+  body: string;
+}
+
+/** One AI Analyst API request, sent by the app (Rust) or the dev server instead of the web view. */
+export function aiHttp(request: ProxyRequest): Promise<ProxyResponse> {
+  return call("ai_http", { request });
+}
+
+export interface ClaudeCodeRequest {
+  model: string;
+  systemPrompt: string;
+  jsonSchema: string;
+  prompt: string;
+  /** A token from `claude setup-token`; without one, Claude Code's own sign-in is used. */
+  oauthToken?: string | null;
+}
+
+export interface ClaudeCodeResult {
+  structuredOutput: unknown;
+  isError: boolean;
+  result: string;
+  inputTokens: number;
+  outputTokens: number;
+  model: string;
+}
+
+/** Runs one review with the Claude Code CLI installed on this PC (the app or the dev server starts it). */
+export function aiClaudeCode(request: ClaudeCodeRequest): Promise<ClaudeCodeResult> {
+  return call("ai_claude_code", { request });
+}
+
+export interface CodexRequest {
+  /** Empty: Codex's configured default model. */
+  model: string;
+  prompt: string;
+  jsonSchema: string;
+}
+
+/** Runs one review with the OpenAI Codex CLI installed on this PC (the app or the dev server starts it). */
+export function aiCodex(request: CodexRequest): Promise<ClaudeCodeResult> {
+  return call("ai_codex", { request });
+}
+
+/** Native file picker; `null` if cancelled. In a browser, asks for the path. */
+export async function pickFile(name: string, extensions: string[]): Promise<string | null> {
+  if (!isTauri) return window.prompt(`Full path of the ${name} file`) || null;
+  const result = await tauriOpen({ multiple: false, filters: [{ name, extensions }] });
+  return typeof result === "string" ? result : null;
+}
+
+// FaceLock prints snake_case JSON (desktop/facelock/facelock.py); kept as is.
+export interface FaceLockStatus {
+  version: number;
+  home: string;
+  running: boolean;
+  state: "watching" | "paused" | "locked" | "trusted" | "stopped";
+  paused: boolean;
+  model: string;
+  threshold: number;
+  camera: number;
+  keep_lock_photos: boolean;
+  photo_days: number;
+  strikes_to_lock: number;
+  people: { name: string; samples: Record<string, number>; crops: number }[];
+  models: { id: string; builtin: boolean; path: string; exists: boolean; threshold: number; dim: number | null; active: boolean; samples: number }[];
+  locks: { day: number; week: number; false_week: number; to_review: number };
+  /** The allowed person's match scores while in view, last 24 recorded hours. */
+  score: { checks: number; typical: number | null; lowest: number | null };
+  hours: { hour: string; checks: number; average: number; lowest: number }[];
+}
+
+export interface FaceLockEvent {
+  id: string;
+  /** Unix seconds. */
+  time: number;
+  /** clear: a face scored below the threshold; unclear: a face that couldn't be checked. */
+  kind: "clear" | "unclear";
+  score: number | null;
+  model: string;
+  /** Seconds until someone signed back in; null if nobody has yet. */
+  signin_after: number | null;
+  /** An allowed person's name, "stranger", or null while not reviewed. */
+  label: string | null;
+  has_photo: boolean;
+  can_teach: boolean;
+}
+
+export interface FaceLockQuality {
+  id: string;
+  threshold: number;
+  samples: number;
+  strangers: number;
+  suggested: number | null;
+  you?: { median: number; worst5: number; rejected: number };
+  others?: { median: number; highest5: number; accepted: number };
+}
+
+/** Runs one FaceLock command in its folder ("" = %USERPROFILE%\FaceLock) and returns what it prints. */
+export function faceLock<T = unknown>(folder: string, args: string[]): Promise<T> {
+  return call("facelock", { folder, args });
+}
+
+/** Installs this app's FaceLock scripts into the folder (the previous facelock.py is kept as .bak) and runs FaceLock's installer; returns its output. */
+export function faceLockUpdate(folder: string): Promise<string> {
+  return call("facelock_update", { folder });
 }

@@ -54,8 +54,20 @@ cargo run --bin backend       # runs migrations on startup, then serves on :3000
 cargo test                    # workspace-wide, includes security-engine scoring unit tests
 ```
 
-The mobile app (`apps/mobile`) needs a full React Native environment (Xcode for iOS, Android SDK/NDK for Android)
-to actually build and run — this repo has the native project folders and modules, but building requires those
-toolchains. On a real dev machine: `cd apps/mobile/android && ./gradlew assembleDebug` (Android) or open
-`apps/mobile/ios` in Xcode after `pod install` (iOS). Wiring the Rust engine for real (see above) is the next step
-before either platform's `SecurityEngine` calls will do anything but return `NOT_IMPLEMENTED`.
+The mobile app (`apps/mobile`) is a standalone React Native **0.88** project (New Architecture, React 19, React
+Navigation 7) with its own `package-lock.json`; its native folders follow the official 0.88 template, with the probe
+modules registered in `MainApplication.kt` and the Xcode project. Node 22.11+, JDK 17 and the Android SDK, or Xcode
+with CocoaPods, are needed to build:
+
+```bash
+cd apps/mobile && npm ci
+npm run typecheck
+cd android && ./gradlew assembleDebug           # Android
+cd ios && bundle install && bundle exec pod install && open PhoneConnected.xcworkspace   # iOS
+```
+
+CI: `.github/workflows/mobile.yml` typechecks the app, runs the security-engine tests, and on every change under
+`phone/` builds a release **Android APK** (arm64 + x86_64, signed with the template's debug key, so it installs but
+isn't for the Play Store) and an **unsigned iOS IPA** (re-sign it with your Apple developer certificate to install).
+Pushing a `v*` tag attaches both to the GitHub Release. Wiring the Rust engine for real (see above) is still the next
+step before either platform's `SecurityEngine` calls will do anything but return `NOT_IMPLEMENTED`.

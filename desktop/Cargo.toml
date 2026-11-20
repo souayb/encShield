@@ -2,6 +2,10 @@
 resolver = "2"
 members = ["core", "src-tauri"]
 
+# The browser preview's Rust helper runs a dev build; keep file hashing fast there.
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.release]
 lto = true
 codegen-units = 1

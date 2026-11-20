@@ -4,9 +4,9 @@
 //! how much data went where.
 //!
 //! Capturing packets needs administrator rights, so the work is split:
-//! - `mac` / `windows` run the platform's capture tool (`tcpdump` through the
-//!   standard macOS admin prompt, `pktmon` through UAC) and leave a capture file
-//!   in a private temp folder.
+//! - `mac` / `linux` / `windows` run the platform's capture tool (`tcpdump`
+//!   through the standard macOS admin prompt or polkit's `pkexec`, `pktmon`
+//!   through UAC) and leave a capture file in a private temp folder.
 //! - `capture_file` and `protocols` parse that file; `analyze` here turns it into
 //!   a report. All of that is pure, so it's unit-tested with synthetic packets.
 //!
@@ -14,6 +14,7 @@
 //! capture holds browsing history, so it's deleted as soon as it's parsed.
 
 mod capture_file;
+mod linux;
 mod mac;
 mod protocols;
 mod windows;
@@ -63,11 +64,17 @@ pub fn info() -> PrivacyInfo {
             tool: "tcpdump",
             note: "Uses the built-in tcpdump. macOS will ask for your password.".into(),
         },
+        "linux" => PrivacyInfo {
+            platform: "linux",
+            supported: true,
+            tool: "tcpdump",
+            note: "Uses tcpdump (install it with your package manager if it's missing). Your desktop will ask for your password.".into(),
+        },
         _ => PrivacyInfo {
             platform: "other",
             supported: false,
             tool: "",
-            note: "Traffic capture is available on Windows and macOS.".into(),
+            note: "Traffic capture is available on Windows, macOS and Linux.".into(),
         },
     }
 }
@@ -378,6 +385,8 @@ pub fn build_report(agg: &Aggregate, platform: &str, interface: Option<String>, 
 fn dns_fix(platform: &str) -> String {
     if platform == "windows" {
         "Settings > Network & internet > your connection > DNS server assignment > Manual, then set a provider (for example 1.1.1.1) and choose \"Encrypted only (DNS over HTTPS)\". Or turn on Secure DNS in your browser's privacy settings.".into()
+    } else if platform == "linux" {
+        "If your distribution uses systemd-resolved, set DNS= to a provider that supports DNS over TLS (for example 1.1.1.1#cloudflare-dns.com) and DNSOverTLS=yes in /etc/systemd/resolved.conf, then restart systemd-resolved. Or turn on \"Use secure DNS\" in your browser's privacy settings.".into()
     } else {
         "Install a DNS configuration profile that uses encrypted DNS (Cloudflare, Quad9 and NextDNS publish one), or turn on \"Use secure DNS\" in your browser's privacy settings. Changing the DNS server in System Settings alone does not encrypt it.".into()
     }
@@ -532,6 +541,7 @@ pub fn run_capture(seconds: u32) -> PrivacyReport {
 
     let captured = match platform {
         "macos" => mac::capture(dir.path(), seconds),
+        "linux" => linux::capture(dir.path(), seconds),
         "windows" => windows::capture(dir.path(), seconds),
         _ => Err(info().note),
     };

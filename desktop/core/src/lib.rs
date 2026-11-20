@@ -1,6 +1,13 @@
+pub mod advanced;
+pub mod ai_proxy;
+pub mod claude_code;
 pub mod cleaner;
+pub mod cli;
+pub mod codex_cli;
 pub mod disk_analyzer;
+pub mod facelock;
 pub mod fs_utils;
+pub mod macos;
 pub mod network;
 pub mod powershell;
 pub mod privacy;

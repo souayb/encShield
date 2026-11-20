@@ -2,7 +2,9 @@
 //! (Mark-of-the-Web download URL, parent process, publisher), how it keeps
 //! itself running (startup entries, scheduled tasks, services), and actions
 //! to stop it, have Microsoft Defender scan it, block its network access,
-//! and move it into a reversible quarantine.
+//! and move it into a reversible quarantine. On macOS the provenance comes
+//! from the quarantine / "where from" attributes and `codesign`
+//! (`crate::macos::provenance`); stop and quarantine work the same way.
 //!
 //! Every destructive action re-validates the path on the Rust side. System
 //! folders and this app itself are always refused, and quarantine is a move
@@ -44,7 +46,7 @@ pub struct InstalledProgram {
     pub install_location: String,
 }
 
-/// Facts gathered by the PowerShell probe.
+/// Facts gathered by the PowerShell probe (Windows) or `macos::provenance`.
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FileFacts {
@@ -62,6 +64,8 @@ pub struct FileFacts {
     pub zone_id: Option<i64>,
     pub referrer_url: Option<String>,
     pub host_url: Option<String>,
+    /// macOS: the app that downloaded the file (from its quarantine attribute).
+    pub download_agent: Option<String>,
     #[serde(deserialize_with = "one_or_many")]
     pub scheduled_tasks: Vec<ScheduledTaskRef>,
     #[serde(deserialize_with = "one_or_many")]
@@ -124,6 +128,8 @@ pub fn investigate(path: &str) -> Result<Investigation, String> {
     let file = if std::env::consts::OS == "windows" {
         let output = powershell::run_script(INVESTIGATE_SCRIPT, &[("ENC_PATH", path)], PROBE_TIMEOUT)?;
         parse_file_facts(&output)?
+    } else if std::env::consts::OS == "macos" {
+        crate::macos::provenance::file_facts(&path_buf)
     } else {
         FileFacts { exists: path_buf.exists(), ..Default::default() }
     };
@@ -168,8 +174,11 @@ pub fn origin_summary(file: &FileFacts, instances: &[RunningInstance]) -> Vec<St
     if let Some(referrer) = &file.referrer_url {
         leads.push(format!("The download was started from the page {}", redact_url(referrer)));
     }
+    if let Some(agent) = &file.download_agent {
+        leads.push(format!("Downloaded by {agent}"));
+    }
     if file.zone_id.is_some() && file.host_url.is_none() {
-        leads.push("Windows marked this file as coming from the internet, but recorded no URL".into());
+        leads.push("The system marked this file as coming from the internet, but recorded no URL".into());
     }
     if let Some(program) = &file.installed_program {
         let by = if program.publisher.is_empty() { String::new() } else { format!(" by {}", program.publisher) };
@@ -190,6 +199,8 @@ pub fn origin_summary(file: &FileFacts, instances: &[RunningInstance]) -> Vec<St
     match (&file.signature_status, &file.signer) {
         (Some(status), Some(signer)) if status == "Valid" => leads.push(format!("Digitally signed by {signer}")),
         (Some(status), _) if status == "NotSigned" => leads.push("Not digitally signed: the publisher can't be verified".into()),
+        (Some(status), _) if status == "AdHoc" => leads.push("Signed ad hoc, with no publisher identity: the publisher can't be verified".into()),
+        (Some(status), _) if status == "Unknown" => {}
         (Some(status), _) => leads.push(format!("Signature problem: {status}")),
         _ => {}
     }
@@ -210,15 +221,26 @@ pub fn redact_url(url: &str) -> String {
 
 /// Paths the app will never stop, quarantine or block.
 pub fn protected_reason(path: &Path) -> Result<(), String> {
-    let lower = path.to_string_lossy().to_lowercase().replace('/', "\\");
+    let normalize = |p: &Path| p.to_string_lossy().to_lowercase().replace('/', "\\");
+    let lower = normalize(path);
     if let Some(windir) = std::env::var_os("SystemRoot") {
         let windir = windir.to_string_lossy().to_lowercase();
         if lower.starts_with(&format!("{}\\", windir.trim_end_matches('\\'))) {
             return Err("This is a Windows system file. Removing it could break Windows; use a Defender scan instead.".into());
         }
     }
+    if cfg!(unix) {
+        // Compared case-insensitively: macOS volumes usually are, and on Linux
+        // erring towards "protected" is the safe direction.
+        let system = [
+            "/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/usr/lib/", "/usr/libexec/", "/lib/", "/lib64/", "/system/", "/library/apple/",
+        ];
+        if system.iter().any(|dir| lower.starts_with(&dir.replace('/', "\\"))) {
+            return Err("This is an operating system file. Removing it could break the system.".into());
+        }
+    }
     if let Ok(own) = std::env::current_exe() {
-        if own.to_string_lossy().to_lowercase() == lower {
+        if normalize(&own) == lower {
             return Err("This is Desktop Analyser itself".into());
         }
     }
@@ -285,6 +307,7 @@ pub fn stop_program(path: &str) -> Result<usize, String> {
 /// Custom Defender scan of one file. Defender remediates what it finds on its
 /// own (its own quarantine), which is the safest removal for real malware.
 pub fn defender_scan(path: &str) -> Result<ScanResult, String> {
+    windows_only()?;
     let program_files = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
     let mpcmdrun = format!(r"{program_files}\Windows Defender\MpCmdRun.exe");
     let (code, output) =
@@ -304,12 +327,14 @@ pub fn defender_scan(path: &str) -> Result<ScanResult, String> {
 
 /// Adds an outbound firewall block rule for the program. Requires admin.
 pub fn block_network(path: &str) -> Result<(), String> {
+    windows_only()?;
     protected_reason(Path::new(path))?;
     run_action(BLOCK_SCRIPT, &[("ENC_PATH", path)])
 }
 
 /// Disables a scheduled task found by `investigate` for this program.
 pub fn disable_scheduled_task(program_path: &str, task_path: &str, task_name: &str) -> Result<(), String> {
+    windows_only()?;
     protected_reason(Path::new(program_path))?;
     // Only tasks that actually launch this program can be disabled from here.
     let output = powershell::run_script(INVESTIGATE_SCRIPT, &[("ENC_PATH", program_path)], PROBE_TIMEOUT)?;
@@ -318,6 +343,14 @@ pub fn disable_scheduled_task(program_path: &str, task_path: &str, task_name: &s
         return Err("That scheduled task doesn't launch this program".into());
     }
     run_action(DISABLE_TASK_SCRIPT, &[("ENC_TASK_PATH", task_path), ("ENC_TASK_NAME", task_name)])
+}
+
+fn windows_only() -> Result<(), String> {
+    if std::env::consts::OS == "windows" {
+        Ok(())
+    } else {
+        Err("This action uses Windows security tools and is only available on Windows".into())
+    }
 }
 
 fn run_action(script: &str, env: &[(&str, &str)]) -> Result<(), String> {
@@ -540,6 +573,16 @@ mod tests {
             assert!(protected_reason(&path).is_err());
         }
         assert!(protected_reason(&std::env::current_exe().unwrap()).is_err());
+    }
+
+    #[test]
+    fn refuses_unix_system_files() {
+        if cfg!(unix) {
+            assert!(protected_reason(Path::new("/usr/bin/ssh")).is_err());
+            assert!(protected_reason(Path::new("/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder")).is_err());
+            assert!(protected_reason(Path::new("/tmp/payload")).is_ok());
+            assert!(protected_reason(Path::new("/usr/local/bin/tool")).is_ok());
+        }
     }
 
     #[test]

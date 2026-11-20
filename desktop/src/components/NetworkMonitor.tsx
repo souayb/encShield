@@ -1,65 +1,54 @@
-import { useEffect, useMemo, useState } from "react";
-import { getNetworkSnapshot, ListenerView, NetworkSnapshot, Severity } from "../lib/tauri";
-import { buildGraph, FlowEntry, FlowGraph, maxSeverity, mergeSnapshot } from "../lib/network";
-import { errorMessage } from "../lib/format";
+import { useMemo, useState } from "react";
+import { confirmAction, ListenerView, Severity } from "../lib/tauri";
+import { buildGraph, FlowEntry, FlowGraph, maxSeverity } from "../lib/network";
+import { NetAlert, recorder, useRecorder } from "../lib/recorder";
+import { Watchlist, WATCH_CATEGORIES, WatchCategory } from "../lib/domains";
+import { hostOs } from "../lib/format";
 import InvestigatePanel from "./InvestigatePanel";
-
-const POLL_INTERVAL_MS = 3000;
+import SearchField, { SearchEmptyNotice } from "./SearchField";
+import { matchesSearch, searchExcludesEveryEntry } from "../lib/search";
 
 type Selection = { kind: "app" | "host"; id: string } | null;
 
+const RANGES = [
+  { id: "session", label: "This session" },
+  { id: "day", label: "Last 24 h", ms: 24 * 3600_000 },
+  { id: "week", label: "Last 7 days", ms: 7 * 24 * 3600_000 },
+  { id: "all", label: "All history" },
+] as const;
+type Range = (typeof RANGES)[number]["id"];
+
 export default function NetworkMonitor({ active }: { active: boolean }) {
-  const [flows, setFlows] = useState<Map<string, FlowEntry>>(new Map());
-  const [latest, setLatest] = useState<NetworkSnapshot | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [paused, setPaused] = useState(false);
+  // Hidden: keep the last picture instead of re-rendering the map on every poll.
+  const { flows, latest, error, paused, alerts, sessionStart, historyStart, watchlist } = useRecorder(undefined, active);
+  const [range, setRange] = useState<Range>("session");
   const [includeLocal, setIncludeLocal] = useState(false);
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [liveOnly, setLiveOnly] = useState(false);
   const [search, setSearch] = useState("");
   const [selection, setSelection] = useState<Selection>(null);
-  const [sessionStart, setSessionStart] = useState(() => Date.now());
   const [investigating, setInvestigating] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!active || paused) return;
-    let cancelled = false;
+  // Checkbox filters first, then the search, so the page can tell "the search hid everything" apart from "nothing recorded".
+  const scoped = useMemo(
+    () =>
+      [...flows.values()].filter((f) => {
+        if (f.lastSeen < rangeStart(range, sessionStart)) return false;
+        if (!includeLocal && f.scope !== "public") return false;
+        if (flaggedOnly && maxSeverity(f.flags.values()) === null) return false;
+        if (liveOnly && f.liveCount === 0) return false;
+        return true;
+      }),
+    [flows, range, sessionStart, includeLocal, flaggedOnly, liveOnly],
+  );
 
-    async function poll() {
-      try {
-        const snapshot = await getNetworkSnapshot();
-        if (cancelled) return;
-        setLatest(snapshot);
-        setError(snapshot.error);
-        setFlows((prev) => mergeSnapshot(prev, snapshot.connections, snapshot.capturedAtMs));
-      } catch (e) {
-        if (!cancelled) setError(errorMessage(e));
-      }
-    }
-
-    poll();
-    const interval = setInterval(poll, POLL_INTERVAL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [active, paused]);
-
-  const visible = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return [...flows.values()].filter((f) => {
-      if (!includeLocal && f.scope !== "public") return false;
-      if (flaggedOnly && maxSeverity(f.flags.values()) === null) return false;
-      if (liveOnly && f.liveCount === 0) return false;
-      if (needle) {
-        const haystack = [f.app, f.hostLabel, ...f.hostNames, ...f.addresses, String(f.remotePort), f.signature?.signer ?? ""]
-          .join(" ")
-          .toLowerCase();
-        if (!haystack.includes(needle)) return false;
-      }
-      return true;
-    });
-  }, [flows, includeLocal, flaggedOnly, liveOnly, search]);
+  const visible = useMemo(
+    () =>
+      scoped.filter((f) =>
+        matchesSearch(search, f.app, f.hostLabel, ...f.hostNames, ...f.addresses, f.remotePort, f.signature?.signer),
+      ),
+    [scoped, search],
+  );
 
   const graph = useMemo(() => buildGraph(visible), [visible]);
 
@@ -87,11 +76,19 @@ export default function NetworkMonitor({ active }: { active: boolean }) {
     setSelection((prev) => (prev && next && prev.kind === next.kind && prev.id === next.id ? null : next));
   }
 
-  function clearSession() {
-    setFlows(new Map());
+  async function clearHistory() {
+    if (!(await confirmAction("Delete all recorded network history on this PC? Alerts are kept.", "Clear history"))) return;
+    recorder.clearHistory();
     setSelection(null);
-    setSessionStart(Date.now());
   }
+
+  function showApp(app: string) {
+    setSearch(app);
+    setSelection({ kind: "app", id: app });
+    setRange("all");
+  }
+
+  const showAlert = (a: NetAlert) => showApp(a.app);
 
   if (latest && !latest.supported) {
     return (
@@ -108,15 +105,26 @@ export default function NetworkMonitor({ active }: { active: boolean }) {
         <div>
           <h1>Network</h1>
           <p className="muted">
-            Which app is talking to which server. Recorded since {new Date(sessionStart).toLocaleTimeString()}, sampled every{" "}
-            {POLL_INTERVAL_MS / 1000}s{latest ? ` · ${latest.dnsNamesKnown} DNS names learned` : ""}.
+            Which app is talking to which server. Recording in the background on every tab, sampled every 3s; history kept 30 days
+            (since {new Date(historyStart).toLocaleString()}){latest && hostOs === "windows" ? ` · ${latest.dnsNamesKnown} DNS names learned` : ""}.
           </p>
         </div>
         <div className="button-row">
-          <button onClick={() => setPaused((p) => !p)}>{paused ? "Resume" : "Pause"}</button>
-          <button onClick={clearSession}>Clear session</button>
+          <select value={range} onChange={(e) => setRange(e.target.value as Range)} aria-label="Time range">
+            {RANGES.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+          <button onClick={() => recorder.setPaused(!paused)}>{paused ? "Resume" : "Pause"}</button>
+          <button onClick={clearHistory}>Clear history</button>
         </div>
       </header>
+
+      <AlertsCard alerts={alerts} onShow={showAlert} onInvestigate={setInvestigating} />
+      <SuspiciousApps flows={flows} since={rangeStart(range, sessionStart)} onShow={showApp} onInvestigate={setInvestigating} />
+      <WatchlistCard watchlist={watchlist} dnsNamesKnown={latest?.dnsNamesKnown ?? null} />
 
       {error && <div className="error">{error}</div>}
 
@@ -145,7 +153,7 @@ export default function NetworkMonitor({ active }: { active: boolean }) {
         <div className="card-header wrap">
           <h2>App → server map</h2>
           <div className="filter-row">
-            <input className="search" type="search" placeholder="Filter app, host, IP, port" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <SearchField placeholder="Filter app, host, IP, port" value={search} onChange={setSearch} />
             <label className="check">
               <input type="checkbox" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} /> Flagged only
             </label>
@@ -157,7 +165,9 @@ export default function NetworkMonitor({ active }: { active: boolean }) {
             </label>
           </div>
         </div>
-        {graph.edges.length === 0 ? (
+        {searchExcludesEveryEntry(search, scoped.length, visible.length) ? (
+          <SearchEmptyNotice onClear={() => setSearch("")} />
+        ) : graph.edges.length === 0 ? (
           <p className="muted">{latest ? "No connections match these filters yet." : "Collecting connections…"}</p>
         ) : (
           <FlowGraphView graph={graph} selection={selection} onSelect={toggleSelection} />
@@ -234,7 +244,7 @@ export default function NetworkMonitor({ active }: { active: boolean }) {
                 <td className="findings">
                   {[...f.flags.values()].map((flag) => (
                     <span key={flag.code} className={`badge sev-${flag.severity}`} title={flag.message}>
-                      {FLAG_LABEL[flag.code] ?? flag.code}
+                      {flagLabel(flag.code)}
                     </span>
                   ))}
                 </td>
@@ -252,8 +262,10 @@ export default function NetworkMonitor({ active }: { active: boolean }) {
         </div>
         {tableRows.length === 0 && <p className="muted">Nothing to show.</p>}
         <p className="muted small">
-          Connections are sampled, so calls shorter than a few seconds may be missed. Host names come from the Windows DNS cache: an IP with no
-          name means the app connected without a normal DNS lookup.
+          Connections are sampled, so calls shorter than a few seconds may be missed.{" "}
+          {hostOs === "windows"
+            ? "Host names come from the Windows DNS cache: an IP with no name means the app connected without a normal DNS lookup."
+            : "macOS doesn't expose its DNS cache, so servers are shown by IP address. Use the Privacy tab to see the names your traffic reveals."}
         </p>
       </section>
 
@@ -268,14 +280,251 @@ const FLAG_LABEL: Record<string, string> = {
   "suspicious-location": "Odd location",
   "raw-ip": "Raw IP",
   "unusual-port": "Unusual port",
+  "mining-pool": "Mining pool",
+  "dynamic-dns": "Dynamic DNS",
+  tunnel: "Tunnel",
+  "paste-site": "Paste/file drop",
+  "generated-domain": "Random domain",
+  "abused-tld": "Risky TLD",
 };
+
+const flagLabel = (code: string) => (code.startsWith("watch:") ? "Watchlist" : (FLAG_LABEL[code] ?? code));
+
+const SEV_RANK: Record<Severity, number> = { info: 0, medium: 1, high: 2 };
+
+/** One row per app with a medium/high finding in the chosen period, worst first. Watchlist hits are alerts, not suspicion. */
+function SuspiciousApps({
+  flows,
+  since,
+  onShow,
+  onInvestigate,
+}: {
+  flows: Map<string, FlowEntry>;
+  since: number;
+  onShow: (app: string) => void;
+  onInvestigate: (path: string) => void;
+}) {
+  const apps = useMemo(() => {
+    const byApp = new Map<string, { app: string; exePath: string | null; worst: Severity; findings: Map<string, string>; hosts: Set<string>; lastSeen: number }>();
+    for (const f of flows.values()) {
+      if (f.lastSeen < since) continue;
+      const serious = [...f.flags.values()].filter((x) => x.severity !== "info" && !x.code.startsWith("watch:"));
+      if (serious.length === 0) continue;
+      const row = byApp.get(f.app) ?? { app: f.app, exePath: f.exePath, worst: "medium" as Severity, findings: new Map<string, string>(), hosts: new Set<string>(), lastSeen: 0 };
+      for (const x of serious) {
+        row.findings.set(x.code, x.message);
+        if (SEV_RANK[x.severity] > SEV_RANK[row.worst]) row.worst = x.severity;
+      }
+      row.hosts.add(f.hostLabel);
+      row.exePath ??= f.exePath;
+      row.lastSeen = Math.max(row.lastSeen, f.lastSeen);
+      byApp.set(f.app, row);
+    }
+    return [...byApp.values()].sort((a, b) => SEV_RANK[b.worst] - SEV_RANK[a.worst] || b.findings.size - a.findings.size || b.lastSeen - a.lastSeen);
+  }, [flows, since]);
+
+  if (apps.length === 0) return null;
+  return (
+    <section className="card">
+      <div className="card-header">
+        <h2>Suspicious apps</h2>
+        <span className="muted small">
+          {apps.length} app{apps.length > 1 ? "s" : ""} with risky findings in this period
+        </span>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>App</th>
+            <th>Risk</th>
+            <th>Why</th>
+            <th>Servers</th>
+            <th>Last seen</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {apps.map((a) => (
+            <tr key={a.app}>
+              <td className="nowrap" title={a.exePath ?? undefined}>
+                {a.app}
+              </td>
+              <td>
+                <span className={`badge sev-${a.worst}`}>{a.worst === "high" ? "High risk" : "Worth a look"}</span>
+              </td>
+              <td className="findings">
+                {[...a.findings].map(([code, message]) => (
+                  <span key={code} className="badge sev-info" title={message}>
+                    {flagLabel(code)}
+                  </span>
+                ))}
+              </td>
+              <td className="small ellipsis" title={[...a.hosts].join(", ")}>
+                {[...a.hosts].slice(0, 2).join(", ")}
+                {a.hosts.size > 2 && ` +${a.hosts.size - 2}`}
+              </td>
+              <td className="muted small nowrap">{new Date(a.lastSeen).toLocaleString()}</td>
+              <td className="row-actions nowrap">
+                <button className="link" onClick={() => onShow(a.app)}>
+                  Show
+                </button>
+                {a.exePath && (
+                  <button className="link" onClick={() => onInvestigate(a.exePath!)}>
+                    Investigate
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+/** Alert when any app reaches a site in a chosen category or matching your own words. */
+function WatchlistCard({ watchlist, dnsNamesKnown }: { watchlist: Watchlist; dnsNamesKnown: number | null }) {
+  const [word, setWord] = useState("");
+  const categories = Object.keys(WATCH_CATEGORIES) as WatchCategory[];
+  const rules = categories.filter((c) => watchlist.categories[c]).length + watchlist.words.length;
+
+  function addWord() {
+    const w = word.trim().toLowerCase();
+    if (w.length < 3 || watchlist.words.includes(w)) return;
+    recorder.setWatchlist({ ...watchlist, words: [...watchlist.words, w] });
+    setWord("");
+  }
+
+  return (
+    <section className="card">
+      <div className="card-header wrap">
+        <h2>Watchlist</h2>
+        <span className="muted small">{rules ? `${rules} rule${rules > 1 ? "s" : ""} on` : "off"}</span>
+      </div>
+      <p className="muted small">
+        Raises an alert when any app on this PC, browsers included, connects to a site in a category below or whose name contains one of your words.
+        Matching uses the DNS names apps look up, and everything stays on this PC.
+      </p>
+      <div className="filter-row">
+        {categories.map((c) => (
+          <label key={c} className="check">
+            <input
+              type="checkbox"
+              checked={watchlist.categories[c]}
+              onChange={(e) => recorder.setWatchlist({ ...watchlist, categories: { ...watchlist.categories, [c]: e.target.checked } })}
+            />{" "}
+            {WATCH_CATEGORIES[c].label}
+          </label>
+        ))}
+        <form
+          className="watch-add"
+          onSubmit={(e) => {
+            e.preventDefault();
+            addWord();
+          }}
+        >
+          <input type="text" placeholder="Add a word or domain, e.g. tiktok" value={word} onChange={(e) => setWord(e.target.value)} aria-label="Word or domain to watch" />
+          <button type="submit" disabled={word.trim().length < 3}>
+            Add
+          </button>
+        </form>
+      </div>
+      {watchlist.words.length > 0 && (
+        <div className="chip-row">
+          {watchlist.words.map((w) => (
+            <span key={w} className="chip active">
+              {w}{" "}
+              <button className="link" aria-label={`Remove ${w}`} onClick={() => recorder.setWatchlist({ ...watchlist, words: watchlist.words.filter((x) => x !== w) })}>
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {dnsNamesKnown === 0 && rules > 0 && (
+        <div className="info">
+          No DNS names can be read on this PC right now (its DNS cache is empty, often because a security client like Netskope resolves names
+          itself), so the watchlist can't match anything yet.
+        </div>
+      )}
+    </section>
+  );
+}
 
 function formatSeen(f: FlowEntry): string {
   if (f.liveCount > 0) return "open now";
   const seconds = Math.round((Date.now() - f.lastSeen) / 1000);
   if (seconds < 60) return `${seconds}s ago`;
   if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`;
-  return new Date(f.lastSeen).toLocaleTimeString();
+  if (seconds < 24 * 3600) return new Date(f.lastSeen).toLocaleTimeString();
+  return new Date(f.lastSeen).toLocaleString();
+}
+
+function rangeStart(range: Range, sessionStart: number): number {
+  if (range === "session") return sessionStart;
+  const r = RANGES.find((x) => x.id === range);
+  return r && "ms" in r ? Date.now() - r.ms : 0;
+}
+
+const ALERT_LABEL: Record<Severity, string> = { high: "High risk", medium: "Worth a look", info: "New" };
+
+function AlertsCard({ alerts, onShow, onInvestigate }: { alerts: NetAlert[]; onShow: (a: NetAlert) => void; onInvestigate: (path: string) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const [permission, setPermission] = useState(() => ("Notification" in window ? Notification.permission : "unsupported"));
+  if (alerts.length === 0) return null;
+  const unread = alerts.filter((a) => !a.read).length;
+  const shown = expanded ? alerts : alerts.slice(0, 5);
+
+  return (
+    <section className={`card ${unread ? "stat-alert" : ""}`}>
+      <div className="card-header wrap">
+        <h2>
+          Alerts {unread > 0 && <span className="badge sev-high">{unread} new</span>}
+        </h2>
+        <div className="button-row">
+          {permission === "default" && (
+            <button className="link" onClick={() => Notification.requestPermission().then(setPermission)}>
+              Enable desktop notifications
+            </button>
+          )}
+          {unread > 0 && (
+            <button className="link" onClick={recorder.markAllRead}>
+              Mark all read
+            </button>
+          )}
+          <button className="link" onClick={recorder.clearAlerts}>
+            Clear alerts
+          </button>
+        </div>
+      </div>
+      <ul className="alert-list">
+        {shown.map((a) => (
+          <li key={a.id} className={a.read ? "dimmed" : ""}>
+            <span className={`badge sev-${a.severity}`}>{ALERT_LABEL[a.severity]}</span>
+            <span className="muted small nowrap">{new Date(a.at).toLocaleString()}</span>
+            <span className="alert-text">
+              <strong>{a.app}</strong> → {a.host}: {a.message}
+            </span>
+            <span className="alert-actions">
+              <button className="link" onClick={() => onShow(a)}>
+                Show
+              </button>
+              {a.exePath && (
+                <button className="link" onClick={() => onInvestigate(a.exePath!)}>
+                  Investigate
+                </button>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {alerts.length > 5 && (
+        <button className="link" onClick={() => setExpanded((v) => !v)}>
+          {expanded ? "Show fewer" : `Show all ${alerts.length}`}
+        </button>
+      )}
+    </section>
+  );
 }
 
 const ROW = 30;

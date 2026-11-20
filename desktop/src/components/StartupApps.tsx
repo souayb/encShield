@@ -1,12 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { listStartupEntries, setStartupEntryEnabled, StartupEntry, StartupReport } from "../lib/tauri";
-import { errorMessage } from "../lib/format";
+import { errorMessage, hostOs } from "../lib/format";
+import SearchField, { SearchEmptyNotice } from "./SearchField";
+import { matchesSearch, searchExcludesEveryEntry } from "../lib/search";
 
 export default function StartupApps() {
   const [report, setReport] = useState<StartupReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
 
   async function refresh() {
     setLoading(true);
@@ -29,7 +32,7 @@ export default function StartupApps() {
     setError(null);
     try {
       await setStartupEntryEnabled(entry.id, !entry.enabled);
-      // Update in place rather than rescanning: the scan is a PowerShell round trip.
+      // Update in place rather than rescanning: the scan is a slow round trip on Windows.
       setReport((prev) =>
         prev && { ...prev, entries: prev.entries.map((e) => (e.id === entry.id ? { ...e, enabled: !entry.enabled } : e)) },
       );
@@ -41,6 +44,10 @@ export default function StartupApps() {
   }
 
   const enabledCount = report?.entries.filter((e) => e.enabled).length ?? 0;
+  const entries = useMemo(
+    () => (report?.entries ?? []).filter((e) => matchesSearch(search, e.name, e.command, e.location)),
+    [report, search],
+  );
 
   return (
     <div className="panel">
@@ -48,7 +55,9 @@ export default function StartupApps() {
         <div>
           <h1>Startup Apps</h1>
           <p className="muted">
-            Programs that launch when you sign in. Disabling one keeps it installed; it just won't start automatically.
+            {hostOs === "macos"
+              ? "Launch agents (start when you sign in) and launch daemons (start with the Mac). Disabling one keeps it installed; it just won't start automatically from the next sign-in or restart. Apple's own items are not listed."
+              : "Programs that launch when you sign in. Disabling one keeps it installed; it just won't start automatically."}
           </p>
         </div>
         <button onClick={refresh} disabled={loading}>
@@ -57,7 +66,7 @@ export default function StartupApps() {
       </header>
 
       {error && <div className="error">{error}</div>}
-      {report && !report.supported && <div className="card">Startup app management is currently available on Windows only.</div>}
+      {report && !report.supported && <div className="card">Startup app management is currently available on Windows and macOS.</div>}
 
       {report?.supported && (
         <section className="card">
@@ -65,10 +74,13 @@ export default function StartupApps() {
             <h2>
               {enabledCount} of {report.entries.length} enabled
             </h2>
-            {!report.isAdmin && <span className="muted small">All-users entries need administrator rights to change.</span>}
+            {!report.isAdmin && <span className="muted small">All-users entries need {hostOs === "macos" ? "an administrator account" : "administrator rights"} to change.</span>}
+            <SearchField placeholder="Filter startup apps" value={search} onChange={setSearch} />
           </div>
           {report.entries.length === 0 ? (
             <p className="muted">No startup programs found.</p>
+          ) : searchExcludesEveryEntry(search, report.entries.length, entries.length) ? (
+            <SearchEmptyNotice onClear={() => setSearch("")} />
           ) : (
             <table>
               <thead>
@@ -80,7 +92,7 @@ export default function StartupApps() {
                 </tr>
               </thead>
               <tbody>
-                {report.entries.map((entry) => (
+                {entries.map((entry) => (
                   <tr key={entry.id} className={entry.enabled ? "" : "dimmed"}>
                     <td>{entry.name}</td>
                     <td className="mono ellipsis cell-wide" title={entry.command}>

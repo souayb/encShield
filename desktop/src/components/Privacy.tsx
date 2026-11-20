@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getPrivacyInfo, PrivacyFinding, PrivacyInfo, PrivacyReport, runPrivacyCapture } from "../lib/tauri";
 import { errorMessage, formatBytes } from "../lib/format";
+import IspHistory from "./IspHistory";
 
 const DURATIONS = [15, 30, 60];
 
@@ -18,7 +19,7 @@ const LEVEL_BADGE: Record<PrivacyFinding["level"], string> = {
   good: "pass",
 };
 
-export default function Privacy() {
+export default function Privacy({ active }: { active: boolean }) {
   const [info, setInfo] = useState<PrivacyInfo | null>(null);
   const [seconds, setSeconds] = useState(30);
   const [running, setRunning] = useState(false);
@@ -105,6 +106,7 @@ export default function Privacy() {
       </section>
 
       {report && <Results report={report} />}
+      <IspHistory active={active} />
     </div>
   );
 }
