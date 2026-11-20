@@ -13,3 +13,6 @@ people/
 state.json
 stats.json
 strangers/
+.venv/
+monitor.lock
+launchd.log

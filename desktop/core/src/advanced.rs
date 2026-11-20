@@ -1,5 +1,5 @@
 //! Extra system pages: installed programs (with uninstall), device drivers, and
-//! CPU frequency / thermal / power-plan readings. The read probes return the
+//! CPU frequency / thermal / power-plan readings (macOS: `crate::macos::advanced`). The read probes return the
 //! script's JSON as-is; the frontend normalizes PowerShell's one-or-many arrays.
 
 use std::time::Duration;
@@ -26,14 +26,23 @@ pub fn parse_probe(output: &str) -> Result<Value, String> {
 }
 
 pub fn list_installed_apps() -> Result<Value, String> {
+    if std::env::consts::OS == "macos" {
+        return crate::macos::advanced::list_installed_apps();
+    }
     probe(INSTALLED_APPS_SCRIPT)
 }
 
 pub fn list_drivers() -> Result<Value, String> {
+    if std::env::consts::OS == "macos" {
+        return crate::macos::advanced::list_drivers();
+    }
     probe(DRIVERS_SCRIPT)
 }
 
 pub fn get_power_info() -> Result<Value, String> {
+    if std::env::consts::OS == "macos" {
+        return crate::macos::advanced::get_power_info();
+    }
     probe(POWER_SCRIPT)
 }
 
@@ -41,6 +50,9 @@ pub fn get_power_info() -> Result<Value, String> {
 /// only through the environment, and the script resolves it against a fixed
 /// set of Uninstall roots, rejecting any key name containing a path separator.
 pub fn uninstall_app(id: &str) -> Result<(), String> {
+    if std::env::consts::OS == "macos" {
+        return crate::macos::advanced::uninstall_app(id);
+    }
     if !is_valid_app_id(id) {
         return Err("Unknown program".into());
     }

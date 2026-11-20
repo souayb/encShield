@@ -1,4 +1,4 @@
-"""FaceLock - lock Windows when the webcam sees a face that is not an allowed person.
+"""FaceLock - lock the computer (Windows or macOS) when the webcam sees a face that is not an allowed person.
 
 Commands:
   python facelock.py cameras                      list working camera indexes
@@ -6,7 +6,7 @@ Commands:
                                                   capture a person's face (default person: Owner);
                                                   --add keeps their existing samples
   python facelock.py test   [--camera N]          live preview with match scores, nothing gets locked
-  python facelock.py run    [--camera N]          background monitor (use pythonw.exe for no window)
+  python facelock.py run    [--camera N]          background monitor (pythonw.exe on Windows, the LaunchAgent on macOS)
   python facelock.py pause | resume               temporarily disable / re-enable locking
 
 Commands used by the Desktop Analyser app (each prints one JSON object):
@@ -137,22 +137,50 @@ def runtime_config(cfg):
     return dict(cfg, match_threshold=model_specs(cfg)[active_model(cfg)]["threshold"])
 
 
-# ---------- Windows helpers ----------
-user32 = ctypes.windll.user32
-kernel32 = ctypes.windll.kernel32
-DESKTOP_SWITCHDESKTOP = 0x0100
+# ---------- Platform helpers ----------
+# Windows uses user32/kernel32; macOS uses the login framework, CoreGraphics and a lock file.
+# Each helper keeps the same name and meaning on both, so the monitor loop is shared.
+IS_WINDOWS = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
 MUTEX_NAME = "Local\\FaceLockMonitor"
+LOCK_FILE = P("monitor.lock")  # macOS single-instance lock (flock), released when the process exits
+LAUNCH_LABEL = "com.desktopanalyser.facelock"  # macOS LaunchAgent written by install.sh
+
+if IS_WINDOWS:
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+DESKTOP_SWITCHDESKTOP = 0x0100
 
 
 def lock_workstation():
-    user32.LockWorkStation()
+    if IS_WINDOWS:
+        user32.LockWorkStation()
+        return
+    if IS_MAC:
+        try:
+            # The same call as Control-Command-Q; works for a normal user, no permissions needed.
+            login = ctypes.CDLL("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login")
+            if login.SACLockScreenImmediate() == 0:
+                return
+        except (OSError, AttributeError):
+            pass
+        # Fallback: sleep the display; locks when "Require password immediately" is set.
+        import subprocess
+        subprocess.run(["/usr/bin/pmset", "displaysleepnow"], capture_output=True)
 
 
 def notify(text):
-    """Non-blocking topmost message box (works from pythonw, which has no console)."""
+    """Non-blocking message to the user (works with no console)."""
     import threading
-    flags = 0x40 | 0x40000 | 0x10000  # MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND
-    threading.Thread(target=user32.MessageBoxW, args=(0, text, "FaceLock", flags), daemon=True).start()
+    if IS_WINDOWS:
+        flags = 0x40 | 0x40000 | 0x10000  # MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND
+        threading.Thread(target=user32.MessageBoxW, args=(0, text, "FaceLock", flags), daemon=True).start()
+    elif IS_MAC:
+        import subprocess
+        # Passed as argv, never interpolated into the AppleScript source.
+        script = "on run argv\ndisplay notification (item 1 of argv) with title \"FaceLock\"\nend run"
+        threading.Thread(target=subprocess.run, args=(["/usr/bin/osascript", "-e", script, text],),
+                         kwargs={"capture_output": True}, daemon=True).start()
 
 
 def is_paused():
@@ -167,17 +195,55 @@ def set_paused(paused, reason):
     logging.info("%s (%s)", "PAUSED" if paused else "RESUMED", reason)
 
 
-def monitor_running():
-    """True while a `run` monitor holds its single-instance mutex."""
-    handle = kernel32.OpenMutexW(0x00100000, False, MUTEX_NAME)  # SYNCHRONIZE
-    if not handle:
+_instance_lock = None  # keeps the macOS lock file open for the life of `run`
+
+
+def acquire_single_instance():
+    """True if this process is now the only monitor; False if one is already running."""
+    global _instance_lock
+    if IS_WINDOWS:
+        _instance_lock = kernel32.CreateMutexW(None, False, MUTEX_NAME)
+        return kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
+    import fcntl
+    f = open(LOCK_FILE, "a+")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
         return False
-    kernel32.CloseHandle(handle)
+    _instance_lock = f
     return True
 
 
+def monitor_running():
+    """True while a `run` monitor holds its single-instance mutex / lock file."""
+    if IS_WINDOWS:
+        handle = kernel32.OpenMutexW(0x00100000, False, MUTEX_NAME)  # SYNCHRONIZE
+        if not handle:
+            return False
+        kernel32.CloseHandle(handle)
+        return True
+    if _instance_lock is not None:
+        return True
+    if not os.path.exists(LOCK_FILE):
+        return False
+    import fcntl
+    with open(LOCK_FILE, "a+") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        fcntl.flock(f, fcntl.LOCK_UN)
+        return False
+
+
 def start_hotkey_listener():
-    """Ctrl+Alt+Shift+P toggles pause from anywhere."""
+    """Ctrl+Alt+Shift+P toggles pause from anywhere (Windows). On macOS a global hotkey needs
+    Accessibility permission, so pausing goes through the app, `facelock.py pause` or the
+    emergency-stop file instead."""
+    if not IS_WINDOWS:
+        logging.info("Pause hotkey not available on this system: use the app, 'pause', or emergency-stop")
+        return
     import threading
     from ctypes import wintypes
 
@@ -197,8 +263,39 @@ def start_hotkey_listener():
     threading.Thread(target=loop, daemon=True).start()
 
 
+def _mac_screen_locked():
+    """CGSessionCopyCurrentDictionary()["CGSSessionScreenIsLocked"], read through ctypes."""
+    cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    cg.CGSessionCopyCurrentDictionary.restype = ctypes.c_void_p
+    cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+    cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+    cf.CFDictionaryGetValue.restype = ctypes.c_void_p
+    cf.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    cf.CFBooleanGetValue.restype = ctypes.c_bool
+    cf.CFBooleanGetValue.argtypes = [ctypes.c_void_p]
+    cf.CFRelease.argtypes = [ctypes.c_void_p]
+    session = cg.CGSessionCopyCurrentDictionary()
+    if not session:
+        return True  # no GUI session for this user (logged out / fast user switched away)
+    key = cf.CFStringCreateWithCString(None, b"CGSSessionScreenIsLocked", 0x08000100)  # UTF-8
+    try:
+        value = cf.CFDictionaryGetValue(session, key)
+        return bool(value) and cf.CFBooleanGetValue(value)
+    finally:
+        cf.CFRelease(key)
+        cf.CFRelease(session)
+
+
 def is_session_locked():
-    """True while the lock screen is up (the input desktop cannot be switched to)."""
+    """True while the lock screen is up."""
+    if IS_MAC:
+        try:
+            return _mac_screen_locked()
+        except OSError:
+            return False
+    if not IS_WINDOWS:
+        return False
     h = user32.OpenDesktopW("Default", 0, False, DESKTOP_SWITCHDESKTOP)
     if not h:
         return True
@@ -310,7 +407,8 @@ def offender(scores, me, cfg):
 
 
 def open_camera(index):
-    cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+    backend = cv2.CAP_DSHOW if IS_WINDOWS else cv2.CAP_AVFOUNDATION if IS_MAC else cv2.CAP_ANY
+    cap = cv2.VideoCapture(index, backend)
     if not cap.isOpened():
         cap.release()
         return None
@@ -686,8 +784,7 @@ def data_version():
 def cmd_run(cfg, args):
     logging.basicConfig(filename=LOG_FILE, level=logging.INFO, format="%(asctime)s %(message)s")
     # Single instance: a second "run" (e.g. login task + manual start) exits immediately.
-    mutex = kernel32.CreateMutexW(None, False, MUTEX_NAME)
-    if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+    if not acquire_single_instance():
         logging.info("Another FaceLock monitor is already running - exiting")
         return
     cfg = runtime_config(cfg)
@@ -1067,6 +1164,12 @@ def cmd_evaluate(cfg, args):
 
 def cmd_restart(cfg, args):
     import subprocess
+    if IS_MAC:
+        r = subprocess.run(["/bin/launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{LAUNCH_LABEL}"], capture_output=True, text=True)
+        if r.returncode != 0:
+            fail("FaceLock isn't set to start at sign-in yet. Use Update FaceLock (it runs install.sh) once somebody is enrolled.")
+        out({"ok": True})
+        return
     flags = 0x08000000  # CREATE_NO_WINDOW
     subprocess.run(["schtasks", "/End", "/TN", "FaceLock"], capture_output=True, creationflags=flags)
     time.sleep(1)
@@ -1087,7 +1190,7 @@ COMMANDS = {
 def main():
     cfg = load_config()
     migrate_v1()
-    p = argparse.ArgumentParser(description="Lock Windows when an unknown face is seen.")
+    p = argparse.ArgumentParser(description="Lock the computer when an unknown face is seen.")
     p.add_argument("command", choices=[*COMMANDS, "pause", "resume"])
     p.add_argument("target", nargs="?", help="lock id, person, model name/path or setting, depending on the command")
     p.add_argument("value", nargs="?", help="set: the new value")

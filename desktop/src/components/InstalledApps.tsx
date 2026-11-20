@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { confirmAction, InstalledApp, listInstalledApps, uninstallApp } from "../lib/tauri";
-import { errorMessage, formatBytes } from "../lib/format";
+import { errorMessage, formatBytes, hostOs } from "../lib/format";
+
+const MAC = hostOs === "macos";
 import SearchField, { SearchEmptyNotice } from "./SearchField";
 import { matchesSearch, searchExcludesEveryEntry } from "../lib/search";
 
@@ -69,7 +71,7 @@ export default function InstalledApps() {
   async function uninstall(targets: InstalledApp[]) {
     const names = targets.map((a) => `• ${a.name}`).join("\n");
     const ok = await confirmAction(
-      `${targets.length === 1 ? `Uninstall ${targets[0].name}?` : `Uninstall ${targets.length} programs?\n\n${names}`}\n\nEach program's own uninstaller will open; it may ask for administrator rights and confirmation.`,
+      `${targets.length === 1 ? `Uninstall ${targets[0].name}?` : `Uninstall ${targets.length} programs?\n\n${names}`}\n\n${MAC ? "It will be moved to the Trash (you can put it back from there). Finder may ask for your password." : "Each program's own uninstaller will open; it may ask for administrator rights and confirmation."}`,
       "Uninstall",
     );
     if (!ok) return;
@@ -87,7 +89,12 @@ export default function InstalledApps() {
     }
     setBusy(false);
     const started = targets.length - failed.length;
-    if (started) setNotice(`Started ${started} uninstaller${started > 1 ? "s" : ""}. Finish ${started > 1 ? "them" : "it"} in ${started > 1 ? "their" : "its"} own window, then Refresh.`);
+    if (started)
+      setNotice(
+        MAC
+          ? `Moved ${started} app${started > 1 ? "s" : ""} to the Trash. Empty the Trash to free the space; settings in ~/Library stay until you remove them.`
+          : `Started ${started} uninstaller${started > 1 ? "s" : ""}. Finish ${started > 1 ? "them" : "it"} in ${started > 1 ? "their" : "its"} own window, then Refresh.`,
+      );
     if (failed.length) setError(failed.join("\n"));
     setSelected(new Set());
   }
@@ -97,7 +104,11 @@ export default function InstalledApps() {
       <header className="view-header">
         <div>
           <h1>Installed Apps</h1>
-          <p className="muted">Desktop programs registered with Windows, the same list as Settings › Apps. Uninstall runs each program's own uninstaller.</p>
+          <p className="muted">
+            {MAC
+              ? "Apps in Applications and ~/Applications, as Finder shows them. Uninstall moves the app to the Trash; apps that are part of macOS can't be removed."
+              : "Desktop programs registered with Windows, the same list as Settings › Apps. Uninstall runs each program's own uninstaller."}
+          </p>
         </div>
         <button onClick={refresh} disabled={loading}>
           {loading ? "Loading…" : "Refresh"}
@@ -186,7 +197,7 @@ export default function InstalledApps() {
                           Uninstall
                         </button>
                       ) : (
-                        <span className="muted small">no uninstaller</span>
+                        <span className="muted small">{MAC ? "part of macOS" : "no uninstaller"}</span>
                       )}
                     </td>
                   </tr>

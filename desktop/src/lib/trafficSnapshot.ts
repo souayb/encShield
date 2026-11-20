@@ -1,3 +1,4 @@
+import { hostOs } from "./format";
 import { FlowEntry, maxSeverity } from "./network";
 import type { ListenerView, NetworkSnapshot } from "./tauri";
 import type { NetAlert } from "./recorder";
@@ -17,9 +18,21 @@ export type WindowId = (typeof WINDOWS)[number]["id"];
 /** Upper bound on connections sent, flagged ones first, to keep the request small and its cost predictable. */
 const MAX_CONNECTIONS = 300;
 
-/** C:\Users\<name>\... -> %USERPROFILE%\... so the Windows account name isn't sent. */
+/**
+ * Hides the account name wherever a home folder appears (paths, and commands that quote them):
+ * C:\Users\<name>\... -> %USERPROFILE%\..., /Users/<name>/... (macOS) and /home/<name>/... (Linux) -> ~/...
+ */
 export function redactPath(p: string | null): string | null {
-  return p ? p.replace(/^[A-Za-z]:\\Users\\[^\\]+/i, "%USERPROFILE%") : p;
+  return p
+    ? p
+        .replace(/[A-Za-z]:\\Users\\[^\\"]+/gi, "%USERPROFILE%")
+        .replace(/\/(?:Users|home)\/[^/"\s]+/g, "~")
+    : p;
+}
+
+/** The folder holding an executable, for Windows (\\) and macOS/Linux (/) paths. */
+export function folderOf(exePath: string | null | undefined): string | null {
+  return exePath ? exePath.replace(/[\\/][^\\/]+$/, "") : null;
 }
 
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 19) + "Z";
@@ -47,7 +60,7 @@ export function buildTrafficSnapshotSince(state: TrafficSource, since: number, n
   const apps = new Map<string, { app: string; folder: string | null; signature: string; connections: object[] }>();
   for (const f of kept) {
     const sig = f.signature ? (f.signature.status === "Valid" ? `signed by ${f.signature.signer ?? "unknown"}` : f.signature.status) : "unknown";
-    const entry = apps.get(f.app) ?? { app: f.app, folder: redactPath(f.exePath?.replace(/\\[^\\]+$/, "") ?? null), signature: sig, connections: [] };
+    const entry = apps.get(f.app) ?? { app: f.app, folder: redactPath(folderOf(f.exePath)), signature: sig, connections: [] };
     entry.connections.push({
       destination: f.hostLabel,
       dns_names: [...f.hostNames].slice(0, 3),
@@ -66,7 +79,10 @@ export function buildTrafficSnapshotSince(state: TrafficSource, since: number, n
 
   return {
     context: {
-      source: "Endpoint monitor on one Windows PC: netstat sampled every 3 s, host names from the Windows DNS cache, Authenticode signatures.",
+      source:
+        hostOs === "windows"
+          ? "Endpoint monitor on one Windows PC: netstat sampled every 3 s, host names from the Windows DNS cache, Authenticode signatures."
+          : "Endpoint monitor on one Mac: nettop sampled every 3 s, no host names (macOS has no readable DNS cache, so destinations are IPs), code signatures from codesign (AdHoc = signed without a publisher identity).",
       window: `${iso(since)} to ${iso(now)}`,
       recording_started: iso(state.historyStart),
       dns_names_readable: (state.latest?.dnsNamesKnown ?? 0) > 0,

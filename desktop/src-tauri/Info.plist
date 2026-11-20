@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the macOS app bundle by Tauri. FaceLock's enrolment and camera list run from the app,
+     so macOS attributes their camera use to Desktop Analyser and needs this explanation. -->
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>FaceLock uses the camera to enrol allowed people and recognise faces. Images stay on this Mac.</string>
+</dict>
+</plist>

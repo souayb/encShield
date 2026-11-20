@@ -15,18 +15,33 @@ export const FACELOCK_COMMANDS = new Set([
 ]);
 
 /** The files "Update FaceLock" installs; the same list as core/src/facelock.rs. */
-export const FACELOCK_FILES = ["facelock.py", "install.ps1", "uninstall.ps1", "emergency-stop.cmd", "requirements.txt"];
+export const FACELOCK_FILES = [
+  "facelock.py", "install.ps1", "uninstall.ps1", "emergency-stop.cmd", "requirements.txt",
+  // macOS: a LaunchAgent instead of a scheduled task, and a private Python environment.
+  "install.sh", "uninstall.sh", "emergency-stop.command",
+];
+
+const WINDOWS = process.platform === "win32";
+const INSTALLER = WINDOWS ? "install.ps1" : "install.sh";
+const PYTHON_HINT = WINDOWS
+  ? "Python isn't installed. FaceLock needs Python 3.12 (winget install Python.Python.3.12 --scope user)."
+  : "Python isn't installed. FaceLock needs Python 3.9 or later (xcode-select --install, or brew install python).";
 
 const bundled = (name: string) => fileURLToPath(new URL(`../facelock/${name}`, import.meta.url));
 
 export function checkFolder(folder: unknown): string {
-  if (folder === "" && process.env.USERPROFILE) return path.join(process.env.USERPROFILE, "FaceLock");
+  const home = WINDOWS ? process.env.USERPROFILE : process.env.HOME;
+  if (folder === "" && home) return path.join(home, "FaceLock");
   if (typeof folder !== "string" || !path.isAbsolute(folder)) throw new Error("Choose the FaceLock folder (a full path).");
   return folder;
 }
 
-/** Where install.ps1 expects Python; else whatever `python` is on PATH. */
-function python(): string {
+/** Where the installer put Python (install.ps1's Python 3.12, or install.sh's private environment); else PATH. */
+function python(folder: string): string {
+  if (!WINDOWS) {
+    const venv = path.join(folder, ".venv", "bin", "python");
+    return existsSync(venv) ? venv : "python3";
+  }
   const local = path.join(process.env.LOCALAPPDATA ?? "", "Programs", "Python", "Python312", "python.exe");
   return existsSync(local) ? local : "python";
 }
@@ -39,7 +54,7 @@ export function parseFaceLockOutput(stdout: string, stderr: string): unknown {
     value = JSON.parse(last);
   } catch {
     if (stderr.includes("invalid choice")) throw new Error("OUTDATED: this folder has an older FaceLock. Use “Update FaceLock” first.");
-    if (stderr.includes("No module named")) throw new Error("FaceLock's Python packages are missing. Run install.ps1 in the FaceLock folder.");
+    if (stderr.includes("No module named")) throw new Error(`FaceLock's Python packages are missing. Run ${INSTALLER} in the FaceLock folder.`);
     throw new Error(`FaceLock failed: ${(stderr || stdout).trim().slice(-400) || "no output"}`);
   }
   if (!value || value.ok !== true) throw new Error(value?.error ?? "FaceLock failed");
@@ -55,9 +70,9 @@ export async function runFaceLock(folderArg: unknown, args: unknown): Promise<un
   if (!existsSync(script)) throw new Error("MISSING: FaceLock isn't in this folder.");
   return new Promise((resolve, reject) => {
     // Enrolling waits for 25 face captures; everything else answers in seconds.
-    execFile(python(), [script, ...args], { cwd: folder, windowsHide: true, timeout: 300_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile(python(folder), [script, ...args], { cwd: folder, windowsHide: true, timeout: 300_000, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
       const e = error as NodeJS.ErrnoException | null;
-      if (e?.code === "ENOENT") return reject(new Error("Python isn't installed. FaceLock needs Python 3.12 (winget install Python.Python.3.12 --scope user)."));
+      if (e?.code === "ENOENT") return reject(new Error(PYTHON_HINT));
       try {
         resolve(parseFaceLockOutput(String(stdout), String(stderr)));
       } catch (err) {
@@ -77,10 +92,15 @@ export async function updateFaceLock(folderArg: unknown): Promise<string> {
   await fs.mkdir(folder, { recursive: true });
   const current = path.join(folder, "facelock.py");
   if (existsSync(current)) await fs.copyFile(current, current + ".bak");
-  for (const name of FACELOCK_FILES) await fs.copyFile(bundled(name), path.join(folder, name));
+  for (const name of FACELOCK_FILES) {
+    await fs.copyFile(bundled(name), path.join(folder, name));
+    if (/\.(sh|command)$/.test(name)) await fs.chmod(path.join(folder, name), 0o755);
+  }
   return new Promise((resolve, reject) => {
-    const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(folder, "install.ps1")];
-    execFile("powershell.exe", args, { cwd: folder, windowsHide: true, timeout: 900_000 }, (error, stdout, stderr) => {
+    const [program, args] = WINDOWS
+      ? ["powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(folder, INSTALLER)]]
+      : ["/bin/bash", [path.join(folder, INSTALLER)]];
+    execFile(program, args, { cwd: folder, windowsHide: true, timeout: 900_000 }, (error, stdout, stderr) => {
       const output = `${stdout}\n${stderr}`.trim();
       if (error) reject(new Error(`FaceLock's installer failed: ${output.slice(-600) || error.message}`));
       else resolve(output);

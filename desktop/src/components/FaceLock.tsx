@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { confirmAction, faceLock, FaceLockEvent, FaceLockQuality, FaceLockStatus, faceLockUpdate, pickFile, pickFolder } from "../lib/tauri";
-import { errorMessage } from "../lib/format";
+import { errorMessage, hostOs } from "../lib/format";
+
+const MAC = hostOs === "macos";
+const DEVICE = MAC ? "Mac" : "PC";
+const DEFAULT_FOLDER = MAC ? "~/FaceLock" : "%USERPROFILE%\\FaceLock";
 import LineChart from "./LineChart";
 
 const POLL_MS = 20_000;
@@ -12,7 +16,7 @@ const STATE: Record<FaceLockStatus["state"], { label: string; badge: string }> =
   watching: { label: "Watching", badge: "pass" },
   paused: { label: "Paused", badge: "warn" },
   trusted: { label: "Not locking (you signed in twice)", badge: "warn" },
-  locked: { label: "PC locked", badge: "sev-info" },
+  locked: { label: `${DEVICE} locked`, badge: "sev-info" },
   stopped: { label: "Not running", badge: "fail" },
 };
 
@@ -96,7 +100,7 @@ export default function FaceLock({ active }: { active: boolean }) {
 
   /** Copies the bundled FaceLock into the folder and runs its installer (packages, face models, start at sign-in). */
   async function install(ask: boolean) {
-    const where = status?.home ?? (folder || "your FaceLock folder (%USERPROFILE%\\FaceLock)");
+    const where = status?.home ?? (folder || `your FaceLock folder (${DEFAULT_FOLDER})`);
     const question = `Install this app's FaceLock into ${where}?\n\nIt installs the Python packages (opencv, numpy), downloads the two face models (about 40 MB) and, once somebody is enrolled, starts FaceLock at sign-in. Enrolled faces and settings are kept; the previous facelock.py is saved as facelock.py.bak.`;
     if (ask && !(await confirmAction(question, "FaceLock"))) return;
     setBusy("Installing FaceLock (Python packages, face models, start at sign-in). This can take a few minutes…");
@@ -156,7 +160,7 @@ export default function FaceLock({ active }: { active: boolean }) {
     act(`A camera window is open: ${name}, look at the camera and slowly turn your head a little (Q cancels)…`, ["enroll", "--person", name, ...(add ? ["--add"] : [])], `Saved ${name}'s face samples.`);
 
   async function removePerson(name: string) {
-    if (await confirmAction(`Remove ${name}? FaceLock will lock the PC when it sees them.`, "FaceLock")) act("Removing…", ["person-remove", name]);
+    if (await confirmAction(`Remove ${name}? FaceLock will lock the ${DEVICE} when it sees them.`, "FaceLock")) act("Removing…", ["person-remove", name]);
   }
 
   async function addModel() {
@@ -169,7 +173,7 @@ export default function FaceLock({ active }: { active: boolean }) {
     <header className="view-header">
       <div>
         <h1>FaceLock</h1>
-        <p className="muted">Locks this PC when the webcam sees a face that isn't an allowed person. Faces, photos and models never leave this PC.</p>
+        <p className="muted">Locks this {DEVICE} when the webcam sees a face that isn't an allowed person. Faces, photos and models never leave this {DEVICE}.</p>
       </div>
       {status && (
         <div className="button-row">
@@ -196,7 +200,7 @@ export default function FaceLock({ active }: { active: boolean }) {
         </button>
       </div>
       <div className="button-row">
-        <input type="text" className="grow" value={folderDraft} onChange={(e) => setFolderDraft(e.target.value)} placeholder="%USERPROFILE%\FaceLock" aria-label="FaceLock folder" />
+        <input type="text" className="grow" value={folderDraft} onChange={(e) => setFolderDraft(e.target.value)} placeholder={DEFAULT_FOLDER} aria-label="FaceLock folder" />
         <button onClick={async () => setFolderDraft((await pickFolder()) ?? folderDraft)}>Browse…</button>
         <button className="primary" onClick={() => useFolder(folderDraft.trim())} disabled={folderDraft.trim() === folder}>
           Use this folder
@@ -204,7 +208,17 @@ export default function FaceLock({ active }: { active: boolean }) {
       </div>
       <p className="muted small">
         {status ? `Using ${status.home}. ` : ""}Installing or updating copies the FaceLock version this page needs and runs its installer: Python packages, the two face models and start at
-        sign-in. It needs Python 3.12 (<code>winget install Python.Python.3.12 --scope user</code>).
+        sign-in.{" "}
+        {MAC ? (
+          <>
+            It needs Python 3.9 or later (<code>xcode-select --install</code> or <code>brew install python</code>) and sets up its own environment in the folder. The first time
+            FaceLock starts, macOS asks whether Python may use the camera. On a Mac, pause it from this page; the Windows pause hotkey isn't available.
+          </>
+        ) : (
+          <>
+            It needs Python 3.12 (<code>winget install Python.Python.3.12 --scope user</code>).
+          </>
+        )}
       </p>
     </section>
   );
@@ -460,7 +474,7 @@ export default function FaceLock({ active }: { active: boolean }) {
           </button>
         </div>
         <p className="muted small">
-          Any ONNX face-embedding model that takes a 112×112 aligned face (RGB, scaled to −1…1), such as ArcFace or AdaFace. It runs on this PC with OpenCV. A model only becomes usable once allowed people
+          Any ONNX face-embedding model that takes a 112×112 aligned face (RGB, scaled to −1…1), such as ArcFace or AdaFace. It runs on this {DEVICE} with OpenCV. A model only becomes usable once allowed people
           have at least 10 samples for it.
         </p>
       </section>

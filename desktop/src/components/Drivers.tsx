@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { DriverInfo, listDrivers } from "../lib/tauri";
-import { errorMessage } from "../lib/format";
+import { errorMessage, hostOs } from "../lib/format";
 import SearchField, { SearchEmptyNotice } from "./SearchField";
 import { matchesSearch, searchExcludesEveryEntry } from "../lib/search";
 
 const OLD_YEARS = 6;
 
 // Inbox drivers carry Windows' 2006 placeholder date, so age only means something for third-party ones.
-const isMicrosoft = (d: DriverInfo) => /^microsoft/i.test(d.provider) || /^microsoft windows$/i.test(d.signer);
+// On macOS the system's own kernel extensions come from Apple.
+const isMicrosoft = (d: DriverInfo) => /^microsoft/i.test(d.provider) || /^microsoft windows$/i.test(d.signer) || /^apple$/i.test(d.provider);
 const isOld = (d: DriverInfo) => !isMicrosoft(d) && d.date !== null && Date.now() - Date.parse(d.date) > OLD_YEARS * 365 * 24 * 3600_000;
 
 const VIEWS = {
@@ -55,7 +56,11 @@ export default function Drivers() {
       <header className="view-header">
         <div>
           <h1>Drivers</h1>
-          <p className="muted">Drivers run with full access to the system. Unsigned and long-unmaintained third-party drivers are the ones worth a look.</p>
+          <p className="muted">
+            {hostOs === "macos"
+              ? "Loaded kernel extensions and system extensions (network, endpoint security, drivers). They run with deep access to the system; third-party ones are the ones worth a look."
+              : "Drivers run with full access to the system. Unsigned and long-unmaintained third-party drivers are the ones worth a look."}
+          </p>
         </div>
         <button onClick={refresh} disabled={loading}>
           {loading ? "Loading…" : "Refresh"}

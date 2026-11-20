@@ -491,6 +491,13 @@ export interface PowerInfo {
   batteryPercent: number | null;
   onAc: boolean;
   powerPlan: string | null;
+  /** macOS only: the system's throttling signal ("Nominal", "Serious (throttling)", ...). */
+  thermalState?: string | null;
+  /** macOS (Apple silicon): performance and efficiency core counts. */
+  performanceCores?: number | null;
+  efficiencyCores?: number | null;
+  /** What this system can't report, in plain words. */
+  note?: string | null;
 }
 
 export async function getPowerInfo(): Promise<PowerInfo> {

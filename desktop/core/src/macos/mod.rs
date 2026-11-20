@@ -8,6 +8,7 @@
 //! probe uses tools that ship with macOS and works without administrator
 //! rights; anything that can't be read is reported as unknown, not guessed.
 
+pub mod advanced;
 pub mod network;
 pub mod provenance;
 pub mod security;
@@ -97,6 +98,15 @@ pub fn code_signature(path: &str) -> SignatureInfo {
     }
 }
 
+/// Signer name and whether the code is part of macOS itself (a platform binary), without
+/// verifying the whole bundle. Fast enough to run for every installed app.
+pub fn code_signature_details(path: &str) -> (String, bool) {
+    match run("/usr/bin/codesign", &["-dv", "--verbose=2", path], PROBE_TIMEOUT) {
+        Ok(out) => (parse_codesign_details(&out.stderr).1.unwrap_or_default(), out.stderr.contains("Platform identifier=")),
+        Err(_) => (String::new(), false),
+    }
+}
+
 /// `codesign --verify` also fails for harmless reasons (Finder metadata,
 /// obsolete resource envelopes). Only these mean the code changed after signing.
 pub fn indicates_tampering(stderr: &str) -> bool {
@@ -121,7 +131,9 @@ pub fn parse_codesign_details(text: &str) -> (&'static str, Option<String>) {
             .find_map(|prefix| a.strip_prefix(prefix))
             .unwrap_or(a);
         match a {
-            "Software Signing" | "macOS Software Signing" | "Apple Mac OS Application Signing" => "Apple".to_string(),
+            "Software Signing" | "macOS Software Signing" => "Apple".to_string(),
+            // Apple re-signs every Mac App Store app; the developer isn't named in the signature.
+            "Apple Mac OS Application Signing" => "Mac App Store".to_string(),
             other => other.to_string(),
         }
     });

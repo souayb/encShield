@@ -2,6 +2,7 @@ pub mod advanced;
 pub mod ai_proxy;
 pub mod claude_code;
 pub mod cleaner;
+pub mod cli;
 pub mod codex_cli;
 pub mod disk_analyzer;
 pub mod facelock;

@@ -42,6 +42,8 @@ export default function PowerFreq({ active }: { active: boolean }) {
   }, [active]);
 
   if (!info) return <div className="panel">{error ? <div className="error">Failed to read power and frequency: {error}</div> : "Reading CPU sensors…"}</div>;
+  // Apple silicon gives no clock speed without admin tools: show what the Mac does report.
+  if (info.baseMhz === 0) return <NoClockView info={info} error={error} />;
 
   const zone = cpuZone(info);
   const temps = history.map((h) => h.celsius).filter((c): c is number => c !== null);
@@ -150,6 +152,57 @@ export default function PowerFreq({ active }: { active: boolean }) {
           Windows without a hardware-sensor driver, so it isn't shown.
         </p>
       </section>
+    </div>
+  );
+}
+
+function NoClockView({ info, error }: { info: PowerInfo; error: string | null }) {
+  const layout =
+    info.performanceCores && info.efficiencyCores
+      ? `${info.performanceCores} performance + ${info.efficiencyCores} efficiency cores`
+      : `${info.cores} cores, ${info.logical} logical processors`;
+  const throttled = info.thermalState != null && info.thermalState !== "Nominal";
+  return (
+    <div className="panel">
+      <header className="view-header">
+        <div>
+          <h1>Power &amp; Freq</h1>
+          <p className="muted">
+            {info.cpuName} · {layout} · updated every {POLL_MS / 1000}s
+          </p>
+        </div>
+      </header>
+
+      {error && <div className="error">{error}</div>}
+
+      <div className="stat-grid four">
+        <div className="stat card">
+          <span className="stat-label">Thermal state</span>
+          <span className="stat-value">{info.thermalState ?? "–"}</span>
+          <span className="muted small">{throttled ? "macOS is slowing the CPU to cool down" : "not throttling"}</span>
+        </div>
+        <div className="stat card">
+          <span className="stat-label">CPU</span>
+          <span className="stat-value">{info.cores} cores</span>
+          <span className="muted small">{layout}</span>
+        </div>
+        <div className="stat card">
+          <span className="stat-label">Power source</span>
+          <span className="stat-value">{info.onAc ? "Plugged in" : "Battery"}</span>
+          <span className="muted small">{info.batteryPercent === null ? "no battery" : `battery ${info.batteryPercent}%`}</span>
+        </div>
+        <div className="stat card">
+          <span className="stat-label">Power mode</span>
+          <span className="stat-value">{info.powerPlan ?? "–"}</span>
+        </div>
+      </div>
+
+      {info.note && (
+        <section className="card">
+          <h2>Clock speed and temperature</h2>
+          <p className="muted">{info.note}</p>
+        </section>
+      )}
     </div>
   );
 }

@@ -21,8 +21,10 @@ export function errorMessage(e: unknown): string {
 
 export type HostOs = "windows" | "macos" | "linux";
 
-/** The OS the UI runs on, from the webview's user agent (no extra Tauri plugin needed). */
+/** The OS this runs on: Node's process.platform (MCP server, dev bridge), else the webview's user agent. */
 export const hostOs: HostOs = (() => {
+  const platform = (globalThis as { process?: { platform?: string } }).process?.platform;
+  if (platform) return platform === "win32" ? "windows" : platform === "darwin" ? "macos" : "linux";
   const ua = typeof navigator === "undefined" ? "" : navigator.userAgent;
   if (/Windows/i.test(ua)) return "windows";
   if (/Mac OS X|Macintosh/i.test(ua)) return "macos";

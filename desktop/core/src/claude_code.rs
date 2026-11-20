@@ -4,7 +4,7 @@
 //! the same flags.
 
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -82,7 +82,7 @@ pub fn parse_output(stdout: &str) -> Result<ClaudeCodeResult, String> {
 /// Blocking: call from a worker thread (the Tauri command uses `spawn_blocking`).
 pub fn run(req: ClaudeCodeRequest) -> Result<ClaudeCodeResult, String> {
     let args = args(&req)?;
-    let mut command = Command::new("claude");
+    let mut command = crate::cli::command("claude");
     command.args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // The plan's credential only: a key in the environment would win in Claude Code and bill the API instead.
     command.env_remove("ANTHROPIC_API_KEY").env_remove("ANTHROPIC_AUTH_TOKEN");

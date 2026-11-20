@@ -21,11 +21,30 @@ const FILES: &[(&str, &str)] = &[
     ("uninstall.ps1", include_str!("../../facelock/uninstall.ps1")),
     ("emergency-stop.cmd", include_str!("../../facelock/emergency-stop.cmd")),
     ("requirements.txt", include_str!("../../facelock/requirements.txt")),
+    // macOS: a LaunchAgent instead of a scheduled task, and a private Python environment.
+    ("install.sh", include_str!("../../facelock/install.sh")),
+    ("uninstall.sh", include_str!("../../facelock/uninstall.sh")),
+    ("emergency-stop.command", include_str!("../../facelock/emergency-stop.command")),
 ];
+
+/// The installer for this system and how to start it.
+fn installer() -> (&'static str, &'static [&'static str], &'static str) {
+    if cfg!(windows) {
+        ("powershell.exe", &["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"], "install.ps1")
+    } else {
+        ("/bin/bash", &[], "install.sh")
+    }
+}
+
+const PYTHON_HINT: &str = if cfg!(windows) {
+    "Python isn't installed. FaceLock needs Python 3.12 (winget install Python.Python.3.12 --scope user)."
+} else {
+    "Python isn't installed. FaceLock needs Python 3.9 or later (xcode-select --install, or brew install python)."
+};
 
 fn check_folder(folder: &str) -> Result<PathBuf, String> {
     if folder.is_empty() {
-        if let Some(home) = std::env::var_os("USERPROFILE") {
+        if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
             return Ok(Path::new(&home).join("FaceLock"));
         }
     }
@@ -36,10 +55,15 @@ fn check_folder(folder: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Where install.ps1 expects Python; else whatever `python` is on PATH.
-fn python() -> PathBuf {
-    let local = std::env::var_os("LOCALAPPDATA").map(|d| Path::new(&d).join("Programs").join("Python").join("Python312").join("python.exe"));
-    local.filter(|p| p.exists()).unwrap_or_else(|| PathBuf::from("python"))
+/// Where the installer put Python: install.ps1's per-user Python 3.12 on Windows, install.sh's
+/// private environment in the FaceLock folder elsewhere; else whatever is on PATH.
+fn python(folder: &Path) -> PathBuf {
+    if cfg!(windows) {
+        let local = std::env::var_os("LOCALAPPDATA").map(|d| Path::new(&d).join("Programs").join("Python").join("Python312").join("python.exe"));
+        return local.filter(|p| p.exists()).unwrap_or_else(|| PathBuf::from("python"));
+    }
+    let venv = folder.join(".venv").join("bin").join("python");
+    if venv.exists() { venv } else { PathBuf::from("python3") }
 }
 
 /// FaceLock prints one JSON object as its last line; `ok: false` carries the reason.
@@ -49,7 +73,7 @@ pub fn parse_output(stdout: &str, stderr: &str) -> Result<Value, String> {
         if stderr.contains("invalid choice") {
             "OUTDATED: this folder has an older FaceLock. Use “Update FaceLock” first.".to_string()
         } else if stderr.contains("No module named") {
-            "FaceLock's Python packages are missing. Run install.ps1 in the FaceLock folder.".to_string()
+            format!("FaceLock's Python packages are missing. Run {} in the FaceLock folder.", installer().2)
         } else {
             let detail = if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() };
             let tail: String = detail.chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect();
@@ -72,7 +96,7 @@ pub fn run(folder: &str, args: &[String]) -> Result<Value, String> {
     if !script.exists() {
         return Err("MISSING: FaceLock isn't in this folder.".into());
     }
-    let mut command = Command::new(python());
+    let mut command = Command::new(python(&folder));
     command.arg(&script).args(args).current_dir(&folder);
     #[cfg(windows)]
     {
@@ -83,7 +107,7 @@ pub fn run(folder: &str, args: &[String]) -> Result<Value, String> {
     // shortcut: no timeout (enrolling waits for the user, who can press Q); add one if a command ever hangs.
     let output = command.output().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            "Python isn't installed. FaceLock needs Python 3.12 (winget install Python.Python.3.12 --scope user).".to_string()
+            PYTHON_HINT.to_string()
         } else {
             format!("Couldn't start FaceLock: {e}")
         }
@@ -102,10 +126,17 @@ pub fn update(folder: &str) -> Result<String, String> {
         std::fs::copy(&current, folder.join("facelock.py.bak")).map_err(|e| e.to_string())?;
     }
     for (name, content) in FILES {
-        std::fs::write(folder.join(name), content).map_err(|e| e.to_string())?;
+        let path = folder.join(name);
+        std::fs::write(&path, content).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        if name.ends_with(".sh") || name.ends_with(".command") {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        }
     }
-    let mut command = Command::new("powershell.exe");
-    command.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(folder.join("install.ps1")).current_dir(&folder);
+    let (program, args, script) = installer();
+    let mut command = Command::new(program);
+    command.args(args).arg(folder.join(script)).current_dir(&folder);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

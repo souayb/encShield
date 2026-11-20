@@ -11,7 +11,7 @@
 
 use desktop_core::network::NetworkMonitor;
 use desktop_core::system_monitor::SystemMonitor;
-use desktop_core::{cleaner, disk_analyzer, privacy, security, startup, threat};
+use desktop_core::{advanced, cleaner, disk_analyzer, fs_utils, privacy, security, startup, threat};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -44,6 +44,11 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
         "get_privacy_info" => to_json(privacy::info()),
         "investigate_program" => threat::investigate(&text("path")).and_then(to_json),
         "list_quarantine" => threat::list_quarantine().and_then(to_json),
+        "list_installed_apps" => advanced::list_installed_apps(),
+        "list_drivers" => advanced::list_drivers(),
+        "get_power_info" => advanced::get_power_info(),
+        // Opens Finder; changes nothing on the machine.
+        "reveal_in_file_manager" => fs_utils::reveal_in_file_manager(std::path::Path::new(&text("path"))).map(|_| Value::Null),
         other => Err(format!("{other} isn't available in the browser preview, which is read-only. Use the desktop app.")),
     }
 }

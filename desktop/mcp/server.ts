@@ -13,7 +13,7 @@ import { z } from "zod";
 import { handle } from "../live/handlers";
 import { FlowEntry, mergeSnapshot } from "../src/lib/network";
 import { domainFindings, EMPTY_WATCHLIST } from "../src/lib/domains";
-import { buildTrafficSnapshotSince, redactPath } from "../src/lib/trafficSnapshot";
+import { buildTrafficSnapshotSince, folderOf, redactPath } from "../src/lib/trafficSnapshot";
 import type { InstalledApp, NetworkSnapshot, StartupReport, SystemSnapshot } from "../src/lib/tauri";
 
 // stdout carries the MCP protocol; anything a probe logs goes to stderr instead.
@@ -93,7 +93,7 @@ server.registerTool(
       if (f.lastSeen < since) continue;
       const serious = [...f.flags.values()].filter((x) => x.severity !== "info");
       if (!serious.length) continue;
-      const row = byApp.get(f.app) ?? { app: f.app, folder: redactPath(f.exePath?.replace(/\\[^\\]+$/, "") ?? null), findings: new Set(), servers: new Set(), worst: "medium" };
+      const row = byApp.get(f.app) ?? { app: f.app, folder: redactPath(folderOf(f.exePath)), findings: new Set(), servers: new Set(), worst: "medium" };
       serious.forEach((x) => {
         row.findings.add(x.message);
         if (x.severity === "high") row.worst = "high";
@@ -127,7 +127,7 @@ server.registerTool(
   "security_posture",
   {
     title: "Security posture",
-    description: "Windows security checkup: antivirus, firewall per profile, SmartScreen, UAC, BitLocker, Secure Boot, SMBv1, Remote Desktop, updates, with a 0-100 score.",
+    description: "Security checkup with a 0-100 score. Windows: antivirus, firewall per profile, SmartScreen, UAC, BitLocker, Secure Boot, SMBv1, Remote Desktop, updates. macOS: FileVault, Gatekeeper, XProtect, SIP, firewall, SSH/Screen Sharing, screen lock, updates.",
     annotations: readOnly,
   },
   async () => json(await handle("run_security_checks", {})),
@@ -137,7 +137,7 @@ server.registerTool(
   "startup_programs",
   {
     title: "Startup programs",
-    description: "Everything Windows launches at sign-in (registry Run keys and Startup folders), enabled or not.",
+    description: "Everything that starts automatically, enabled or not: registry Run keys and Startup folders on Windows, LaunchAgents and LaunchDaemons on macOS.",
     annotations: readOnly,
   },
   async () => {
@@ -150,7 +150,7 @@ server.registerTool(
   "installed_programs",
   {
     title: "Installed programs",
-    description: "Desktop programs registered with Windows (publisher, version, install date, size). Use recent_days to see only recently installed or updated ones.",
+    description: "Installed programs (publisher, version, install date, size): those registered with Windows, or the apps in /Applications on macOS. Use recent_days to see only recently installed or updated ones.",
     inputSchema: { recent_days: z.number().int().min(1).max(3650).optional().describe("Only programs installed or updated in the last N days.") },
     annotations: readOnly,
   },

@@ -5,7 +5,7 @@
 
 use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
@@ -92,7 +92,7 @@ fn run_in(req: &CodexRequest, dir: &Path, work_dir: &Path) -> Result<CliResult, 
     std::fs::write(&schema_file, &req.json_schema).map_err(|e| format!("Couldn't write the schema: {e}"))?;
     let args = args(&req.model, &schema_file, &out_file, work_dir)?;
 
-    let mut command = Command::new("codex");
+    let mut command = crate::cli::command("codex");
     command.args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {

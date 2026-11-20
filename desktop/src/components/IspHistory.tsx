@@ -1,3 +1,4 @@
+import { hostOs } from "../lib/format";
 import { useMemo, useState } from "react";
 import { useRecorder } from "../lib/recorder";
 import { FlowEntry } from "../lib/network";
@@ -153,7 +154,9 @@ export default function IspHistory({ active }: { active: boolean }) {
       )}
       {latest && latest.dnsNamesKnown === 0 && all.length > 0 && (
         <div className="info">
-          No site names could be read from this PC's DNS cache, so every server is listed by address. Site names may still be visible on the wire;
+          {hostOs === "macos"
+            ? "macOS doesn't expose its DNS cache, so every server is listed by address. Site names may still be visible on the wire;"
+            : "No site names could be read from this PC's DNS cache, so every server is listed by address. Site names may still be visible on the wire;"}{" "}
           use the recording above to check.
         </div>
       )}

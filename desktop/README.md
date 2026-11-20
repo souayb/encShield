@@ -5,8 +5,8 @@ Cross-platform (Windows, macOS, Linux) system analyzer with a cleaner and a secu
 
 ## Platform support
 
-The app builds and runs on all three. Every tab works on Windows and macOS; on Linux, the tabs that aren't
-implemented yet say so plainly.
+The app builds and runs on all three. Every tab, including the Advanced section, works on Windows and macOS; on
+Linux, the tabs that aren't implemented yet say so plainly.
 
 | Tab | Windows | macOS | Linux |
 | --- | --- | --- | --- |
@@ -17,6 +17,12 @@ implemented yet say so plainly.
 | Privacy (ISP view) | ✓ `pktmon` + UAC | ✓ `tcpdump` + password prompt | ✓ `tcpdump` + polkit (`pkexec`) |
 | Startup Apps | ✓ Run keys + Startup folders | ✓ LaunchAgents + LaunchDaemons (`launchctl enable/disable`) | not yet |
 | Investigate & remove | ✓ | ✓ download URL/page/app (quarantine + "where from" attributes), signer, SHA-256, app bundle, launch items; stop, quarantine | stop, quarantine |
+| Installed Apps (Advanced) | ✓ registered programs, own uninstaller | ✓ apps in /Applications and ~/Applications; uninstall moves to the Trash (apps that are part of macOS refused) | not yet |
+| Drivers (Advanced) | ✓ device drivers | ✓ loaded kernel extensions (`kmutil`) and system extensions | not yet |
+| Power & Freq (Advanced) | ✓ clocks, thermal zones, power plan | ✓ thermal state, P/E cores, battery, power mode; Apple silicon clocks and temperatures need root (`powermetrics`), so they're explained, not shown | not yet |
+| Benchmarks, Flight Recorder (Advanced) | ✓ | ✓ | ✓ |
+| FaceLock (Advanced) | ✓ scheduled task, Python 3.12 | ✓ LaunchAgent, private Python environment (`install.sh`), lock via the login framework; no global pause hotkey (pause from the app) | not yet |
+| AI Analyst (Advanced) | ✓ | ✓ finds `claude`/`codex` in ~/.local/bin, Homebrew, npm and nvm folders even when the app is opened from Finder | ✓ |
 
 **macOS security checks:** FileVault, Gatekeeper, XProtect definition age, automatic security updates, days since the
 last macOS update, System Integrity Protection, firewall and stealth mode, Remote Login (SSH), Screen Sharing,
