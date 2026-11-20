@@ -7,6 +7,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(commands::system_monitor::MonitorState::default())
         .manage(commands::network::NetworkState::default())
+        .manage(commands::sensors::SensorState::default())
         .invoke_handler(tauri::generate_handler![
             commands::system_monitor::get_system_snapshot,
             commands::system_monitor::kill_process,
@@ -15,6 +16,9 @@ pub fn run() {
             commands::network::get_network_snapshot,
             commands::privacy::get_privacy_info,
             commands::privacy::run_privacy_capture,
+            commands::sensors::get_sensor_report,
+            commands::sensors::reset_sensor_access,
+            commands::sensors::open_privacy_pane,
             commands::cleaner::scan_cleaner_candidates,
             commands::cleaner::clean_items,
             commands::security::run_security_checks,

@@ -10,6 +10,7 @@
 
 pub mod advanced;
 pub mod network;
+pub mod sensors;
 pub mod provenance;
 pub mod security;
 pub mod startup;

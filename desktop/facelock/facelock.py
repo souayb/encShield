@@ -406,11 +406,20 @@ def offender(scores, me, cfg):
     return others[0] if others else None
 
 
-def open_camera(index):
+def open_camera(index, attempts=3):
+    """Opens a camera, retrying briefly: a camera that's waking up (or was just released by
+    another app) can fail the first open on macOS, then work a second later."""
     backend = cv2.CAP_DSHOW if IS_WINDOWS else cv2.CAP_AVFOUNDATION if IS_MAC else cv2.CAP_ANY
-    cap = cv2.VideoCapture(index, backend)
-    if not cap.isOpened():
+    cap = None
+    for attempt in range(attempts):
+        cap = cv2.VideoCapture(index, backend)
+        if cap.isOpened():
+            break
         cap.release()
+        cap = None
+        if attempt + 1 < attempts:
+            time.sleep(1)
+    if cap is None:
         return None
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
@@ -671,7 +680,7 @@ def cmd_cameras(cfg, args):
     found = []
     try:
         for i in range(6):
-            cap = open_camera(i)
+            cap = open_camera(i, attempts=1)  # listing: a missing index shouldn't cost 2 s each
             if cap is None:
                 continue
             frame = grab(cap)

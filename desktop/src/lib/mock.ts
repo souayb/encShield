@@ -396,6 +396,11 @@ export async function mockInvoke<T>(command: string, args: Record<string, unknow
       return faceLockMock(args.args as string[]) as T;
     case "facelock_update":
       return "FaceLock installed and running." as T;
+    case "get_sensor_report":
+      return sensorMock() as T;
+    case "reset_sensor_access":
+    case "open_privacy_pane":
+      return undefined as T;
     default:
       throw new Error(`mock: unknown command ${command}`);
   }
@@ -507,4 +512,32 @@ function faceLockMock([command, target, value, extra]: string[]) {
     default:
       return { ok: true };
   }
+}
+
+function sensorMock() {
+  const now = Date.now();
+  const app = (bundleId: string, name: string) => ({ bundleId, name, path: `/Applications/${name}.app`, system: false });
+  const zoom = app("us.zoom.xos", "zoom.us");
+  const chrome = app("com.google.Chrome", "Google Chrome");
+  const slack = app("com.tinyspeck.slackmacgap", "Slack");
+  return {
+    supported: true,
+    active: [{ kind: "microphone", app: zoom, startMs: now - 12 * 60_000, endMs: null }],
+    sessions: [
+      { kind: "microphone", app: zoom, startMs: now - 12 * 60_000, endMs: null },
+      { kind: "camera", app: zoom, startMs: now - 12 * 60_000, endMs: now - 2 * 60_000 },
+      { kind: "camera", app: chrome, startMs: now - 3 * 3_600_000, endMs: now - 3 * 3_600_000 + 25 * 60_000 },
+      { kind: "screen", app: slack, startMs: now - 5 * 3_600_000, endMs: now - 5 * 3_600_000 + 8 * 60_000 },
+    ],
+    historySinceMs: now - 24 * 3_600_000,
+    grants: [
+      { kind: "camera", app: zoom, access: "allowed", changedMs: now - 40 * 86_400_000 },
+      { kind: "microphone", app: zoom, access: "allowed", changedMs: now - 40 * 86_400_000 },
+      { kind: "camera", app: chrome, access: "allowed", changedMs: now - 200 * 86_400_000 },
+      { kind: "microphone", app: slack, access: "denied", changedMs: now - 10 * 86_400_000 },
+      { kind: "screen", app: slack, access: "allowed", changedMs: now - 10 * 86_400_000 },
+    ],
+    grantsError: null,
+    error: null,
+  };
 }

@@ -6,6 +6,7 @@ pub mod facelock;
 pub mod network;
 pub mod privacy;
 pub mod security;
+pub mod sensors;
 pub mod startup;
 pub mod system_monitor;
 pub mod threat;

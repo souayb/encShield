@@ -621,3 +621,58 @@ export function faceLock<T = unknown>(folder: string, args: string[]): Promise<T
 export function faceLockUpdate(folder: string): Promise<string> {
   return call("facelock_update", { folder });
 }
+
+// ---------- Camera, microphone, screen recording, location (core/src/sensors.rs) ----------
+
+export type SensorKind = "camera" | "microphone" | "screen" | "location";
+
+export interface SensorApp {
+  bundleId: string;
+  name: string;
+  path: string | null;
+  /** Part of macOS itself. */
+  system: boolean;
+}
+
+export interface SensorSession {
+  kind: SensorKind;
+  app: SensorApp;
+  startMs: number;
+  /** null while still in use. */
+  endMs: number | null;
+}
+
+export interface SensorGrant {
+  kind: Exclude<SensorKind, "location">;
+  app: SensorApp;
+  access: "allowed" | "denied" | "limited";
+  changedMs: number | null;
+}
+
+export interface SensorReport {
+  supported: boolean;
+  active: SensorSession[];
+  sessions: SensorSession[];
+  historySinceMs: number;
+  /** null when the permission list couldn't be read: see grantsError. */
+  grants: SensorGrant[] | null;
+  /** "full-disk-access" when macOS blocked reading the privacy database. */
+  grantsError: string | null;
+  error: string | null;
+}
+
+export function getSensorReport(hours: number): Promise<SensorReport> {
+  return call("get_sensor_report", { hours });
+}
+
+/** The app must ask again before it can use this device (macOS `tccutil reset`). */
+export function resetSensorAccess(kind: SensorKind, bundleId: string): Promise<void> {
+  return call("reset_sensor_access", { kind, bundleId });
+}
+
+export type PrivacyPane = "full-disk-access" | "camera" | "microphone" | "screen" | "location";
+
+/** Opens the matching System Settings privacy pane. */
+export function openPrivacyPane(pane: PrivacyPane): Promise<void> {
+  return call("open_privacy_pane", { pane });
+}

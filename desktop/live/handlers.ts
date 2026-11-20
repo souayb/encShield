@@ -58,6 +58,7 @@ const READ_ONLY_COMMANDS = new Set([
   // Recording packets needs an admin prompt, which only the desktop app can show.
   "run_privacy_capture",
   "uninstall_app",
+  "reset_sensor_access",
 ]);
 
 const PORTABLE_COMMANDS = new Set(["ai_http", "ai_claude_code", "ai_codex", "facelock", "facelock_update"]);
