@@ -142,6 +142,18 @@ const NET_FLOWS: [string, string, SignatureInfo | null, string, number, string[]
   ["msedge.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", signed("Microsoft Corporation"), "142.250.185.78", 443, ["www.youtube.com"], "public", [], 0.6],
   ["msedge.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", signed("Microsoft Corporation"), "151.101.1.69", 443, ["stackoverflow.com"], "public", [], 0.5],
   ["Teams.exe", "C:\\Users\\me\\AppData\\Local\\Microsoft\\Teams\\ms-teams.exe", signed("Microsoft Corporation"), "52.113.194.132", 443, ["teams.microsoft.com"], "public", [], 1],
+  // DNS-name findings (src/lib/domains.ts) and the watchlist act on these.
+  ["svchost32.exe", "C:\\Users\\me\\AppData\\Roaming\\svchost32.exe", { status: "NotSigned", signer: null }, "94.130.12.27", 3333, ["pool.supportxmr.com"], "public",
+    [
+      { code: "unsigned", severity: "medium", message: "Executable is not digitally signed" },
+      { code: "suspicious-location", severity: "high", message: "Running from a user-writable folder (appdata\\roaming)" },
+    ],
+    1,
+  ],
+  ["sync-agent.exe", "C:\\Program Files\\SyncAgent\\sync-agent.exe", signed("Sync Agent Ltd"), "185.199.110.10", 443, ["jj-files.duckdns.org"], "public", [], 1],
+  ["sync-agent.exe", "C:\\Program Files\\SyncAgent\\sync-agent.exe", signed("Sync Agent Ltd"), "104.20.208.21", 443, ["pastebin.com"], "public", [], 1],
+  ["helper.exe", "C:\\ProgramData\\helper\\helper.exe", signed("Helper Software"), "45.9.148.114", 443, ["kq7vx2mzr9tbw.top"], "public", [], 1],
+  ["msedge.exe", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", signed("Microsoft Corporation"), "66.254.114.41", 443, ["www.adultvideo-example.xxx"], "public", [], 1],
   ["Teams.exe", "C:\\Users\\me\\AppData\\Local\\Microsoft\\Teams\\ms-teams.exe", signed("Microsoft Corporation"), "52.114.128.10", 3478, ["worldaz.relay.teams.microsoft.com"], "public", [], 0.7],
   ["OneDrive.exe", "C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe", signed("Microsoft Corporation"), "13.107.42.12", 443, ["my.microsoftpersonalcontent.com"], "public", [], 0.8],
   ["Code.exe", "C:\\Users\\me\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe", signed("Microsoft Corporation"), "140.82.112.21", 443, ["api.github.com"], "public", [], 0.7],
@@ -260,6 +272,28 @@ function investigation(path: string): Investigation {
   };
 }
 
+let installedApps = [
+  { id: "hklm64|7-Zip", name: "7-Zip 24.08 (x64)", publisher: "Igor Pavlov", version: "24.08", installDate: "2025-03-02", sizeBytes: 5_905_408, location: "C:\\Program Files\\7-Zip\\", scope: "machine", canUninstall: true },
+  { id: "hkcu|Code", name: "Microsoft Visual Studio Code (User)", publisher: "Microsoft Corporation", version: "1.106.0", installDate: "2026-10-30", sizeBytes: 412_000_000, location: "C:\\Users\\me\\AppData\\Local\\Programs\\Microsoft VS Code\\", scope: "user", canUninstall: true },
+  { id: "hklm64|Docker Desktop", name: "Docker Desktop", publisher: "Docker Inc.", version: "4.48.0", installDate: "2026-09-14", sizeBytes: 3_200_000_000, location: "C:\\Program Files\\Docker\\Docker", scope: "machine", canUninstall: true },
+  { id: "hklm32|{PDF-HELPER}", name: "PDF Helper", publisher: "PDF Helper Ltd", version: "2.1.0", installDate: "2026-11-12", sizeBytes: 48_000_000, location: "C:\\Program Files (x86)\\PDFHelper", scope: "machine", canUninstall: true },
+  { id: "hkcu|free-tool", name: "Free Tool Updater", publisher: "", version: "1.0", installDate: "2026-11-16", sizeBytes: 2_400_000, location: "C:\\Users\\me\\Downloads\\free-tool", scope: "user", canUninstall: true },
+  { id: "hklm64|{OFFICE}", name: "Microsoft 365 Apps for enterprise - en-us", publisher: "Microsoft Corporation", version: "16.0.19127.20264", installDate: null, sizeBytes: null, location: "C:\\Program Files\\Microsoft Office", scope: "machine", canUninstall: true },
+  { id: "hklm64|{GIT}", name: "Git", publisher: "The Git Development Community", version: "2.51.0", installDate: "2026-08-01", sizeBytes: 360_000_000, location: "C:\\Program Files\\Git\\", scope: "machine", canUninstall: true },
+  { id: "hklm64|{NODE}", name: "Node.js", publisher: "Node.js Foundation", version: "22.20.0", installDate: "2026-07-21", sizeBytes: 98_000_000, location: "C:\\Program Files\\nodejs\\", scope: "machine", canUninstall: false },
+];
+
+const DRIVERS = [
+  { device: "Intel(R) Wi-Fi 6E AX211 160MHz", deviceClass: "NET", provider: "Intel", version: "23.110.0.5", date: "2025-03-11", signed: true, signer: "Microsoft Windows Hardware Compatibility Publisher", inf: "oem42.inf" },
+  { device: "Intel(R) Iris(R) Xe Graphics", deviceClass: "DISPLAY", provider: "Intel Corporation", version: "32.0.101.6129", date: "2024-10-02", signed: true, signer: "Microsoft Windows Hardware Compatibility Publisher", inf: "oem51.inf" },
+  { device: "Realtek High Definition Audio", deviceClass: "MEDIA", provider: "Realtek Semiconductor Corp.", version: "6.0.9549.1", date: "2023-08-10", signed: true, signer: "Microsoft Windows Hardware Compatibility Publisher", inf: "oem12.inf" },
+  { device: "USB Serial Device (COM3)", deviceClass: "PORTS", provider: "Prolific", version: "3.3.2.105", date: "2008-10-27", signed: true, signer: "Microsoft Windows Hardware Compatibility Publisher", inf: "oem7.inf" },
+  { device: "Game Controller Filter", deviceClass: "HIDCLASS", provider: "Unknown Vendor", version: "1.0.0.1", date: "2019-05-14", signed: false, signer: "", inf: "oem88.inf" },
+  { device: "Microsoft ACPI-Compliant System", deviceClass: "SYSTEM", provider: "Microsoft", version: "10.0.26100.1", date: "2006-06-21", signed: true, signer: "Microsoft Windows", inf: "acpi.inf" },
+  { device: "Standard NVM Express Controller", deviceClass: "SCSIADAPTER", provider: "Microsoft", version: "10.0.26100.1882", date: "2006-06-21", signed: true, signer: "Microsoft Windows", inf: "stornvme.inf" },
+  { device: "HID Keyboard Device", deviceClass: "KEYBOARD", provider: "Microsoft", version: "10.0.26100.1", date: "2006-06-21", signed: true, signer: "Microsoft Windows", inf: "keyboard.inf" },
+];
+
 export async function mockInvoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
   switch (command) {
     case "get_system_snapshot":
@@ -322,6 +356,46 @@ export async function mockInvoke<T>(command: string, args: Record<string, unknow
     case "set_startup_entry_enabled":
       startup = { ...startup, entries: startup.entries.map((e) => (e.id === args.id ? { ...e, enabled: Boolean(args.enabled) } : e)) };
       return undefined as T;
+    case "list_installed_apps":
+      await delay(500);
+      return { isAdmin: false, apps: [...installedApps] } as T;
+    case "uninstall_app":
+      installedApps = installedApps.filter((a) => a.id !== args.id);
+      return undefined as T;
+    case "list_drivers":
+      await delay(800);
+      return { drivers: DRIVERS } as T;
+    case "get_power_info": {
+      const perf = 60 + Math.round(Math.random() * 60);
+      return {
+        cpuName: "Intel Core i7-1360P",
+        baseMhz: 2200,
+        cores: 12,
+        logical: 16,
+        performancePct: perf,
+        corePerformancePct: Array.from({ length: 16 }, () => perf - 20 + Math.round(Math.random() * 40)),
+        thermalZones: [
+          { name: "CPUZ", celsius: 55 + Math.round(Math.random() * 15) },
+          { name: "BATZ", celsius: 31 },
+          { name: "CHGZ", celsius: 44 },
+        ],
+        batteryPercent: 87,
+        onAc: false,
+        powerPlan: "Balanced",
+      } as T;
+    }
+    case "ai_http": {
+      // Mock mode has no server side: call directly (works with APIs that allow browser requests, e.g. a local test API).
+      const r = args.request as { url: string; method: string; headers: [string, string][]; body: string | null };
+      const res = await fetch(r.url, { method: r.method, headers: r.headers, body: r.body ?? undefined });
+      const headers: [string, string][] = [];
+      res.headers.forEach((value, name) => headers.push([name, value]));
+      return { status: res.status, headers, body: await res.text() } as T;
+    }
+    case "facelock":
+      return faceLockMock(args.args as string[]) as T;
+    case "facelock_update":
+      return "FaceLock installed and running." as T;
     default:
       throw new Error(`mock: unknown command ${command}`);
   }
@@ -368,4 +442,69 @@ function privacyReport(seconds: number): PrivacyReport {
     ],
     error: null,
   };
+}
+
+// FaceLock demo: one false lock to review, one stranger, a second model that isn't usable yet.
+const faceLockDemo = {
+  paused: false,
+  people: [{ name: "Owner", samples: { sface: 75, adaface: 0 } as Record<string, number>, crops: 0 }],
+  events: [
+    { id: "20261119-091502-120", time: Date.now() / 1000 - 3 * 3600, kind: "clear", score: 0.24, model: "sface", signin_after: 6, label: null as string | null, has_photo: false, can_teach: true },
+    { id: "20261118-174011-480", time: Date.now() / 1000 - 19 * 3600, kind: "unclear", score: null, model: "sface", signin_after: 240, label: null as string | null, has_photo: false, can_teach: false },
+    { id: "20261117-120344-015", time: Date.now() / 1000 - 47 * 3600, kind: "clear", score: 0.08, model: "sface", signin_after: 1800, label: "stranger" as string | null, has_photo: false, can_teach: true },
+  ],
+  settings: { threshold: 0.3, keep_lock_photos: true, photo_days: 7, camera: 0 } as Record<string, number | boolean>,
+};
+
+function faceLockMock([command, target, value, extra]: string[]) {
+  const d = faceLockDemo;
+  const event = d.events.find((e) => e.id === target);
+  switch (command) {
+    case "status":
+      return {
+        ok: true, version: 3, home: "C:\\Users\\demo\\FaceLock", running: true, state: d.paused ? "paused" : "watching", paused: d.paused,
+        model: "sface", threshold: d.settings.threshold, camera: d.settings.camera, keep_lock_photos: d.settings.keep_lock_photos, photo_days: d.settings.photo_days, strikes_to_lock: 2,
+        people: d.people,
+        models: [
+          { id: "sface", builtin: true, path: "", exists: true, threshold: d.settings.threshold, dim: null, active: true, samples: d.people.reduce((n, p) => n + (p.samples.sface ?? 0), 0) },
+          { id: "adaface", builtin: false, path: "C:\\Users\\demo\\FaceLock\\models\\adaface_ir101.onnx", exists: true, threshold: 0.3, dim: 512, active: false, samples: 0 },
+        ],
+        locks: { day: 1, week: d.events.length, false_week: d.events.filter((e) => (e.label ? e.label !== "stranger" : e.signin_after <= 30)).length, to_review: d.events.filter((e) => !e.label).length },
+        score: { checks: 5210, typical: 0.612, lowest: 0.24 },
+        hours: Array.from({ length: 30 }, (_, i) => ({ hour: String(i), checks: 200, average: 0.55 + 0.1 * Math.sin(i / 3), lowest: 0.3 })),
+      };
+    case "events":
+      return { ok: true, events: d.events };
+    case "evaluate":
+      return { ok: true, models: [{ id: "sface", threshold: d.settings.threshold, samples: 75, strangers: 1, suggested: null, you: { median: 0.914, worst5: 0.658, rejected: 0 }, others: { median: 0.08, highest5: 0.08, accepted: 0 } }] };
+    case "label":
+      if (event) event.label = value === "--stranger" ? "stranger" : extra;
+      return { ok: true };
+    case "enroll": {
+      const person = d.people.find((p) => p.name === value);
+      if (person) person.samples.sface += 25;
+      else d.people.push({ name: value, samples: { sface: 25, adaface: 25 }, crops: 25 });
+      return { ok: true };
+    }
+    case "person-remove":
+      if (d.people.length === 1) throw new Error("That would leave nobody FaceLock recognises, so it would lock everyone. Add another person first, or pause FaceLock.");
+      d.people = d.people.filter((p) => p.name !== target);
+      return { ok: true };
+    case "person-rename":
+      d.people = d.people.map((p) => (p.name === target ? { ...p, name: value } : p));
+      return { ok: true };
+    case "cameras":
+      return { ok: true, cameras: [{ index: 0, size: "640x480" }, { index: 1, size: "1280x720" }] };
+    case "model-use":
+      throw new Error("Only 0 face samples exist for adaface; FaceLock would lock everyone. Add samples for it first (Add samples captures them for every model).");
+    case "set":
+      d.settings[target] = target === "keep_lock_photos" ? value === "true" : Number(value);
+      return { ok: true };
+    case "pause":
+    case "resume":
+      d.paused = command === "pause";
+      return { ok: true };
+    default:
+      return { ok: true };
+  }
 }

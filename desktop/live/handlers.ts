@@ -23,6 +23,10 @@ import type {
 } from "../src/lib/tauri";
 import { list, runHidden, runScript, script } from "./powershell";
 import { rustCall } from "./rust";
+import { forwardRequest, ProxyRequest } from "./aiProxy";
+import { ClaudeCodeRequest, runClaudeCode } from "./claudeCode";
+import { CodexRequest, runCodex } from "./codexCli";
+import { runFaceLock, updateFaceLock } from "./facelock";
 import {
   classifyIp,
   commandReferences,
@@ -53,7 +57,10 @@ const READ_ONLY_COMMANDS = new Set([
   "delete_quarantined",
   // Recording packets needs an admin prompt, which only the desktop app can show.
   "run_privacy_capture",
+  "uninstall_app",
 ]);
+
+const PORTABLE_COMMANDS = new Set(["ai_http", "ai_claude_code", "ai_codex", "facelock", "facelock_update"]);
 
 type Args = Record<string, unknown>;
 type Handler = (args: Args) => Promise<unknown>;
@@ -405,6 +412,19 @@ const HANDLERS: Record<string, Handler> = {
     note: "Capturing needs an administrator prompt, so it only runs in the desktop app.",
   }),
   investigate_program: investigate,
+  // AI Analyst API calls, sent from here so they carry no browser Origin (see aiProxy.ts).
+  ai_http: async (args) => forwardRequest(args.request as ProxyRequest),
+  // AI Analyst through the Claude Code CLI on this PC (the user's own Claude plan).
+  ai_claude_code: async (args) => runClaudeCode(args.request as ClaudeCodeRequest),
+  // ... or the OpenAI Codex CLI (the user's ChatGPT plan).
+  ai_codex: async (args) => runCodex(args.request as CodexRequest),
+  // FaceLock (Advanced): its own command line, in the folder the user chose (see facelock.ts).
+  facelock: async (args) => runFaceLock(args.folder, args.args),
+  facelock_update: async (args) => updateFaceLock(args.folder),
+  // Read-only probes shared with the app (core/src/pro.rs); the UI normalizes their arrays.
+  list_installed_apps: async () => JSON.parse(await runScript(script("../core/scripts/installed-apps.ps1"))),
+  list_drivers: async () => JSON.parse(await runScript(script("../core/scripts/drivers.ps1"))),
+  get_power_info: async () => JSON.parse(await runScript(script("../core/scripts/power.ps1"))),
   scan_directory: async (args) => buildTree(String(args.path), 0, Number(args.maxDepth ?? 3)),
   scan_cleaner_candidates: cleanerCandidates,
   list_quarantine: async () => [],
@@ -424,8 +444,9 @@ const inFlight = new Map<string, Promise<unknown>>();
 
 export async function handle(command: string, args: Args): Promise<unknown> {
   if (READ_ONLY_COMMANDS.has(command)) throw new Error(READ_ONLY_MESSAGE);
-  // macOS / Linux: no PowerShell, so use the Rust core the desktop app runs.
-  if (process.platform !== "win32") return rustCall(command, args);
+  // macOS / Linux: no PowerShell, so the probes go to the Rust core the desktop
+  // app runs. The AI and FaceLock handlers are plain Node and work everywhere.
+  if (process.platform !== "win32" && !PORTABLE_COMMANDS.has(command)) return rustCall(command, args);
   const handler = HANDLERS[command];
   if (!handler) throw new Error(`Unknown command ${command}`);
   const key = `${command}:${JSON.stringify(args)}`;
