@@ -13,11 +13,11 @@ const FOLDER_KEY = "facelock.folder";
 const NEEDS_VERSION = 3;
 
 const STATE: Record<FaceLockStatus["state"], { label: string; badge: string }> = {
-  watching: { label: "Watching", badge: "pass" },
-  paused: { label: "Paused", badge: "warn" },
-  trusted: { label: "Not locking (you signed in twice)", badge: "warn" },
-  locked: { label: `${DEVICE} locked`, badge: "sev-info" },
-  stopped: { label: "Not running", badge: "fail" },
+  watching: { label: "Watching", badge: "badge-success" },
+  paused: { label: "Paused", badge: "badge-warning" },
+  trusted: { label: "Not locking (you signed in twice)", badge: "badge-warning" },
+  locked: { label: `${DEVICE} locked`, badge: "badge-info" },
+  stopped: { label: "Not running", badge: "badge-error" },
 };
 
 const pct = (v: number) => `${(v * 100).toFixed(v > 0 && v < 0.1 ? 1 : 0)}%`;
@@ -170,20 +170,20 @@ export default function FaceLock({ active }: { active: boolean }) {
   }
 
   const header = (
-    <header className="view-header">
+    <header className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1>FaceLock</h1>
-        <p className="muted">Locks this {DEVICE} when the webcam sees a face that isn't an allowed person. Faces, photos and models never leave this {DEVICE}.</p>
+        <p className="text-base-content/60">Locks this {DEVICE} when the webcam sees a face that isn't an allowed person. Faces, photos and models never leave this {DEVICE}.</p>
       </div>
       {status && (
-        <div className="button-row">
-          <span className={`badge ${STATE[status.state].badge}`}>{STATE[status.state].label}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={`badge badge-sm badge-soft ${STATE[status.state].badge}`}>{STATE[status.state].label}</span>
           {status.running && (
-            <button onClick={() => act(status.paused ? "Resuming…" : "Pausing…", [status.paused ? "resume" : "pause"])} disabled={!!busy}>
+            <button className="btn btn-sm" onClick={() => act(status.paused ? "Resuming…" : "Pausing…", [status.paused ? "resume" : "pause"])} disabled={!!busy}>
               {status.paused ? "Resume" : "Pause"}
             </button>
           )}
-          <button onClick={start} disabled={!!busy || status.people.length === 0} title={status.people.length === 0 ? "Add yourself under Allowed people first" : undefined}>
+          <button className="btn btn-sm" onClick={start} disabled={!!busy || status.people.length === 0} title={status.people.length === 0 ? "Add yourself under Allowed people first" : undefined}>
             {status.running ? "Restart" : "Start"}
           </button>
         </div>
@@ -192,21 +192,21 @@ export default function FaceLock({ active }: { active: boolean }) {
   );
 
   const folderCard = (
-    <section className="card">
-      <div className="card-header wrap">
+    <section className="card card-border bg-base-100 p-4 gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>FaceLock folder</h2>
-        <button onClick={() => install(true)} disabled={!!busy}>
+        <button className="btn btn-sm" onClick={() => install(true)} disabled={!!busy}>
           {error?.startsWith("MISSING") ? "Install FaceLock here" : "Update FaceLock"}
         </button>
       </div>
-      <div className="button-row">
-        <input type="text" className="grow" value={folderDraft} onChange={(e) => setFolderDraft(e.target.value)} placeholder={DEFAULT_FOLDER} aria-label="FaceLock folder" />
-        <button onClick={async () => setFolderDraft((await pickFolder()) ?? folderDraft)}>Browse…</button>
-        <button className="primary" onClick={() => useFolder(folderDraft.trim())} disabled={folderDraft.trim() === folder}>
+      <div className="flex flex-wrap items-center gap-2">
+        <input type="text" className="input input-sm grow" value={folderDraft} onChange={(e) => setFolderDraft(e.target.value)} placeholder={DEFAULT_FOLDER} aria-label="FaceLock folder" />
+        <button className="btn btn-sm" onClick={async () => setFolderDraft((await pickFolder()) ?? folderDraft)}>Browse…</button>
+        <button className="btn btn-primary btn-sm" onClick={() => useFolder(folderDraft.trim())} disabled={folderDraft.trim() === folder}>
           Use this folder
         </button>
       </div>
-      <p className="muted small">
+      <p className="text-base-content/60 text-xs">
         {status ? `Using ${status.home}. ` : ""}Installing or updating copies the FaceLock version this page needs and runs its installer: Python packages, the two face models and start at
         sign-in.{" "}
         {MAC ? (
@@ -225,11 +225,11 @@ export default function FaceLock({ active }: { active: boolean }) {
 
   if (!status) {
     return (
-      <div className="panel">
+      <div className="flex flex-col gap-4">
         {header}
-        {busy && <div className="info">{busy}</div>}
-        {note && <div className="info">{note}</div>}
-        {error ? <div className="error">{error.replace(/^(MISSING|OUTDATED): /, "")}</div> : <div className="info">Reading FaceLock…</div>}
+        {busy && <div className="alert alert-info alert-soft">{busy}</div>}
+        {note && <div className="alert alert-info alert-soft">{note}</div>}
+        {error ? <div className="alert alert-error alert-soft">{error.replace(/^(MISSING|OUTDATED): /, "")}</div> : <div className="alert alert-info alert-soft">Reading FaceLock…</div>}
         {error && folderCard}
       </div>
     );
@@ -243,73 +243,73 @@ export default function FaceLock({ active }: { active: boolean }) {
   const activeQuality = quality.find((q) => q.id === status.model);
 
   return (
-    <div className="panel">
+    <div className="flex flex-col gap-4">
       {header}
-      {busy && <div className="info">{busy}</div>}
-      {note && <div className="info">{note}</div>}
-      {error && <div className="error">{error}</div>}
+      {busy && <div className="alert alert-info alert-soft">{busy}</div>}
+      {note && <div className="alert alert-info alert-soft">{note}</div>}
+      {error && <div className="alert alert-error alert-soft">{error}</div>}
       {status.version < NEEDS_VERSION && !busy && (
-        <div className="error">
+        <div className="alert alert-error alert-soft">
           The FaceLock in this folder is older than this page, so some buttons (cameras, rename) won't work.{" "}
-          <button className="link" onClick={() => install(true)}>
+          <button className="link link-primary" onClick={() => install(true)}>
             Update FaceLock
           </button>
         </div>
       )}
-      {nobody && !busy && <div className="info">Nobody is enrolled yet. Add yourself under Allowed people, then press Start.</div>}
+      {nobody && !busy && <div className="alert alert-info alert-soft">Nobody is enrolled yet. Add yourself under Allowed people, then press Start.</div>}
 
-      <div className="stat-grid four">
-        <div className={`stat card ${status.locks.false_week > 0 ? "stat-alert" : ""}`}>
-          <span className="stat-label">False locks, 7 days</span>
-          <span className="stat-value">
-            {status.locks.false_week} <span className="muted small">of {status.locks.week} locks</span>
+      <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
+        <div className={`stat ${status.locks.false_week > 0 ? "bg-error/10" : ""}`}>
+          <span className="stat-title">False locks, 7 days</span>
+          <span className="stat-value text-2xl">
+            {status.locks.false_week} <span className="text-base-content/60 text-xs">of {status.locks.week} locks</span>
           </span>
-          <span className="muted small">an allowed person was locked out (marked by you, or signed back in within 30 s)</span>
+          <span className="text-base-content/60 text-xs">an allowed person was locked out (marked by you, or signed back in within 30 s)</span>
         </div>
-        <div className="stat card">
-          <span className="stat-label">Locks to review</span>
-          <span className="stat-value">{status.locks.to_review}</span>
-          <span className="muted small">say who it was below: that is how FaceLock improves</span>
+        <div className="stat">
+          <span className="stat-title">Locks to review</span>
+          <span className="stat-value text-2xl">{status.locks.to_review}</span>
+          <span className="stat-desc">say who it was below: that is how FaceLock improves</span>
         </div>
-        <div className="stat card">
-          <span className="stat-label">Your typical match</span>
-          <span className="stat-value">{status.score.typical?.toFixed(2) ?? "–"}</span>
-          <span className="muted small">
+        <div className="stat">
+          <span className="stat-title">Your typical match</span>
+          <span className="stat-value text-2xl">{status.score.typical?.toFixed(2) ?? "–"}</span>
+          <span className="stat-desc">
             {status.score.checks ? `lowest ${status.score.lowest?.toFixed(2)} in ${status.score.checks.toLocaleString()} checks · ` : "no checks recorded yet · "}
             locks below {status.threshold.toFixed(2)}
           </span>
         </div>
-        <div className="stat card">
-          <span className="stat-label">Model in use</span>
-          <span className="stat-value">{status.model}</span>
-          <span className="muted small">
+        <div className="stat">
+          <span className="stat-title">Model in use</span>
+          <span className="stat-value text-2xl">{status.model}</span>
+          <span className="stat-desc">
             {status.people.length} allowed {status.people.length === 1 ? "person" : "people"} · {status.models.find((m) => m.active)?.samples ?? 0} face samples
           </span>
         </div>
       </div>
 
       {status.hours.length > 1 && (
-        <section className="card">
-          <div className="card-header">
+        <section className="card card-border bg-base-100 p-4 gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2>Match score of the person in view, per hour</h2>
-            <span className="muted small">a face is treated as a stranger below {status.threshold.toFixed(2)}</span>
+            <span className="text-base-content/60 text-xs">a face is treated as a stranger below {status.threshold.toFixed(2)}</span>
           </div>
           <LineChart values={status.hours.map((h) => h.average)} max={1} capacity={48} intervalMs={3_600_000} format={(v) => v.toFixed(2)} label="Average match score" />
         </section>
       )}
 
-      <section className="card">
-        <div className="card-header wrap">
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>Review locks</h2>
-          <span className="muted small">
+          <span className="text-base-content/60 text-xs">
             {status.keep_lock_photos ? `Photos are deleted after ${status.photo_days} days, or as soon as you answer.` : "Photos are off: you review from the time and score only."}
           </span>
         </div>
         {toReview.length === 0 ? (
-          <div className="info">Nothing to review.</div>
+          <div className="alert alert-info alert-soft">Nothing to review.</div>
         ) : (
-          <div className="table-scroll short">
-            <table>
+          <div className="overflow-x-auto max-h-72 overflow-y-auto">
+            <table className="table table-sm">
               <thead>
                 <tr>
                   <th>When</th>
@@ -322,27 +322,27 @@ export default function FaceLock({ active }: { active: boolean }) {
               <tbody>
                 {toReview.map((e) => (
                   <tr key={e.id}>
-                    <td className="nowrap">{new Date(e.time * 1000).toLocaleString()}</td>
+                    <td className="whitespace-nowrap">{new Date(e.time * 1000).toLocaleString()}</td>
                     <td>
                       {photos[e.id] ? (
-                        <img className="face-photo" src={photos[e.id]} alt="Face that triggered this lock" />
+                        <img className="size-20 rounded-box object-cover" src={photos[e.id]} alt="Face that triggered this lock" />
                       ) : e.has_photo ? (
-                        <button className="link" onClick={() => showPhoto(e.id)}>
+                        <button className="link link-primary" onClick={() => showPhoto(e.id)}>
                           Show photo
                         </button>
                       ) : (
-                        <span className="muted small">no photo</span>
+                        <span className="text-base-content/60 text-xs">no photo</span>
                       )}
                     </td>
                     <td>{e.kind === "clear" ? `Match ${e.score?.toFixed(2)} with ${e.model}` : "A face that couldn't be checked (covered or turned away)"}</td>
-                    <td className="muted">{e.signin_after === null ? "–" : `after ${e.signin_after.toFixed(0)} s`}</td>
-                    <td className="row-actions nowrap">
+                    <td className="text-base-content/60">{e.signin_after === null ? "–" : `after ${e.signin_after.toFixed(0)} s`}</td>
+                    <td className="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
                       {names.map((n) => (
-                        <button key={n} className="link" disabled={!!busy} onClick={() => act("Saving…", ["label", e.id, "--person", n], e.kind === "clear" && e.can_teach ? `Added that face to ${n}'s samples.` : undefined)}>
+                        <button key={n} className="link link-primary" disabled={!!busy} onClick={() => act("Saving…", ["label", e.id, "--person", n], e.kind === "clear" && e.can_teach ? `Added that face to ${n}'s samples.` : undefined)}>
                           {n}
                         </button>
                       ))}
-                      <button className="link danger" disabled={!!busy} onClick={() => act("Saving…", ["label", e.id, "--stranger"])}>
+                      <button className="link link-primary text-error" disabled={!!busy} onClick={() => act("Saving…", ["label", e.id, "--stranger"])}>
                         A stranger
                       </button>
                     </td>
@@ -353,17 +353,17 @@ export default function FaceLock({ active }: { active: boolean }) {
           </div>
         )}
         {reviewed.length > 0 && (
-          <p className="muted small">
+          <p className="text-base-content/60 text-xs">
             Reviewed: {reviewed.map((e) => `${new Date(e.time * 1000).toLocaleDateString()} ${e.label === "stranger" ? "stranger" : e.label}`).join(" · ")}
           </p>
         )}
       </section>
 
-      <section className="card">
-        <div className="card-header">
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>Allowed people</h2>
         </div>
-        <table>
+        <table className="table table-sm">
           <thead>
             <tr>
               <th>Name</th>
@@ -377,32 +377,32 @@ export default function FaceLock({ active }: { active: boolean }) {
               <tr key={p.name}>
                 <td>
                   {renaming?.from === p.name ? (
-                    <input type="text" value={renaming.to} onChange={(e) => setRenaming({ from: p.name, to: e.target.value })} aria-label={`New name for ${p.name}`} maxLength={40} autoFocus />
+                    <input className="input input-sm" type="text" value={renaming.to} onChange={(e) => setRenaming({ from: p.name, to: e.target.value })} aria-label={`New name for ${p.name}`} maxLength={40} autoFocus />
                   ) : (
                     p.name
                   )}
                 </td>
                 <td>{p.samples[status.model] ?? 0}</td>
-                <td className="muted">{p.crops || "none (enrolled before crops were kept)"}</td>
-                <td className="row-actions nowrap">
+                <td className="text-base-content/60">{p.crops || "none (enrolled before crops were kept)"}</td>
+                <td className="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
                   {renaming?.from === p.name ? (
                     <>
-                      <button className="link" disabled={!!busy || !renaming.to.trim() || renaming.to.trim() === p.name} onClick={rename}>
+                      <button className="link link-primary" disabled={!!busy || !renaming.to.trim() || renaming.to.trim() === p.name} onClick={rename}>
                         Save name
                       </button>
-                      <button className="link" onClick={() => setRenaming(null)}>
+                      <button className="link link-primary" onClick={() => setRenaming(null)}>
                         Cancel
                       </button>
                     </>
                   ) : (
-                    <button className="link" disabled={!!busy} onClick={() => setRenaming({ from: p.name, to: p.name })}>
+                    <button className="link link-primary" disabled={!!busy} onClick={() => setRenaming({ from: p.name, to: p.name })}>
                       Rename
                     </button>
                   )}
-                  <button className="link" disabled={!!busy} onClick={() => enroll(p.name, true)}>
+                  <button className="link link-primary" disabled={!!busy} onClick={() => enroll(p.name, true)}>
                     Add samples
                   </button>
-                  <button className="link danger" disabled={!!busy} onClick={() => removePerson(p.name)}>
+                  <button className="link link-primary text-error" disabled={!!busy} onClick={() => removePerson(p.name)}>
                     Remove
                   </button>
                 </td>
@@ -410,21 +410,21 @@ export default function FaceLock({ active }: { active: boolean }) {
             ))}
           </tbody>
         </table>
-        <div className="button-row">
-          <input type="text" value={newPerson} onChange={(e) => setNewPerson(e.target.value)} placeholder="Name" aria-label="New person's name" maxLength={40} />
-          <button className="primary" disabled={!!busy || !newPerson.trim() || names.includes(newPerson.trim())} onClick={() => enroll(newPerson.trim(), false).then(() => setNewPerson(""))}>
+        <div className="flex flex-wrap items-center gap-2">
+          <input className="input input-sm" type="text" value={newPerson} onChange={(e) => setNewPerson(e.target.value)} placeholder="Name" aria-label="New person's name" maxLength={40} />
+          <button className="btn btn-primary btn-sm" disabled={!!busy || !newPerson.trim() || names.includes(newPerson.trim())} onClick={() => enroll(newPerson.trim(), false).then(() => setNewPerson(""))}>
             Add person (opens the camera)
           </button>
         </div>
-        <p className="muted small">The person sits in front of the webcam for about ten seconds. Kept crops let a model you add later recognise them without doing this again.</p>
+        <p className="text-base-content/60 text-xs">The person sits in front of the webcam for about ten seconds. Kept crops let a model you add later recognise them without doing this again.</p>
       </section>
 
-      <section className="card">
-        <div className="card-header wrap">
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>Models</h2>
-          <span className="muted small">Quality is measured on the stored samples and on locks you marked as strangers.</span>
+          <span className="text-base-content/60 text-xs">Quality is measured on the stored samples and on locks you marked as strangers.</span>
         </div>
-        <table>
+        <table className="table table-sm">
           <thead>
             <tr>
               <th>Model</th>
@@ -439,23 +439,23 @@ export default function FaceLock({ active }: { active: boolean }) {
             {status.models.map((m) => {
               const q = quality.find((x) => x.id === m.id);
               return (
-                <tr key={m.id} className={m.active ? "selected" : ""}>
+                <tr key={m.id} className={m.active ? "bg-base-200" : ""}>
                   <td>
-                    {m.id} {m.active && <span className="badge pass">in use</span>} {!m.exists && <span className="badge fail">file missing</span>}
-                    <div className="muted small">{m.builtin ? "built in (SFace)" : `${m.path} · ${m.dim} numbers per face`}</div>
+                    {m.id} {m.active && <span className="badge badge-sm badge-soft badge-success">in use</span>} {!m.exists && <span className="badge badge-sm badge-soft badge-error">file missing</span>}
+                    <div className="text-base-content/60 text-xs">{m.builtin ? "built in (SFace)" : `${m.path} · ${m.dim} numbers per face`}</div>
                   </td>
                   <td>{m.samples}</td>
                   <td>{m.threshold.toFixed(2)}</td>
                   <td>{q?.you ? `${pct(q.you.rejected)} (typical match ${q.you.median.toFixed(2)})` : "–"}</td>
-                  <td>{q?.others ? `${pct(q.others.accepted)} of ${q.strangers}` : <span className="muted small">mark strangers to measure</span>}</td>
-                  <td className="row-actions nowrap">
+                  <td>{q?.others ? `${pct(q.others.accepted)} of ${q.strangers}` : <span className="text-base-content/60 text-xs">mark strangers to measure</span>}</td>
+                  <td className="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
                     {!m.active && (
-                      <button className="link" disabled={!!busy} onClick={() => act("Switching model…", ["model-use", m.id], `FaceLock now uses ${m.id}.`)}>
+                      <button className="link link-primary" disabled={!!busy} onClick={() => act("Switching model…", ["model-use", m.id], `FaceLock now uses ${m.id}.`)}>
                         Use
                       </button>
                     )}
                     {!m.builtin && !m.active && (
-                      <button className="link danger" disabled={!!busy} onClick={() => act("Removing…", ["model-remove", m.id])}>
+                      <button className="link link-primary text-error" disabled={!!busy} onClick={() => act("Removing…", ["model-remove", m.id])}>
                         Remove
                       </button>
                     )}
@@ -465,50 +465,50 @@ export default function FaceLock({ active }: { active: boolean }) {
             })}
           </tbody>
         </table>
-        <div className="button-row">
-          <input type="text" className="grow" value={modelPath} onChange={(e) => setModelPath(e.target.value)} placeholder="Path of your .onnx face model" aria-label="Model file" />
-          <button onClick={async () => setModelPath((await pickFile("ONNX model", ["onnx"])) ?? modelPath)}>Browse…</button>
-          <input type="text" value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder="Name" aria-label="Model name" maxLength={40} />
-          <button className="primary" disabled={!!busy || !modelPath.trim() || !modelName.trim()} onClick={addModel}>
+        <div className="flex flex-wrap items-center gap-2">
+          <input type="text" className="input input-sm grow" value={modelPath} onChange={(e) => setModelPath(e.target.value)} placeholder="Path of your .onnx face model" aria-label="Model file" />
+          <button className="btn btn-sm" onClick={async () => setModelPath((await pickFile("ONNX model", ["onnx"])) ?? modelPath)}>Browse…</button>
+          <input className="input input-sm" type="text" value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder="Name" aria-label="Model name" maxLength={40} />
+          <button className="btn btn-primary btn-sm" disabled={!!busy || !modelPath.trim() || !modelName.trim()} onClick={addModel}>
             Add model
           </button>
         </div>
-        <p className="muted small">
+        <p className="text-base-content/60 text-xs">
           Any ONNX face-embedding model that takes a 112×112 aligned face (RGB, scaled to −1…1), such as ArcFace or AdaFace. It runs on this {DEVICE} with OpenCV. A model only becomes usable once allowed people
           have at least 10 samples for it.
         </p>
       </section>
 
-      <section className="card">
-        <div className="card-header">
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>Settings</h2>
         </div>
-        <div className="button-row">
-          <label className="inline-field">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2 text-sm text-base-content/60">
             Lock when the match is below
-            <input type="number" min="0.05" max="0.95" step="0.01" value={threshold || status.threshold} onChange={(e) => setThreshold(e.target.value)} />
+            <input className="input input-sm w-24" type="number" min="0.05" max="0.95" step="0.01" value={threshold || status.threshold} onChange={(e) => setThreshold(e.target.value)} />
           </label>
-          <button disabled={!!busy || !threshold || Number(threshold) === status.threshold} onClick={() => act("Saving…", ["set", "threshold", threshold]).then(() => setThreshold(""))}>
+          <button className="btn btn-sm" disabled={!!busy || !threshold || Number(threshold) === status.threshold} onClick={() => act("Saving…", ["set", "threshold", threshold]).then(() => setThreshold(""))}>
             Save
           </button>
           {activeQuality?.suggested != null && activeQuality.suggested !== status.threshold && (
-            <button className="link" disabled={!!busy} onClick={() => act("Saving…", ["set", "threshold", String(activeQuality.suggested)])}>
+            <button className="link link-primary" disabled={!!busy} onClick={() => act("Saving…", ["set", "threshold", String(activeQuality.suggested)])}>
               Use the suggested {activeQuality.suggested.toFixed(2)}
             </button>
           )}
         </div>
-        <p className="muted small">
+        <p className="text-base-content/60 text-xs">
           Lower locks you out less but lets look-alikes through more.{" "}
           {activeQuality?.suggested == null ? "A suggestion appears once 5 locks are marked as strangers." : "The suggestion balances both on your own reviewed locks."}
         </p>
-        <div className="button-row">
-          <label className="check">
-            <input type="checkbox" checked={status.keep_lock_photos} disabled={!!busy} onChange={(e) => act("Saving…", ["set", "keep_lock_photos", String(e.target.checked)])} />
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="label cursor-pointer gap-2 text-sm text-base-content">
+            <input className="checkbox checkbox-sm" type="checkbox" checked={status.keep_lock_photos} disabled={!!busy} onChange={(e) => act("Saving…", ["set", "keep_lock_photos", String(e.target.checked)])} />
             Keep a small photo of the face that triggered each lock
           </label>
-          <label className="inline-field">
+          <label className="flex items-center gap-2 text-sm text-base-content/60">
             for
-            <select value={status.photo_days} disabled={!!busy || !status.keep_lock_photos} onChange={(e) => act("Saving…", ["set", "photo_days", e.target.value])}>
+            <select className="select select-sm w-auto" value={status.photo_days} disabled={!!busy || !status.keep_lock_photos} onChange={(e) => act("Saving…", ["set", "photo_days", e.target.value])}>
               {[...new Set([1, 3, 7, 14, 30, status.photo_days])].sort((a, b) => a - b).map((d) => (
                 <option key={d} value={d}>
                   {d} {d === 1 ? "day" : "days"}
@@ -517,11 +517,11 @@ export default function FaceLock({ active }: { active: boolean }) {
             </select>
           </label>
         </div>
-        <p className="muted small">The photo may show someone else. It stays in the FaceLock folder; turning this off deletes the photos kept so far.</p>
-        <div className="button-row">
-          <label className="inline-field">
+        <p className="text-base-content/60 text-xs">The photo may show someone else. It stays in the FaceLock folder; turning this off deletes the photos kept so far.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2 text-sm text-base-content/60">
             Camera
-            <select value={status.camera} disabled={!!busy || !cameras} onChange={(e) => act("Switching camera…", ["set", "camera", e.target.value])}>
+            <select className="select select-sm w-auto" value={status.camera} disabled={!!busy || !cameras} onChange={(e) => act("Switching camera…", ["set", "camera", e.target.value])}>
               {[...new Set([status.camera, ...(cameras ?? []).map((c) => c.index)])].sort((a, b) => a - b).map((i) => {
                 const found = cameras?.find((c) => c.index === i);
                 return (
@@ -533,11 +533,11 @@ export default function FaceLock({ active }: { active: boolean }) {
               })}
             </select>
           </label>
-          <button onClick={findCameras} disabled={!!busy}>
+          <button className="btn btn-sm" onClick={findCameras} disabled={!!busy}>
             Find cameras
           </button>
         </div>
-        <p className="muted small">The monitor switches to the chosen camera within a second; enrolling uses it too.</p>
+        <p className="text-base-content/60 text-xs">The monitor switches to the chosen camera within a second; enrolling uses it too.</p>
       </section>
 
       {folderCard}

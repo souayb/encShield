@@ -14,7 +14,7 @@ export default function LineChart({
   label,
   height = 120,
   compact = false,
-  color = "var(--accent)",
+  color = "var(--color-primary)",
   marker,
 }: {
   values: number[];
@@ -44,7 +44,7 @@ export default function LineChart({
 
   return (
     <div
-      className={`line-chart ${compact ? "compact" : ""}`}
+      className={`line-chart relative ${compact ? "" : "rounded-box border border-base-300 bg-base-200"}`}
       style={{ height }}
       onMouseMove={onMove}
       onMouseLeave={() => setHover(null)}
@@ -64,9 +64,9 @@ export default function LineChart({
         {hover !== null && <line className="crosshair" x1={x(hover)} x2={x(hover)} y1="0" y2="100" vectorEffect="non-scaling-stroke" />}
       </svg>
       {hover !== null && (
-        <div className="chart-tip" style={{ left: `${x(hover)}%` }}>
+        <div className="pointer-events-none absolute top-1.5 -translate-x-1/2 whitespace-nowrap rounded-field border border-base-300 bg-base-100 px-2 py-0.5 text-xs shadow" style={{ left: `${x(hover)}%` }}>
           <strong>{format(values[hover])}</strong>
-          <span className="muted small"> {Math.round(((values.length - 1 - hover) * intervalMs) / 1000)}s ago</span>
+          <span className="text-base-content/60"> {Math.round(((values.length - 1 - hover) * intervalMs) / 1000)}s ago</span>
         </div>
       )}
     </div>

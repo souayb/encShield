@@ -46,16 +46,16 @@ export default function QuarantineCard() {
   }
 
   return (
-    <section className="card">
-      <div className="card-header">
+    <section className="card card-border bg-base-100 p-4 gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>Quarantine</h2>
-        <span className="muted small">{items.length ? `${items.length} item(s)` : "empty"}</span>
+        <span className="text-base-content/60 text-xs">{items.length ? `${items.length} item(s)` : "empty"}</span>
       </div>
-      {error && <div className="error">{error}</div>}
+      {error && <div className="alert alert-error alert-soft">{error}</div>}
       {items.length === 0 ? (
-        <p className="muted small">Programs you quarantine from the Network or System Monitor tabs (via Investigate) appear here.</p>
+        <p className="text-base-content/60 text-xs">Programs you quarantine from the Network or System Monitor tabs (via Investigate) appear here.</p>
       ) : (
-        <table>
+        <table className="table table-sm">
           <thead>
             <tr>
               <th>File</th>
@@ -69,16 +69,16 @@ export default function QuarantineCard() {
             {items.map((item) => (
               <tr key={item.id}>
                 <td>{item.fileName}</td>
-                <td className="mono small ellipsis cell-wide" title={item.originalPath}>
+                <td className="font-mono text-xs truncate max-w-md" title={item.originalPath}>
                   {item.originalPath}
                 </td>
-                <td className="nowrap">{formatBytes(item.sizeBytes)}</td>
-                <td className="muted small nowrap">{new Date(item.quarantinedAtMs).toLocaleString()}</td>
-                <td className="row-actions nowrap">
-                  <button className="link" onClick={() => restore(item)}>
+                <td className="whitespace-nowrap">{formatBytes(item.sizeBytes)}</td>
+                <td className="text-base-content/60 text-xs whitespace-nowrap">{new Date(item.quarantinedAtMs).toLocaleString()}</td>
+                <td className="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
+                  <button className="link link-primary" onClick={() => restore(item)}>
                     Restore
                   </button>
-                  <button className="link danger" onClick={() => remove(item)}>
+                  <button className="link link-primary text-error" onClick={() => remove(item)}>
                     Delete
                   </button>
                 </td>

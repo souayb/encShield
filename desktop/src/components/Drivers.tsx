@@ -52,47 +52,47 @@ export default function Drivers() {
   );
 
   return (
-    <div className="panel">
-      <header className="view-header">
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1>Drivers</h1>
-          <p className="muted">
+          <p className="text-base-content/60">
             {hostOs === "macos"
               ? "Loaded kernel extensions and system extensions (network, endpoint security, drivers). They run with deep access to the system; third-party ones are the ones worth a look."
               : "Drivers run with full access to the system. Unsigned and long-unmaintained third-party drivers are the ones worth a look."}
           </p>
         </div>
-        <button onClick={refresh} disabled={loading}>
+        <button className="btn btn-sm" onClick={refresh} disabled={loading}>
           {loading ? "Loading…" : "Refresh"}
         </button>
       </header>
 
-      {error && <div className="error">{error}</div>}
+      {error && <div className="alert alert-error alert-soft">{error}</div>}
 
-      <div className="chip-row">
+      <div className="flex flex-wrap gap-2">
         {(Object.keys(VIEWS) as View[]).map((v) => (
-          <button key={v} className={`chip ${view === v ? "active" : ""}`} onClick={() => setView(v)}>
-            {VIEWS[v].label} <span className="muted">{drivers.filter(VIEWS[v].test).length}</span>
+          <button key={v} className={`btn btn-sm rounded-full ${view === v ? "btn-active" : ""}`} onClick={() => setView(v)}>
+            {VIEWS[v].label} <span className="text-base-content/60">{drivers.filter(VIEWS[v].test).length}</span>
           </button>
         ))}
       </div>
 
-      <section className="card">
-        <div className="card-header">
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>
             {visible.length} driver{visible.length === 1 ? "" : "s"}
           </h2>
           <SearchField placeholder="Filter drivers" value={search} onChange={setSearch} />
         </div>
         {loading && drivers.length === 0 ? (
-          <p className="muted">Reading installed drivers… this takes a few seconds.</p>
+          <p className="text-base-content/60">Reading installed drivers… this takes a few seconds.</p>
         ) : searchExcludesEveryEntry(search, inView.length, visible.length) ? (
           <SearchEmptyNotice onClear={() => setSearch("")} />
         ) : visible.length === 0 ? (
-          <p className="muted">None.</p>
+          <p className="text-base-content/60">None.</p>
         ) : (
-          <div className="table-scroll">
-            <table>
+          <div className="overflow-x-auto">
+            <table className="table table-sm">
               <thead>
                 <tr>
                   <th>Device</th>
@@ -107,14 +107,14 @@ export default function Drivers() {
                 {visible.map((d, i) => (
                   <tr key={`${d.inf}|${d.device}|${i}`}>
                     <td title={d.inf}>{d.device}</td>
-                    <td className="muted small">{d.deviceClass}</td>
+                    <td className="text-base-content/60 text-xs">{d.deviceClass}</td>
                     <td>{d.provider}</td>
-                    <td className="muted small">{d.version}</td>
-                    <td className="muted small nowrap">
+                    <td className="text-base-content/60 text-xs">{d.version}</td>
+                    <td className="text-base-content/60 text-xs whitespace-nowrap">
                       {d.date ?? "—"}
-                      {isOld(d) && <span className="badge sev-medium">Old</span>}
+                      {isOld(d) && <span className="badge badge-sm badge-soft badge-warning">Old</span>}
                     </td>
-                    <td className="small">{d.signed ? <span title={d.signer}>{d.signer || "Signed"}</span> : <span className="badge sev-high">Unsigned</span>}</td>
+                    <td className="text-xs">{d.signed ? <span title={d.signer}>{d.signer || "Signed"}</span> : <span className="badge badge-sm badge-soft badge-error">Unsigned</span>}</td>
                   </tr>
                 ))}
               </tbody>

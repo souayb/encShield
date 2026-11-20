@@ -100,61 +100,61 @@ export default function InstalledApps() {
   }
 
   return (
-    <div className="panel">
-      <header className="view-header">
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1>Installed Apps</h1>
-          <p className="muted">
+          <p className="text-base-content/60">
             {MAC
               ? "Apps in Applications and ~/Applications, as Finder shows them. Uninstall moves the app to the Trash; apps that are part of macOS can't be removed."
               : "Desktop programs registered with Windows, the same list as Settings › Apps. Uninstall runs each program's own uninstaller."}
           </p>
         </div>
-        <button onClick={refresh} disabled={loading}>
+        <button className="btn btn-sm" onClick={refresh} disabled={loading}>
           {loading ? "Loading…" : "Refresh"}
         </button>
       </header>
 
-      <div className="stat-grid">
-        <div className="stat card">
-          <span className="stat-label">Programs</span>
-          <span className="stat-value">{apps.length || "–"}</span>
+      <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
+        <div className="stat">
+          <span className="stat-title">Programs</span>
+          <span className="stat-value text-2xl">{apps.length || "–"}</span>
         </div>
-        <div className="stat card">
-          <span className="stat-label">Reported size</span>
-          <span className="stat-value">{apps.length ? formatBytes(totalBytes) : "–"}</span>
-          <span className="muted small">as recorded by each installer</span>
+        <div className="stat">
+          <span className="stat-title">Reported size</span>
+          <span className="stat-value text-2xl">{apps.length ? formatBytes(totalBytes) : "–"}</span>
+          <span className="stat-desc">as recorded by each installer</span>
         </div>
-        <div className={`stat card ${recent ? "stat-alert" : ""}`}>
-          <span className="stat-label">Installed or updated, last {RECENT_DAYS} days</span>
-          <span className="stat-value">{apps.length ? recent : "–"}</span>
-          <span className="muted small">{recent ? "check you recognise them" : "nothing new"}</span>
+        <div className={`stat ${recent ? "bg-error/10" : ""}`}>
+          <span className="stat-title">Installed or updated, last {RECENT_DAYS} days</span>
+          <span className="stat-value text-2xl">{apps.length ? recent : "–"}</span>
+          <span className="stat-desc">{recent ? "check you recognise them" : "nothing new"}</span>
         </div>
       </div>
 
-      {error && <div className="error pre-line">{error}</div>}
-      {notice && <div className="info">{notice}</div>}
+      {error && <div className="alert alert-error alert-soft whitespace-pre-line">{error}</div>}
+      {notice && <div className="alert alert-info alert-soft">{notice}</div>}
 
-      <section className="card">
-        <div className="card-header wrap">
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>{selected.size ? `${selected.size} selected` : "Programs"}</h2>
-          <div className="filter-row">
+          <div className="flex flex-wrap items-center gap-3">
             {selected.size > 0 && (
-              <button className="primary" disabled={busy} onClick={() => uninstall(selectedApps)}>
+              <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => uninstall(selectedApps)}>
                 {busy ? "Starting…" : `Uninstall ${selected.size} app${selected.size > 1 ? "s" : ""}`}
               </button>
             )}
             <SearchField placeholder="Filter applications" value={search} onChange={setSearch} />
           </div>
         </div>
-        {!isAdmin && !loading && <p className="muted small">Programs installed for all users may ask for administrator rights when you uninstall them.</p>}
+        {!isAdmin && !loading && <p className="text-base-content/60 text-xs">Programs installed for all users may ask for administrator rights when you uninstall them.</p>}
         {loading && apps.length === 0 ? (
-          <p className="muted">Reading the list of installed programs…</p>
+          <p className="text-base-content/60">Reading the list of installed programs…</p>
         ) : searchExcludesEveryEntry(search, apps.length, visible.length) ? (
           <SearchEmptyNotice onClear={() => setSearch("")} />
         ) : (
-          <div className="table-scroll">
-            <table>
+          <div className="overflow-x-auto">
+            <table className="table table-sm">
               <thead>
                 <tr>
                   <th></th>
@@ -181,23 +181,23 @@ export default function InstalledApps() {
                     <td title={app.location || undefined}>
                       {app.name}
                       {isRecent(app) && (
-                        <span className="badge sev-medium" title="Installed or updated in the last two weeks">
+                        <span className="badge badge-sm badge-soft badge-warning" title="Installed or updated in the last two weeks">
                           Recent
                         </span>
                       )}
-                      {app.scope === "user" && <span className="badge sev-info">Just you</span>}
+                      {app.scope === "user" && <span className="badge badge-sm badge-soft badge-info">Just you</span>}
                     </td>
-                    <td className={app.publisher ? "" : "muted"}>{app.publisher || "No publisher"}</td>
-                    <td className="muted small">{app.version}</td>
-                    <td className="muted small nowrap">{app.installDate ?? "—"}</td>
-                    <td className="nowrap">{app.sizeBytes === null ? <span className="muted">—</span> : formatBytes(app.sizeBytes)}</td>
-                    <td className="row-actions nowrap">
+                    <td className={app.publisher ? "" : "text-base-content/60"}>{app.publisher || "No publisher"}</td>
+                    <td className="text-base-content/60 text-xs">{app.version}</td>
+                    <td className="text-base-content/60 text-xs whitespace-nowrap">{app.installDate ?? "—"}</td>
+                    <td className="whitespace-nowrap">{app.sizeBytes === null ? <span className="text-base-content/60">—</span> : formatBytes(app.sizeBytes)}</td>
+                    <td className="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
                       {app.canUninstall ? (
-                        <button className="link danger" disabled={busy} onClick={() => uninstall([app])}>
+                        <button className="link link-primary text-error" disabled={busy} onClick={() => uninstall([app])}>
                           Uninstall
                         </button>
                       ) : (
-                        <span className="muted small">{MAC ? "part of macOS" : "no uninstaller"}</span>
+                        <span className="text-base-content/60 text-xs">{MAC ? "part of macOS" : "no uninstaller"}</span>
                       )}
                     </td>
                   </tr>
@@ -213,7 +213,7 @@ export default function InstalledApps() {
 
 function SortHeader({ label, k, current, onSort }: { label: string; k: SortKey; current: SortKey; onSort: (k: SortKey) => void }) {
   return (
-    <th className="sortable" onClick={() => onSort(k)}>
+    <th className="cursor-pointer select-none" onClick={() => onSort(k)}>
       {label}
       {current === k ? " ▾" : ""}
     </th>

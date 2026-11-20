@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CheckStatus, runSecurityChecks, SecurityCheck, SecurityReport } from "../lib/tauri";
 import { errorMessage, hostOs } from "../lib/format";
+import { statusBadge, statusDot, statusText } from "../lib/ui";
 
 const DEVICE = hostOs === "macos" ? "Mac" : "PC";
 import QuarantineCard from "./QuarantineCard";
@@ -53,57 +54,63 @@ export default function SecurityCenter() {
   }, [report]);
 
   return (
-    <div className="panel">
-      <header className="view-header">
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1>Security</h1>
-          <p className="muted">
+          <p className="text-base-content/60">
             {report?.osName ? `${report.osName}${report.osBuild ? ` ${report.osBuild}` : ""}` : hostOs === "macos" ? "macOS security posture checkup" : "Windows security posture checkup"}
             {lastRun && ` · checked ${lastRun.toLocaleTimeString()}`}
           </p>
         </div>
-        <button onClick={run} disabled={loading}>
+        <button className="btn btn-sm" onClick={run} disabled={loading}>
           {loading ? "Checking…" : "Run checks again"}
         </button>
       </header>
 
-      {error && <div className="error">{error}</div>}
-      {report?.error && <div className="error">{report.error}</div>}
+      {error && <div className="alert alert-error alert-soft">{error}</div>}
+      {report?.error && <div className="alert alert-error alert-soft">{report.error}</div>}
 
-      {loading && !report && <div className="card">{hostOs === "macos" ? "Inspecting FileVault, Gatekeeper, firewall, updates and account settings…" : "Inspecting Defender, firewall, encryption and account settings… this can take a few seconds."}</div>}
+      {loading && !report && <div className="card card-border bg-base-100 p-4 gap-3 flex-row items-center"><span className="loading loading-spinner loading-sm" />{hostOs === "macos" ? "Inspecting FileVault, Gatekeeper, firewall, updates and account settings…" : "Inspecting Defender, firewall, encryption and account settings… this can take a few seconds."}</div>}
 
       {report && report.supported && report.checks.length > 0 && (
         <>
-          <div className="score-card card">
+          <div className="card card-border bg-base-100 p-5 flex-col items-center gap-5 sm:flex-row">
             <ScoreRing score={report.score} />
-            <div className="score-summary">
-              <h2>{scoreHeadline(report.score)}</h2>
-              <div className="status-counts">
-                <span className="badge fail">{counts.fail} at risk</span>
-                <span className="badge warn">{counts.warn} attention</span>
-                <span className="badge pass">{counts.pass} protected</span>
-                {counts.unknown > 0 && <span className="badge unknown">{counts.unknown} unknown</span>}
+            <div className="flex flex-col gap-2">
+              <h2 className="text-lg">{scoreHeadline(report.score)}</h2>
+              <div className="flex flex-wrap gap-2">
+                <span className="badge badge-sm badge-soft badge-error">{counts.fail} at risk</span>
+                <span className="badge badge-sm badge-soft badge-warning">{counts.warn} attention</span>
+                <span className="badge badge-sm badge-soft badge-success">{counts.pass} protected</span>
+                {counts.unknown > 0 && <span className="badge badge-sm badge-soft badge-ghost">{counts.unknown} unknown</span>}
               </div>
               {!report.isAdmin && counts.unknown > 0 && (
-                <p className="muted small">{hostOs === "windows" ? 'Some checks need administrator rights. Restart the app with "Run as administrator" to read them.' : "Some settings couldn't be read on this Mac."}</p>
+                <p className="text-base-content/60 text-xs">{hostOs === "windows" ? 'Some checks need administrator rights. Restart the app with "Run as administrator" to read them.' : "Some settings couldn't be read on this Mac."}</p>
               )}
             </div>
           </div>
 
           {grouped.map(([category, checks]) => (
-            <section key={category} className="card">
+            <section key={category} className="card card-border bg-base-100 p-4 gap-3">
               <h2>{category}</h2>
-              <ul className="check-list">
+              <ul className="list -mx-4 -mb-4">
                 {checks.map((check) => (
-                  <li key={check.id} className="check-item">
-                    <span className={`status-dot ${check.status}`} aria-hidden />
-                    <div className="check-body">
-                      <div className="check-title">
+                  <li key={check.id} className="list-row items-start">
+                    <span className={`${statusDot(check.status)} mt-1.5`} aria-hidden />
+                    <div className="flex flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-2 font-medium">
                         {check.title}
-                        <span className={`badge ${check.status}`}>{STATUS_LABEL[check.status]}</span>
+                        <span className={statusBadge(check.status)}>{STATUS_LABEL[check.status]}</span>
                       </div>
-                      <div className="muted small">{check.detail}</div>
-                      {check.remediation && <div className="remediation">How to fix: {check.remediation}</div>}
+                      <div className="text-xs text-base-content/60">{check.detail}</div>
+                      {check.remediation && (
+                        <div className="alert alert-soft mt-1 px-3 py-2 text-xs">
+                          <span>
+                            <strong>How to fix:</strong> {check.remediation}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </li>
                 ))}
@@ -127,25 +134,17 @@ function scoreHeadline(score: number | null): string {
 }
 
 function ScoreRing({ score }: { score: number | null }) {
-  const radius = 42;
-  const circumference = 2 * Math.PI * radius;
   const value = score ?? 0;
   const tone = score === null ? "unknown" : value >= 90 ? "pass" : value >= 60 ? "warn" : "fail";
   return (
-    <svg className={`score-ring ${tone}`} viewBox="0 0 100 100" role="img" aria-label={`Security score ${score ?? "unknown"}`}>
-      <circle cx="50" cy="50" r={radius} className="ring-track" />
-      <circle
-        cx="50"
-        cy="50"
-        r={radius}
-        className="ring-value"
-        strokeDasharray={circumference}
-        strokeDashoffset={circumference * (1 - value / 100)}
-        transform="rotate(-90 50 50)"
-      />
-      <text x="50" y="56" textAnchor="middle" className="ring-text">
-        {score ?? "–"}
-      </text>
-    </svg>
+    <div
+      className={`radial-progress ${statusText(tone)} shrink-0 text-2xl font-bold`}
+      style={{ "--value": value, "--size": "7rem", "--thickness": "0.6rem" } as React.CSSProperties}
+      role="progressbar"
+      aria-valuenow={value}
+      aria-label={`Security score ${score ?? "unknown"}`}
+    >
+      <span className="text-base-content">{score ?? "–"}</span>
+    </div>
   );
 }

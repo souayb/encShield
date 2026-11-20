@@ -50,39 +50,39 @@ export default function StartupApps() {
   );
 
   return (
-    <div className="panel">
-      <header className="view-header">
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1>Startup Apps</h1>
-          <p className="muted">
+          <p className="text-base-content/60">
             {hostOs === "macos"
               ? "Launch agents (start when you sign in) and launch daemons (start with the Mac). Disabling one keeps it installed; it just won't start automatically from the next sign-in or restart. Apple's own items are not listed."
               : "Programs that launch when you sign in. Disabling one keeps it installed; it just won't start automatically."}
           </p>
         </div>
-        <button onClick={refresh} disabled={loading}>
+        <button className="btn btn-sm" onClick={refresh} disabled={loading}>
           {loading ? "Scanning…" : "Rescan"}
         </button>
       </header>
 
-      {error && <div className="error">{error}</div>}
-      {report && !report.supported && <div className="card">Startup app management is currently available on Windows and macOS.</div>}
+      {error && <div className="alert alert-error alert-soft">{error}</div>}
+      {report && !report.supported && <div className="card card-border bg-base-100 p-4 gap-3">Startup app management is currently available on Windows and macOS.</div>}
 
       {report?.supported && (
-        <section className="card">
-          <div className="card-header">
+        <section className="card card-border bg-base-100 p-4 gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2>
               {enabledCount} of {report.entries.length} enabled
             </h2>
-            {!report.isAdmin && <span className="muted small">All-users entries need {hostOs === "macos" ? "an administrator account" : "administrator rights"} to change.</span>}
+            {!report.isAdmin && <span className="text-base-content/60 text-xs">All-users entries need {hostOs === "macos" ? "an administrator account" : "administrator rights"} to change.</span>}
             <SearchField placeholder="Filter startup apps" value={search} onChange={setSearch} />
           </div>
           {report.entries.length === 0 ? (
-            <p className="muted">No startup programs found.</p>
+            <p className="text-base-content/60">No startup programs found.</p>
           ) : searchExcludesEveryEntry(search, report.entries.length, entries.length) ? (
             <SearchEmptyNotice onClear={() => setSearch("")} />
           ) : (
-            <table>
+            <table className="table table-sm">
               <thead>
                 <tr>
                   <th>Name</th>
@@ -93,22 +93,22 @@ export default function StartupApps() {
               </thead>
               <tbody>
                 {entries.map((entry) => (
-                  <tr key={entry.id} className={entry.enabled ? "" : "dimmed"}>
+                  <tr key={entry.id} className={entry.enabled ? "" : "opacity-50"}>
                     <td>{entry.name}</td>
-                    <td className="mono ellipsis cell-wide" title={entry.command}>
+                    <td className="font-mono truncate max-w-md" title={entry.command}>
                       {entry.command}
                     </td>
-                    <td className="muted nowrap">{entry.location}</td>
+                    <td className="text-base-content/60 whitespace-nowrap">{entry.location}</td>
                     <td>
-                      <label className={`switch ${entry.canToggle ? "" : "locked"}`} title={entry.canToggle ? undefined : "Requires administrator"}>
+                      <label className="label cursor-pointer gap-2 text-sm" title={entry.canToggle ? undefined : "Requires administrator"}>
                         <input
                           type="checkbox"
+                          className="toggle toggle-sm toggle-success"
                           checked={entry.enabled}
                           disabled={!entry.canToggle || pending === entry.id}
                           onChange={() => toggle(entry)}
                         />
-                        <span className="switch-track" />
-                        <span className="switch-label">{entry.enabled ? "Enabled" : "Disabled"}</span>
+                        {pending === entry.id ? <span className="loading loading-spinner loading-xs" /> : entry.enabled ? "Enabled" : "Disabled"}
                       </label>
                     </td>
                   </tr>

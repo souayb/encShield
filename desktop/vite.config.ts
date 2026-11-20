@@ -1,4 +1,5 @@
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import { liveBridge } from "./live/bridge";
 
@@ -8,7 +9,7 @@ import { liveBridge } from "./live/bridge";
 export default defineConfig({
   // liveBridge serves real data to the browser preview (`npm run dev`); it is
   // dev-server only and never part of a build.
-  plugins: [react(), liveBridge()],
+  plugins: [react(), tailwindcss(), liveBridge()],
   clearScreen: false,
   server: {
     port: 1420,

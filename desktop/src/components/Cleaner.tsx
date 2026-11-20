@@ -113,56 +113,56 @@ export default function Cleaner() {
   }
 
   return (
-    <div className="panel">
-      <header className="view-header">
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1>Cleaner</h1>
-          <p className="muted">
+          <p className="text-base-content/60">
             {loading
               ? "Scanning temp, cache and log locations (up to about 20 seconds)…"
               : `${unmeasured ? "At least " : ""}${formatBytes(totalBytes)} of junk found in ${candidates.length} item(s)`}
             {!loading && unmeasured > 0 && (
-              <span className="small"> · {unmeasured} large folder(s) weren't fully measured, to keep the scan fast</span>
+              <span className="text-xs"> · {unmeasured} large folder(s) weren't fully measured, to keep the scan fast</span>
             )}
           </p>
         </div>
-        <button onClick={refresh} disabled={cleaning || loading}>
+        <button className="btn btn-sm" onClick={refresh} disabled={cleaning || loading}>
           Rescan
         </button>
       </header>
 
-      {error && <div className="error">{error}</div>}
-      {lastResultMessage && <div className="info">{lastResultMessage}</div>}
+      {error && <div className="alert alert-error alert-soft">{error}</div>}
+      {lastResultMessage && <div className="alert alert-info alert-soft">{lastResultMessage}</div>}
 
       {!loading && categories.length > 0 && (
-        <div className="chip-row">
-          <button className={`chip ${category === "all" ? "active" : ""}`} onClick={() => setCategory("all")}>
-            All <span className="muted">{formatBytes(totalBytes)}</span>
+        <div className="flex flex-wrap gap-2">
+          <button className={`btn btn-sm rounded-full ${category === "all" ? "btn-active" : ""}`} onClick={() => setCategory("all")}>
+            All <span className="text-base-content/60">{formatBytes(totalBytes)}</span>
           </button>
           {categories.map(([id, bytes]) => (
-            <button key={id} className={`chip ${category === id ? "active" : ""}`} onClick={() => setCategory(id)}>
-              {CATEGORY_LABEL[id] ?? id} <span className="muted">{formatBytes(bytes)}</span>
+            <button key={id} className={`btn btn-sm rounded-full ${category === id ? "btn-active" : ""}`} onClick={() => setCategory(id)}>
+              {CATEGORY_LABEL[id] ?? id} <span className="text-base-content/60">{formatBytes(bytes)}</span>
             </button>
           ))}
         </div>
       )}
 
       {!loading && (
-        <section className="card">
-          <div className="cleaner-header">
+        <section className="card card-border bg-base-100 p-4 gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <strong>{selected.size}</strong> selected — {selectionIncomplete ? "at least " : ""}
               {formatBytes(totalSelectedBytes)}
             </div>
-            <button className="primary" onClick={handleClean} disabled={selected.size === 0 || cleaning}>
+            <button className="btn btn-primary btn-sm" onClick={handleClean} disabled={selected.size === 0 || cleaning}>
               {cleaning ? "Cleaning…" : "Clean selected"}
             </button>
           </div>
 
           {visible.length === 0 ? (
-            <p className="muted">No junk found in known cache/temp/log locations.</p>
+            <p className="text-base-content/60">No junk found in known cache/temp/log locations.</p>
           ) : (
-            <table>
+            <table className="table table-sm">
               <thead>
                 <tr>
                   <th>
@@ -175,21 +175,21 @@ export default function Cleaner() {
               </thead>
               <tbody>
                 {visible.map((c) => (
-                  <tr key={c.id} onClick={() => toggle(c.id)} className="clickable">
+                  <tr key={c.id} onClick={() => toggle(c.id)} className="cursor-pointer hover:bg-base-200">
                     <td>
                       <input type="checkbox" checked={selected.has(c.id)} onChange={() => toggle(c.id)} onClick={(e) => e.stopPropagation()} />
                     </td>
-                    <td className="muted">{CATEGORY_LABEL[c.category] ?? c.category}</td>
-                    <td className="ellipsis cell-wide" title={c.path}>
+                    <td className="text-base-content/60">{CATEGORY_LABEL[c.category] ?? c.category}</td>
+                    <td className="truncate max-w-md" title={c.path}>
                       {c.description}
                     </td>
-                    <td className="nowrap">
+                    <td className="whitespace-nowrap">
                       {c.sizeComplete ? (
                         formatBytes(c.sizeBytes)
                       ) : c.sizeBytes > 0 ? (
                         `≥ ${formatBytes(c.sizeBytes)}`
                       ) : (
-                        <span className="muted">not measured</span>
+                        <span className="text-base-content/60">not measured</span>
                       )}
                     </td>
                   </tr>
@@ -197,7 +197,7 @@ export default function Cleaner() {
               </tbody>
             </table>
           )}
-          <p className="muted small">
+          <p className="text-base-content/60 text-xs">
             Items are moved to the Recycle Bin, so you can restore them if something breaks. Empty the Recycle Bin to actually free the space.
           </p>
         </section>

@@ -24,7 +24,7 @@ import {
 } from "../lib/aiAnalyst";
 import InvestigatePanel from "./InvestigatePanel";
 
-const RISK_BADGE: Record<string, string> = { critical: "sev-high", high: "sev-high", medium: "sev-medium", low: "sev-info", none: "pass" };
+const RISK_BADGE: Record<string, string> = { critical: "badge-error", high: "badge-error", medium: "badge-warning", low: "badge-info", none: "badge-success" };
 const SEVERITY_ORDER: AiFinding["severity"][] = ["critical", "high", "medium", "low"];
 const CATEGORY_LABEL: Record<AiFinding["category"], string> = {
   intrusion: "Intrusion",
@@ -156,38 +156,38 @@ export default function AiAnalyst({ active }: { active: boolean }) {
   }
 
   return (
-    <div className="panel">
-      <header className="view-header">
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1>AI Analyst</h1>
-          <p className="muted">
+          <p className="text-base-content/60">
             An AI model of your choice reviews the network activity this app has recorded and reports likely intrusions, malware, data leaks and
             other anomalies, with the evidence and what to do.
           </p>
         </div>
       </header>
 
-      <section className="card">
-        <div className="card-header wrap">
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>Connection</h2>
-          <span className={`badge ${configured ? "pass" : "sev-info"}`}>{configured ? `Ready · ${PROVIDER_LABEL[settings.provider]} · ${settings.model || "default model"}` : "Not set up"}</span>
+          <span className={`badge badge-sm badge-soft ${configured ? "badge-success" : "badge-info"}`}>{configured ? `Ready · ${PROVIDER_LABEL[settings.provider]} · ${settings.model || "default model"}` : "Not set up"}</span>
         </div>
-        <label className="provider-choice">
-          Provider
-          <select value={draft.provider} onChange={(e) => chooseProvider(e.target.value as Provider)}>
+        <label className="fieldset max-w-md">
+          <span className="fieldset-legend">Provider</span>
+          <select className="select select-sm w-full" value={draft.provider} onChange={(e) => chooseProvider(e.target.value as Provider)}>
             {PROVIDERS.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.label}
               </option>
             ))}
           </select>
-          <span className="muted small">{PROVIDERS.find((p) => p.id === draft.provider)?.detail}</span>
+          <span className="label whitespace-normal">{PROVIDERS.find((p) => p.id === draft.provider)?.detail}</span>
         </label>
-        <div className="form-grid">
+        <div className="grid gap-x-4 sm:grid-cols-2 lg:grid-cols-3">
           {draft.provider === "openai" && (
-            <label>
-              Server
-              <select value={OPENAI_PRESETS.find((x) => x.baseURL === draft.baseURL)?.baseURL ?? ""} onChange={(e) => e.target.value && setDraft({ ...draft, baseURL: e.target.value })}>
+            <label className="fieldset">
+              <span className="fieldset-legend">Server</span>
+              <select className="select select-sm w-auto" value={OPENAI_PRESETS.find((x) => x.baseURL === draft.baseURL)?.baseURL ?? ""} onChange={(e) => e.target.value && setDraft({ ...draft, baseURL: e.target.value })}>
                 <option value="">Custom</option>
                 {OPENAI_PRESETS.map((x) => (
                   <option key={x.baseURL} value={x.baseURL}>
@@ -198,16 +198,16 @@ export default function AiAnalyst({ active }: { active: boolean }) {
             </label>
           )}
           {(draft.provider === "api" || draft.provider === "openai") && (
-            <label>
-              Base URL
-              <input type="text" value={draft.baseURL} placeholder={PROVIDER_DEFAULTS[draft.provider].baseURL} spellCheck={false} onChange={(e) => setDraft({ ...draft, baseURL: e.target.value })} />
+            <label className="fieldset">
+              <span className="fieldset-legend">Base URL</span>
+              <input className="input input-sm" type="text" value={draft.baseURL} placeholder={PROVIDER_DEFAULTS[draft.provider].baseURL} spellCheck={false} onChange={(e) => setDraft({ ...draft, baseURL: e.target.value })} />
             </label>
           )}
           {draft.provider !== "codex" && (
-            <label>
-              {SECRET_LABEL[draft.provider]}
-              <span className="secret-row">
-                <input
+            <label className="fieldset">
+              <span className="fieldset-legend">{SECRET_LABEL[draft.provider]}</span>
+              <span className="join w-full">
+                <input className="input input-sm join-item grow"
                   type={showSecret ? "text" : "password"}
                   value={draft.secret}
                   placeholder={SECRET_PLACEHOLDER[draft.provider]}
@@ -215,22 +215,22 @@ export default function AiAnalyst({ active }: { active: boolean }) {
                   spellCheck={false}
                   onChange={(e) => setDraft({ ...draft, secret: e.target.value })}
                 />
-                <button type="button" className="link" onClick={() => setShowSecret((v) => !v)}>
+                <button type="button" className="btn btn-sm join-item" onClick={() => setShowSecret((v) => !v)}>
                   {showSecret ? "Hide" : "Show"}
                 </button>
               </span>
             </label>
           )}
           {draft.provider === "api" && (
-            <label className="check oauth-check">
-              <input type="checkbox" checked={draft.oauth} onChange={(e) => setDraft({ ...draft, oauth: e.target.checked })} />
+            <label className="label cursor-pointer gap-2 self-end pb-3 text-sm text-base-content">
+              <input className="checkbox checkbox-sm" type="checkbox" checked={draft.oauth} onChange={(e) => setDraft({ ...draft, oauth: e.target.checked })} />
               Anthropic OAuth access token (API account login)
             </label>
           )}
-          <label>
-            Model
+          <label className="fieldset">
+            <span className="fieldset-legend">Model</span>
             {draft.provider === "claude-code" || draft.provider === "api" ? (
-              <select value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })}>
+              <select className="select select-sm w-auto" value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })}>
                 {MODELS.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.label}
@@ -238,8 +238,8 @@ export default function AiAnalyst({ active }: { active: boolean }) {
                 ))}
               </select>
             ) : (
-              <span className="secret-row">
-                <input
+              <span className="join w-full">
+                <input className="input input-sm join-item grow"
                   type="text"
                   list="ai-model-list"
                   value={draft.model}
@@ -248,7 +248,7 @@ export default function AiAnalyst({ active }: { active: boolean }) {
                   onChange={(e) => setDraft({ ...draft, model: e.target.value })}
                 />
                 {draft.provider === "openai" && (
-                  <button type="button" className="link" onClick={loadModels} disabled={loadingModels}>
+                  <button type="button" className="btn btn-sm join-item" onClick={loadModels} disabled={loadingModels}>
                     {loadingModels ? "Loading…" : "Load models"}
                   </button>
                 )}
@@ -262,80 +262,80 @@ export default function AiAnalyst({ active }: { active: boolean }) {
           </label>
         </div>
         {draft.provider === "api" && credentialKind(draft.secret) === "subscription" && (
-          <div className="info">
+          <div className="alert alert-info alert-soft">
             {SUBSCRIPTION_HINT} Choose <strong>Claude subscription</strong> above to use it.
           </div>
         )}
         {draft.provider === "claude-code" && draft.secret.trim() !== "" && credentialKind(draft.secret) !== "subscription" && (
-          <div className="error">That isn't a subscription token: those come from `claude setup-token` and start with sk-ant-oat.</div>
+          <div className="alert alert-error alert-soft">That isn't a subscription token: those come from `claude setup-token` and start with sk-ant-oat.</div>
         )}
-        {modelsError && <div className="error">{modelsError}</div>}
-        <div className="button-row">
-          <button className="primary" onClick={save} disabled={!dirty}>
+        {modelsError && <div className="alert alert-error alert-soft">{modelsError}</div>}
+        <div className="flex flex-wrap items-center gap-2">
+          <button className="btn btn-primary btn-sm" onClick={save} disabled={!dirty}>
             Save
           </button>
-          <button onClick={test} disabled={(draft.provider === "api" && !draft.secret.trim()) || testing === "Testing…"}>
+          <button className="btn btn-sm" onClick={test} disabled={(draft.provider === "api" && !draft.secret.trim()) || testing === "Testing…"}>
             Test connection
           </button>
-          {testing && <span className={testing.startsWith("✗") ? "text-fail small" : "muted small"}>{testing}</span>}
+          {testing && <span className={testing.startsWith("✗") ? "text-error text-xs" : "text-base-content/60 text-xs"}>{testing}</span>}
         </div>
-        <p className="muted small">{PROVIDER_NOTE[draft.provider]}</p>
+        <p className="text-base-content/60 text-xs">{PROVIDER_NOTE[draft.provider]}</p>
       </section>
 
-      <section className="card">
-        <div className="card-header wrap">
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>Analyse traffic</h2>
-          <div className="filter-row">
-            <select value={windowId} onChange={(e) => setWindowId(e.target.value as WindowId)} aria-label="Time window">
+          <div className="flex flex-wrap items-center gap-3">
+            <select className="select select-sm w-auto" value={windowId} onChange={(e) => setWindowId(e.target.value as WindowId)} aria-label="Time window">
               {WINDOWS.map((w) => (
                 <option key={w.id} value={w.id}>
                   {w.label}
                 </option>
               ))}
             </select>
-            <button className="link" onClick={() => setShowPreview((v) => !v)}>
+            <button className="link link-primary" onClick={() => setShowPreview((v) => !v)}>
               {showPreview ? "Hide what is sent" : "See what is sent"}
             </button>
             {running ? (
-              <button onClick={() => abort.current?.abort()}>Cancel</button>
+              <button className="btn btn-sm" onClick={() => abort.current?.abort()}>Cancel</button>
             ) : (
-              <button className="primary" onClick={run} disabled={!configured || snapshot.apps.length === 0}>
+              <button className="btn btn-primary btn-sm" onClick={run} disabled={!configured || snapshot.apps.length === 0}>
                 Analyse with AI
               </button>
             )}
           </div>
         </div>
-        <p className="muted small">
+        <p className="text-base-content/60 text-xs">
           Sends {snapshot.context.connections_included} connection{snapshot.context.connections_included === 1 ? "" : "s"} from {snapshot.apps.length} app
           {snapshot.apps.length === 1 ? "" : "s"}, {snapshot.alerts.length} alert{snapshot.alerts.length === 1 ? "" : "s"} and the open ports (
           {(payload.length / 1024).toFixed(1)} KB, about {Math.round(payload.length / 3.5 / 1000)}k tokens) to {DESTINATION[settings.provider](settings)}. App
           names, folders (your user name removed), destinations, IPs and ports are included; file contents and traffic payloads are not.
         </p>
-        {!configured && <div className="info">Finish the connection above (a key for the Anthropic API, a model for a local server) to enable analysis.</div>}
-        {configured && snapshot.apps.length === 0 && <div className="info">No connections recorded in this window yet.</div>}
-        {running && <div className="info">Claude is reviewing the activity… this can take a minute.</div>}
-        {error && <div className="error">{error}</div>}
-        {showPreview && <pre className="payload-preview">{JSON.stringify(snapshot, null, 2)}</pre>}
+        {!configured && <div className="alert alert-info alert-soft">Finish the connection above (a key for the Anthropic API, a model for a local server) to enable analysis.</div>}
+        {configured && snapshot.apps.length === 0 && <div className="alert alert-info alert-soft">No connections recorded in this window yet.</div>}
+        {running && <div className="alert alert-info alert-soft">Claude is reviewing the activity… this can take a minute.</div>}
+        {error && <div className="alert alert-error alert-soft">{error}</div>}
+        {showPreview && <pre className="max-h-96 overflow-auto rounded-box border border-base-300 bg-base-200 p-3 text-xs">{JSON.stringify(snapshot, null, 2)}</pre>}
       </section>
 
       {open && <ReportView saved={open} exeByApp={exeByApp} onInvestigate={setInvestigating} />}
 
       {reports.length > 0 && (
-        <section className="card">
+        <section className="card card-border bg-base-100 p-4 gap-3">
           <h2>Earlier reports</h2>
-          <table>
+          <table className="table table-sm">
             <tbody>
               {reports.map((r) => (
-                <tr key={r.id} className={r.id === openId ? "selected" : ""}>
-                  <td className="nowrap">{new Date(r.at).toLocaleString()}</td>
+                <tr key={r.id} className={r.id === openId ? "bg-base-200" : ""}>
+                  <td className="whitespace-nowrap">{new Date(r.at).toLocaleString()}</td>
                   <td>
-                    <span className={`badge ${RISK_BADGE[r.report.overall_risk]}`}>{r.report.overall_risk}</span>
+                    <span className={`badge badge-sm badge-soft ${RISK_BADGE[r.report.overall_risk]}`}>{r.report.overall_risk}</span>
                   </td>
-                  <td className="muted small">
+                  <td className="text-base-content/60 text-xs">
                     {r.report.findings.length} finding{r.report.findings.length === 1 ? "" : "s"} · {WINDOWS.find((w) => w.id === r.window)?.label} · {r.model}
                   </td>
-                  <td className="row-actions">
-                    <button className="link" onClick={() => setOpenId(r.id)}>
+                  <td className="flex flex-wrap items-center justify-end gap-1">
+                    <button className="link link-primary" onClick={() => setOpenId(r.id)}>
                       View
                     </button>
                   </td>
@@ -354,46 +354,46 @@ function ReportView({ saved, exeByApp, onInvestigate }: { saved: SavedReport; ex
   const { report } = saved;
   const findings = [...report.findings].sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity));
   return (
-    <section className={`card ${report.overall_risk === "critical" || report.overall_risk === "high" ? "stat-alert" : ""}`}>
-      <div className="card-header wrap">
+    <section className={`card card-border bg-base-100 p-4 gap-3 ${report.overall_risk === "critical" || report.overall_risk === "high" ? "bg-error/10" : ""}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>
-          Report <span className={`badge ${RISK_BADGE[report.overall_risk]}`}>Overall risk: {report.overall_risk}</span>
+          Report <span className={`badge badge-sm badge-soft ${RISK_BADGE[report.overall_risk]}`}>Overall risk: {report.overall_risk}</span>
         </h2>
-        <span className="muted small">
+        <span className="text-base-content/60 text-xs">
           {new Date(saved.at).toLocaleString()} · {saved.servedBy ? `${saved.servedBy} (fallback for ${saved.model})` : saved.model} ·{" "}
           {saved.inputTokens.toLocaleString()} in / {saved.outputTokens.toLocaleString()} out tokens
         </span>
       </div>
       <p>{report.summary}</p>
       {findings.length === 0 ? (
-        <div className="info">No suspicious activity found in this window.</div>
+        <div className="alert alert-info alert-soft">No suspicious activity found in this window.</div>
       ) : (
-        <ul className="ai-findings">
+        <ul className="list -mx-4">
           {findings.map((f, i) => (
-            <li key={i}>
-              <div className="ai-finding-head">
-                <span className={`badge ${RISK_BADGE[f.severity]}`}>{f.severity}</span>
-                <span className="badge sev-info">{CATEGORY_LABEL[f.category]}</span>
+            <li key={i} className="list-row flex flex-col items-stretch gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`badge badge-sm badge-soft ${RISK_BADGE[f.severity]}`}>{f.severity}</span>
+                <span className="badge badge-sm badge-soft badge-info">{CATEGORY_LABEL[f.category]}</span>
                 <strong>{f.title}</strong>
               </div>
               {(f.apps.length > 0 || f.destinations.length > 0) && (
-                <div className="muted small">
+                <div className="text-base-content/60 text-xs">
                   {f.apps.length > 0 && <>Apps: {f.apps.join(", ")}</>}
                   {f.apps.length > 0 && f.destinations.length > 0 && " · "}
                   {f.destinations.length > 0 && <>Destinations: {f.destinations.join(", ")}</>}
                 </div>
               )}
               <p>
-                <span className="muted">Evidence:</span> {f.evidence}
+                <span className="text-base-content/60">Evidence:</span> {f.evidence}
               </p>
               <p>
-                <span className="muted">What to do:</span> {f.recommendation}
+                <span className="text-base-content/60">What to do:</span> {f.recommendation}
               </p>
-              <div className="button-row">
+              <div className="flex flex-wrap items-center gap-2">
                 {f.apps
                   .filter((a) => exeByApp.has(a))
                   .map((a) => (
-                    <button key={a} className="link" onClick={() => onInvestigate(exeByApp.get(a)!)}>
+                    <button key={a} className="link link-primary" onClick={() => onInvestigate(exeByApp.get(a)!)}>
                       Investigate {a}
                     </button>
                   ))}
@@ -402,10 +402,10 @@ function ReportView({ saved, exeByApp, onInvestigate }: { saved: SavedReport; ex
           ))}
         </ul>
       )}
-      <p className="muted small">
+      <p className="text-base-content/60 text-xs">
         <strong>Looked normal:</strong> {report.normal_activity}
       </p>
-      <p className="muted small">AI analysis can be wrong. Check a finding with Investigate before removing anything.</p>
+      <p className="text-base-content/60 text-xs">AI analysis can be wrong. Check a finding with Investigate before removing anything.</p>
     </section>
   );
 }
