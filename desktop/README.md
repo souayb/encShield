@@ -155,10 +155,19 @@ runner and no steps) and rebuilds just those on your machines. A build that ran 
 retried. The fallback jobs are named `<platform> (self-hosted)`.
 
 ```sh
-# This Mac as the fallback for macOS (and as the planner); Windows and Linux stay GitHub-only.
-gh variable set SELF_HOSTED_FALLBACK --body '{"plan": ["self-hosted", "macOS"], "macos": ["self-hosted", "macOS"]}'
+# One Linux runner as the fallback for Linux and Windows (and as the planner):
+gh variable set SELF_HOSTED_FALLBACK --body '{"plan": ["self-hosted", "Linux"], "linux": ["self-hosted", "Linux"], "windows": ["self-hosted", "Linux"]}'
+# ...and a Mac for macOS, if you have one:
+gh variable set SELF_HOSTED_FALLBACK --body '{"plan": ["self-hosted", "Linux"], "linux": ["self-hosted", "Linux"], "windows": ["self-hosted", "Linux"], "macos": ["self-hosted", "macOS"]}'
 gh variable delete SELF_HOSTED_FALLBACK   # turn the fallback off
 ```
+
+**Windows on a Linux runner** is cross-compiled the way Tauri documents it: `cargo-xwin` with the
+`x86_64-pc-windows-msvc` target, plus `nsis`, `lld`, `llvm` and `clang` (installed by the workflow with `sudo apt-get`).
+It produces the NSIS installer (`-setup.exe`) only: the `.msi` needs WiX, which runs only on Windows. Clippy runs against
+the Windows target so the Windows-only code is still checked. Tauri describes this route as working "with caveats" and
+less tested than building on Windows. **macOS can only be built on a Mac**; asking a non-Mac runner for it fails with a
+clear message.
 
 Keys are `windows`, `macos`, `linux` and `plan` (the runner that runs the planner; any self-hosted runner works, default
 label `self-hosted`). A platform without a key isn't rebuilt; the run summary says so. While the variable is set but no

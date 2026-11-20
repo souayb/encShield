@@ -2,6 +2,10 @@ name: Desktop build (one platform)
 
 # Reusable: builds, tests and packages Desktop Analyser for one platform on the runner it's
 # given. desktop.yml calls it on GitHub's runners and, as a fallback, on self-hosted ones.
+#
+# Windows on a Linux runner is cross-compiled with cargo-xwin (Tauri's supported route): it
+# produces the NSIS installer only, since the .msi needs WiX, which only runs on Windows.
+# macOS can only be built on a Mac.
 on:
   workflow_call:
     inputs:
@@ -27,6 +31,21 @@ jobs:
       - name: Platform settings
         id: platform
         run: |
+          # Windows requested on a Linux runner: cross-compile.
+          if [ "${{ inputs.platform }}" = "windows" ] && [ "${{ runner.os }}" = "Linux" ]; then
+            {
+              echo "cross=true"
+              echo "rust-targets=x86_64-pc-windows-msvc"
+              echo "tauri-args=--runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis"
+              echo "bundle-dir=desktop/target/x86_64-pc-windows-msvc/release/bundle"
+              echo "files=nsis/*.exe"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${{ inputs.platform }}" = "macos" ] && [ "${{ runner.os }}" != "macOS" ]; then
+            echo "macOS apps can only be built on a Mac; this runner is ${{ runner.os }}." >&2
+            exit 1
+          fi
           case "${{ inputs.platform }}" in
             windows)
               echo "rust-targets=" >> "$GITHUB_OUTPUT"
@@ -54,6 +73,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev libxdo-dev file
 
+      - name: Install Windows cross-compile tools (Linux)
+        if: steps.platform.outputs.cross == 'true'
+        run: |
+          # nsis builds the installer; lld/llvm link and compile resources; clang builds the C parts of crates such as ring.
+          sudo apt-get update
+          sudo apt-get install -y nsis lld llvm clang
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -67,7 +93,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
-          key: ${{ inputs.platform }}
+          key: ${{ inputs.platform }}-${{ runner.os }}
+
+      - name: Install cargo-xwin
+        if: steps.platform.outputs.cross == 'true'
+        run: cargo install --locked cargo-xwin
 
       - name: Install frontend dependencies
         run: npm ci
@@ -79,7 +109,13 @@ jobs:
 
       - name: Clippy
         if: inputs.platform == 'windows'
-        run: cargo clippy --workspace --all-targets
+        run: |
+          # When cross-compiling, lint against the Windows target so the Windows-only code is checked too.
+          if [ "${{ steps.platform.outputs.cross }}" = "true" ]; then
+            cargo xwin clippy --target x86_64-pc-windows-msvc --workspace --all-targets
+          else
+            cargo clippy --workspace --all-targets
+          fi
 
       - name: Build installers
         run: |
