@@ -487,7 +487,8 @@ export interface PowerInfo {
   /** Effective speed as % of base clock; above 100 means boosting. */
   performancePct: number;
   corePerformancePct: number[];
-  thermalZones: { name: string; celsius: number }[];
+  /** `sensor`: the raw sensor name on macOS (`PMU tdie3`), shown as a tooltip. */
+  thermalZones: { name: string; celsius: number; sensor?: string }[];
   batteryPercent: number | null;
   onAc: boolean;
   powerPlan: string | null;
@@ -498,11 +499,38 @@ export interface PowerInfo {
   efficiencyCores?: number | null;
   /** What this system can't report, in plain words. */
   note?: string | null;
+  /** Apple silicon: average of the CPU die sensors. */
+  cpuCelsius?: number | null;
+  /** Apple silicon: live clock per CPU cluster (IOReport), sampled over 250 ms. */
+  clusters?: ClusterSpeed[];
+  coreSpeeds?: CoreSpeed[];
+}
+
+export interface ClusterSpeed {
+  name: string;
+  kind: "performance" | "efficiency";
+  /** Average clock while running; 0 when idle the whole sample. */
+  mhz: number;
+  maxMhz: number;
+  activePct: number;
+}
+
+export interface CoreSpeed {
+  name: string;
+  kind: "performance" | "efficiency";
+  mhz: number;
+  activePct: number;
 }
 
 export async function getPowerInfo(): Promise<PowerInfo> {
   const raw = await call<PowerInfo>("get_power_info");
-  return { ...raw, corePerformancePct: many(raw.corePerformancePct), thermalZones: many(raw.thermalZones) };
+  return {
+    ...raw,
+    corePerformancePct: many(raw.corePerformancePct),
+    thermalZones: many(raw.thermalZones),
+    clusters: raw.clusters ? many(raw.clusters) : [],
+    coreSpeeds: raw.coreSpeeds ? many(raw.coreSpeeds) : [],
+  };
 }
 
 export interface ProxyRequest {

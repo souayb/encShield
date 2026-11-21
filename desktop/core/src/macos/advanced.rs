@@ -251,6 +251,11 @@ pub fn get_power_info() -> Result<Value, String> {
     // Intel Macs report a speed limit (100 = not throttled); Apple silicon exposes no clock to non-root.
     let performance = if base_mhz > 0 { therm.speed_limit.unwrap_or(100) } else { 0 };
     let logical = num("hw.logicalcpu").unwrap_or(0);
+    // Apple silicon: live clocks (IOReport) and temperatures (HID sensors), no admin rights needed.
+    let hw = if base_mhz == 0 { crate::macos::hw_sensors::read(std::time::Duration::from_millis(250)) } else { None };
+    let sensors = hw.as_ref().map(|h| h.sensors.clone()).unwrap_or_default();
+    let zones: Vec<Value> = sensors.iter().map(|s| json!({ "name": crate::macos::hw_sensors::sensor_label(&s.name), "sensor": s.name, "celsius": s.celsius })).collect();
+    let has_clocks = hw.as_ref().is_some_and(|h| !h.clusters.is_empty());
     Ok(json!({
         "cpuName": sysctl("machdep.cpu.brand_string").unwrap_or_default(),
         "baseMhz": base_mhz,
@@ -258,7 +263,10 @@ pub fn get_power_info() -> Result<Value, String> {
         "logical": logical,
         "performancePct": performance,
         "corePerformancePct": if base_mhz > 0 { vec![performance; logical as usize] } else { vec![] },
-        "thermalZones": [],
+        "thermalZones": zones,
+        "cpuCelsius": crate::macos::hw_sensors::cpu_celsius(&sensors),
+        "clusters": hw.as_ref().map(|h| h.clusters.clone()).unwrap_or_default(),
+        "coreSpeeds": hw.as_ref().map(|h| h.cores.clone()).unwrap_or_default(),
         "batteryPercent": battery,
         "onAc": on_ac,
         "powerPlan": parse_power_mode(&pmset(&["-g"])),
@@ -267,9 +275,15 @@ pub fn get_power_info() -> Result<Value, String> {
         "performanceCores": num("hw.perflevel0.physicalcpu"),
         "efficiencyCores": num("hw.perflevel1.physicalcpu"),
         "note": if base_mhz > 0 {
-            "macOS reports a speed limit instead of a live clock: 100% means the CPU isn't being throttled. Temperatures need administrator access (powermetrics), so they aren't shown."
+            Some("macOS reports a speed limit instead of a live clock: 100% means the CPU isn't being throttled. Temperatures need administrator access (powermetrics), so they aren't shown.")
+        } else if !has_clocks && sensors.is_empty() {
+            Some("This Mac didn't report clock speeds or temperatures through the usual interfaces (IOReport and the chip's thermal sensors). The thermal state is macOS's own throttling signal.")
+        } else if !has_clocks {
+            Some("This Mac didn't report clock speeds through IOReport, so only temperatures are shown.")
+        } else if sensors.is_empty() {
+            Some("This Mac didn't report temperatures through its thermal sensors, so only clock speeds are shown.")
         } else {
-            "Apple silicon only reveals live clock speeds and temperatures to administrator tools (powermetrics), so they aren't shown. The thermal state is macOS's own throttling signal."
+            None
         },
     }))
 }
