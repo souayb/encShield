@@ -79,7 +79,7 @@ export default function App() {
             <section key={t.id} hidden={t.id !== tab} className="mx-auto max-w-7xl">
               {t.id === "monitor" && <SystemMonitor active={tab === "monitor"} />}
               {t.id === "security" && <SecurityCenter />}
-              {t.id === "network" && <NetworkMonitor active={tab === "network"} />}
+              {t.id === "network" && <NetworkMonitor active={tab === "network"} onOpenAi={() => open("ai")} />}
               {t.id === "privacy" && <Privacy active={tab === "privacy"} />}
               {t.id === "sensors" && <CameraMic active={tab === "sensors"} />}
               {t.id === "disk" && <DiskAnalyzer />}

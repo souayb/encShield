@@ -1,5 +1,5 @@
 import { sevBadge } from "../lib/ui";
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { confirmAction, ListenerView, Severity } from "../lib/tauri";
 import { buildGraph, FlowEntry, FlowGraph, maxSeverity } from "../lib/network";
 import { NetAlert, recorder, useRecorder } from "../lib/recorder";
@@ -8,6 +8,10 @@ import { hostOs } from "../lib/format";
 import InvestigatePanel from "./InvestigatePanel";
 import SearchField, { SearchEmptyNotice } from "./SearchField";
 import { matchesSearch, searchExcludesEveryEntry } from "../lib/search";
+import type { AiRequest } from "./NetworkAiReview";
+
+// Lazy: the AI client libraries load only when the Network page is opened.
+const NetworkAiReview = lazy(() => import("./NetworkAiReview"));
 
 type Selection = { kind: "app" | "host"; id: string } | null;
 
@@ -19,9 +23,16 @@ const RANGES = [
 ] as const;
 type Range = (typeof RANGES)[number]["id"];
 
-export default function NetworkMonitor({ active }: { active: boolean }) {
+export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; onOpenAi: () => void }) {
   // Hidden: keep the last picture instead of re-rendering the map on every poll.
   const { flows, latest, error, paused, alerts, sessionStart, historyStart, watchlist } = useRecorder(undefined, active);
+  const [aiRequest, setAiRequest] = useState<AiRequest | null>(null);
+  const aiSource = useMemo(() => ({ flows, latest, alerts, historyStart }), [flows, latest, alerts, historyStart]);
+  const exeByApp = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const f of flows.values()) if (f.exePath && !m.has(f.app)) m.set(f.app, f.exePath);
+    return m;
+  }, [flows]);
   const [range, setRange] = useState<Range>("session");
   const [includeLocal, setIncludeLocal] = useState(false);
   const [flaggedOnly, setFlaggedOnly] = useState(false);
@@ -124,7 +135,25 @@ export default function NetworkMonitor({ active }: { active: boolean }) {
       </header>
 
       <AlertsCard alerts={alerts} onShow={showAlert} onInvestigate={setInvestigating} />
-      <SuspiciousApps flows={flows} since={rangeStart(range, sessionStart)} onShow={showApp} onInvestigate={setInvestigating} />
+      <SuspiciousApps
+        flows={flows}
+        since={rangeStart(range, sessionStart)}
+        onShow={showApp}
+        onInvestigate={setInvestigating}
+        onAskAi={(app) => setAiRequest((r) => ({ app, n: (r?.n ?? 0) + 1 }))}
+      />
+      <Suspense fallback={null}>
+        <NetworkAiReview
+          source={aiSource}
+          since={rangeStart(range, sessionStart)}
+          rangeLabel={RANGES.find((r) => r.id === range)!.label}
+          windowId={range === "day" ? "24h" : range === "week" ? "7d" : null}
+          request={aiRequest}
+          exeByApp={exeByApp}
+          onSetup={onOpenAi}
+          onInvestigate={setInvestigating}
+        />
+      </Suspense>
       <WatchlistCard watchlist={watchlist} dnsNamesKnown={latest?.dnsNamesKnown ?? null} />
 
       {error && <div className="alert alert-error alert-soft">{error}</div>}
@@ -299,11 +328,13 @@ function SuspiciousApps({
   since,
   onShow,
   onInvestigate,
+  onAskAi,
 }: {
   flows: Map<string, FlowEntry>;
   since: number;
   onShow: (app: string) => void;
   onInvestigate: (path: string) => void;
+  onAskAi: (app: string) => void;
 }) {
   const apps = useMemo(() => {
     const byApp = new Map<string, { app: string; exePath: string | null; worst: Severity; findings: Map<string, string>; hosts: Set<string>; lastSeen: number }>();
@@ -368,6 +399,9 @@ function SuspiciousApps({
               <td className="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
                 <button className="link link-primary" onClick={() => onShow(a.app)}>
                   Show
+                </button>
+                <button className="link link-primary" onClick={() => onAskAi(a.app)} title="Ask the AI whether this app's flags are a real threat">
+                  Ask AI
                 </button>
                 {a.exePath && (
                   <button className="link link-primary" onClick={() => onInvestigate(a.exePath!)}>
