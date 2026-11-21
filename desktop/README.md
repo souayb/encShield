@@ -3,6 +3,11 @@
 Cross-platform (Windows, macOS, Linux) system analyzer with a cleaner and a security checkup, built on Tauri
 (Rust core + React frontend).
 
+[![Desktop Analyser promo video — click to play (33 s)](docs/media/desktop-analyser-promo.jpg)](docs/media/desktop-analyser-promo.mp4)
+
+*Promo video (33 s): live System Monitor, hidden-process detection, AI review of flagged network traffic, camera and mic usage.
+Screens use the app's built-in demo data.*
+
 ## Platform support
 
 The app builds and runs on all three. Every tab, including the Advanced section, works on Windows and macOS; on
