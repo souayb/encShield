@@ -151,8 +151,37 @@ gh variable set CI_RUNNERS --body '{"windows": ["self-hosted", "Windows"], "linu
 gh variable delete CI_RUNNERS   # back to GitHub's runners
 ```
 
+### Fallback when GitHub's runners don't start
+
+`CI_RUNNERS` moves a platform to your runner for good. `SELF_HOSTED_FALLBACK` keeps GitHub's runners first and uses yours only
+when GitHub refuses to start a job (spending limit reached, billing problem, outage). After the GitHub-hosted builds, a small
+planner job on your runner asks the API which platforms never got a runner (a job GitHub refused finishes as failed with no
+runner and no steps) and rebuilds just those on your machines. A build that ran and failed is a real failure and isn't
+retried. The fallback jobs are named `<platform> (self-hosted)`.
+
+```sh
+# One Linux runner as the fallback for Linux and Windows (and as the planner):
+gh variable set SELF_HOSTED_FALLBACK --body '{"plan": ["self-hosted", "Linux"], "linux": ["self-hosted", "Linux"], "windows": ["self-hosted", "Linux"]}'
+# ...and a Mac for macOS, if you have one:
+gh variable set SELF_HOSTED_FALLBACK --body '{"plan": ["self-hosted", "Linux"], "linux": ["self-hosted", "Linux"], "windows": ["self-hosted", "Linux"], "macos": ["self-hosted", "macOS"]}'
+gh variable delete SELF_HOSTED_FALLBACK   # turn the fallback off
+```
+
+**Windows on a Linux runner** is cross-compiled the way Tauri documents it: `cargo-xwin` with the
+`x86_64-pc-windows-msvc` target, plus `nsis`, `lld`, `llvm` and `clang` (installed by the workflow with `sudo apt-get`).
+It produces the NSIS installer (`-setup.exe`) only: the `.msi` needs WiX, which runs only on Windows. Clippy runs against
+the Windows target so the Windows-only code is still checked. Tauri describes this route as working "with caveats" and
+less tested than building on Windows. **macOS can only be built on a Mac**; asking a non-Mac runner for it fails with a
+clear message.
+
+Keys are `windows`, `macos`, `linux` and `plan` (the runner that runs the planner; any self-hosted runner works, default
+label `self-hosted`). A platform without a key isn't rebuilt; the run summary says so. While the variable is set but no
+matching runner is online, the planner waits in the queue (GitHub cancels it after 24 hours). The GitHub-hosted jobs that
+didn't start still show as failed in the checks; the `(self-hosted)` jobs next to them carry the result.
+
 A runner needs Git Bash (Windows), Node 22 and `rustup`; a Linux one also needs passwordless `sudo apt-get` for the WebKit
-packages. A PC whose Defender attack-surface rules block unsigned executables (as on the main development PC) can't compile Rust,
+packages. A macOS runner needs the Xcode Command Line Tools (`xcode-select --install`); the universal build installs both Rust
+targets itself. A PC whose Defender attack-surface rules block unsigned executables (as on the main development PC) can't compile Rust,
 so it can't be the Windows runner.
 
 ## Local dev (Windows)
