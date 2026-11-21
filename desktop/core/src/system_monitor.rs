@@ -40,11 +40,12 @@ pub struct SystemSnapshot {
     pub used_swap_bytes: u64,
     pub disks: Vec<DiskSnapshot>,
     pub process_count: usize,
-    /// Top processes by memory usage, capped to keep the payload small.
+    /// Every process (heaviest memory users first), capped only on extreme machines.
     pub top_processes: Vec<ProcessSnapshot>,
 }
 
-const TOP_PROCESS_COUNT: usize = 100;
+/// Safety cap only: the page sorts and filters the whole list itself, so normally every process is sent.
+const TOP_PROCESS_COUNT: usize = 5000;
 
 /// Long-lived sampler. CPU usage is a delta between two refreshes, so keeping
 /// one `System` alive across polls gives accurate numbers on every call

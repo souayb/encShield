@@ -123,7 +123,7 @@ async function systemSnapshot(): Promise<SystemSnapshot> {
     usedSwapBytes: raw.swapUsedMb * 1024 * 1024,
     disks: list(raw.disks),
     processCount: processes.length,
-    topProcesses: processes.slice(0, 100),
+    topProcesses: processes.slice(0, 5000),
   };
 }
 

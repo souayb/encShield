@@ -17,14 +17,21 @@ interface Sample {
   cores: number[];
 }
 
-type SortKey = "memory" | "cpu" | "name";
+type SortKey = "memory" | "cpu" | "name" | "pid";
+type SortDir = "asc" | "desc";
+/** Rows drawn until "Show all": the list refreshes every 2 s, and a thousand rows each time is slow. */
+const ROW_LIMIT = 100;
+/** First click on a column: biggest first for numbers, A→Z / lowest PID first otherwise. */
+const DEFAULT_DIR: Record<SortKey, SortDir> = { memory: "desc", cpu: "desc", name: "asc", pid: "asc" };
 
 export default function SystemMonitor({ active }: { active: boolean }) {
   const [snapshot, setSnapshot] = useState<SystemSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
-  const [sortKey, setSortKey] = useState<SortKey>("memory");
+  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: "memory", dir: "desc" });
+  const [showAll, setShowAll] = useState(false);
+  const onSort = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: DEFAULT_DIR[key] }));
   const [investigating, setInvestigating] = useState<string | null>(null);
   // shortcut: history only grows while this tab is on screen; sample in the background if gaps bother anyone.
   const [history, setHistory] = useState<Sample[]>([]);
@@ -61,13 +68,17 @@ export default function SystemMonitor({ active }: { active: boolean }) {
   const processes = useMemo(() => {
     if (!snapshot) return [];
     const list = snapshot.topProcesses.filter((p) => matchesSearch(filter, p.name, p.pid, p.exePath));
+    // Ascending comparisons; PID breaks ties so equal rows don't swap places on every refresh.
     const compare: Record<SortKey, (a: ProcessSnapshot, b: ProcessSnapshot) => number> = {
-      memory: (a, b) => b.memoryBytes - a.memoryBytes,
-      cpu: (a, b) => b.cpuUsagePercent - a.cpuUsagePercent,
-      name: (a, b) => a.name.localeCompare(b.name),
+      memory: (a, b) => a.memoryBytes - b.memoryBytes,
+      cpu: (a, b) => a.cpuUsagePercent - b.cpuUsagePercent,
+      name: (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }),
+      pid: (a, b) => a.pid - b.pid,
     };
-    return list.sort(compare[sortKey]);
-  }, [snapshot, filter, sortKey]);
+    const sign = sort.dir === "asc" ? 1 : -1;
+    return list.sort((a, b) => sign * compare[sort.key](a, b) || a.pid - b.pid);
+  }, [snapshot, filter, sort]);
+  const shown = showAll ? processes : processes.slice(0, ROW_LIMIT);
 
   async function handleKill(p: ProcessSnapshot) {
     const ok = await confirmAction(
@@ -207,15 +218,15 @@ export default function SystemMonitor({ active }: { active: boolean }) {
         <table className="table table-sm">
           <thead>
             <tr>
-              <SortHeader label="Name" k="name" current={sortKey} onSort={setSortKey} />
-              <th>PID</th>
-              <SortHeader label="CPU" k="cpu" current={sortKey} onSort={setSortKey} />
-              <SortHeader label="Memory" k="memory" current={sortKey} onSort={setSortKey} />
+              <SortHeader label="Name" k="name" sort={sort} onSort={onSort} />
+              <SortHeader label="PID" k="pid" sort={sort} onSort={onSort} />
+              <SortHeader label="CPU" k="cpu" sort={sort} onSort={onSort} />
+              <SortHeader label="Memory" k="memory" sort={sort} onSort={onSort} />
               <th></th>
             </tr>
           </thead>
           <tbody>
-            {processes.map((p) => (
+            {shown.map((p) => (
               <tr key={p.pid}>
                 <td title={p.exePath ?? undefined}>{p.name}</td>
                 <td className="text-base-content/60">{p.pid}</td>
@@ -240,8 +251,20 @@ export default function SystemMonitor({ active }: { active: boolean }) {
           </tbody>
         </table>
         )}
+        {processes.length > ROW_LIMIT && (
+          <div className="flex flex-wrap items-center gap-3 text-xs text-base-content/60">
+            <span>
+              {showAll ? `All ${processes.length} processes.` : `First ${ROW_LIMIT} of ${processes.length} processes, in the order chosen above.`}
+            </span>
+            <button className="link link-primary" onClick={() => setShowAll((v) => !v)}>
+              {showAll ? `Show the first ${ROW_LIMIT}` : `Show all ${processes.length}`}
+            </button>
+          </div>
+        )}
         {snapshot.processCount > snapshot.topProcesses.length && (
-          <p className="text-base-content/60 text-xs">Showing the {snapshot.topProcesses.length} processes using the most memory.</p>
+          <p className="text-base-content/60 text-xs">
+            {snapshot.processCount - snapshot.topProcesses.length} more processes aren't listed (only the {snapshot.topProcesses.length} using the most memory are read).
+          </p>
         )}
       </section>
       {investigating && <InvestigatePanel path={investigating} onClose={() => setInvestigating(null)} />}
@@ -249,11 +272,21 @@ export default function SystemMonitor({ active }: { active: boolean }) {
   );
 }
 
-function SortHeader({ label, k, current, onSort }: { label: string; k: SortKey; current: SortKey; onSort: (k: SortKey) => void }) {
+function SortHeader({ label, k, sort, onSort }: { label: string; k: SortKey; sort: { key: SortKey; dir: SortDir }; onSort: (k: SortKey) => void }) {
+  const active = sort.key === k;
   return (
-    <th className="cursor-pointer select-none" onClick={() => onSort(k)}>
-      {label}
-      {current === k ? " ▾" : ""}
+    <th aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+      <button
+        type="button"
+        className={`inline-flex items-center gap-1 cursor-pointer select-none hover:text-base-content ${active ? "text-base-content" : ""}`}
+        onClick={() => onSort(k)}
+        title={`Sort by ${label.toLowerCase()}${active ? ` (click to reverse)` : ""}`}
+      >
+        {label}
+        <span className={active ? "" : "opacity-30"} aria-hidden>
+          {active ? (sort.dir === "asc" ? "▲" : "▼") : "↕"}
+        </span>
+      </button>
     </th>
   );
 }
