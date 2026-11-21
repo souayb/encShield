@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { confirmAction, faceLock, FaceLockEvent, FaceLockQuality, FaceLockStatus, faceLockUpdate, pickFile, pickFolder } from "../lib/tauri";
+import { confirmAction, faceLock, FaceLockEvent, FaceLockQuality, FaceLockStatus, faceLockUpdate, openPrivacyPane, pickFile, pickFolder } from "../lib/tauri";
 import { errorMessage, hostOs } from "../lib/format";
 
 const MAC = hostOs === "macos";
@@ -247,7 +247,16 @@ export default function FaceLock({ active }: { active: boolean }) {
       {header}
       {busy && <div className="alert alert-info alert-soft">{busy}</div>}
       {note && <div className="alert alert-info alert-soft">{note}</div>}
-      {error && <div className="alert alert-error alert-soft">{error}</div>}
+      {error && (
+        <div role="alert" className="alert alert-error alert-soft alert-vertical items-start gap-2 sm:alert-horizontal">
+          <span>{error}</span>
+          {MAC && /Privacy & Security > Camera/.test(error) && (
+            <button className="btn btn-sm btn-error" onClick={() => openPrivacyPane("camera").catch(() => undefined)}>
+              Open Camera settings
+            </button>
+          )}
+        </div>
+      )}
       {status.version < NEEDS_VERSION && !busy && (
         <div className="alert alert-error alert-soft">
           The FaceLock in this folder is older than this page, so some buttons (cameras, rename) won't work.{" "}
@@ -256,7 +265,52 @@ export default function FaceLock({ active }: { active: boolean }) {
           </button>
         </div>
       )}
-      {nobody && !busy && <div className="alert alert-info alert-soft">Nobody is enrolled yet. Add yourself under Allowed people, then press Start.</div>}
+      {!status.running && (
+        <section className="card card-border bg-base-100 p-4 gap-4">
+          <h2>Set up FaceLock</h2>
+          <ul className="steps steps-vertical lg:steps-horizontal w-full">
+            <li className="step step-primary">Installed</li>
+            <li className={`step ${nobody ? "" : "step-primary"}`}>Add yourself</li>
+            <li className="step">Start</li>
+          </ul>
+          {nobody ? (
+            <div className="flex flex-col gap-2">
+              <p className="text-sm">
+                Add yourself first: a camera window opens and FaceLock takes about 25 pictures while you slowly turn your head a little.
+                {MAC && " The first time, macOS asks whether this app may use the camera: allow it."}
+              </p>
+              <div className="join w-full max-w-md">
+                <input
+                  type="text"
+                  className="input input-sm join-item grow"
+                  value={newPerson}
+                  onChange={(e) => setNewPerson(e.target.value)}
+                  placeholder="Your name"
+                  aria-label="Your name"
+                  maxLength={40}
+                />
+                <button
+                  className="btn btn-primary btn-sm join-item"
+                  disabled={!!busy || !newPerson.trim()}
+                  onClick={() => enroll(newPerson.trim(), false).then(() => setNewPerson(""))}
+                >
+                  Add me (opens the camera)
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-sm">
+                {status.people.length} allowed {status.people.length === 1 ? "person" : "people"}. Start FaceLock: it runs in the background from now on and at every sign-in.
+                {MAC && " macOS may ask whether Python may use the camera: allow it, because the background monitor runs as Python."}
+              </p>
+              <button className="btn btn-primary btn-sm" onClick={start} disabled={!!busy}>
+                Start FaceLock
+              </button>
+            </div>
+          )}
+        </section>
+      )}
 
       <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
         <div className={`stat ${status.locks.false_week > 0 ? "bg-error/10" : ""}`}>

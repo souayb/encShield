@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRecorder } from "../lib/recorder";
 import {
   AiFinding,
   AiSettings,
+  addReport,
   analyseTraffic,
   buildTrafficSnapshot,
   listOpenAiModels,
@@ -11,12 +12,13 @@ import {
   PROVIDER_DEFAULTS,
   credentialKind,
   describeError,
+  isConfigured,
   loadReports,
   loadSettings,
   MODELS,
+  REPORTS_EVENT,
   SavedReport,
   SUBSCRIPTION_HINT,
-  saveReports,
   saveSettings,
   testConnection,
   WindowId,
@@ -82,7 +84,13 @@ export default function AiAnalyst({ active }: { active: boolean }) {
   const [investigating, setInvestigating] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
 
-  const configured = settings.provider === "api" ? settings.secret.trim() !== "" : settings.provider === "openai" ? settings.model.trim() !== "" : true;
+  const configured = isConfigured(settings);
+  // Reports run from the Network page show up here too.
+  useEffect(() => {
+    const reload = () => setReports(loadReports());
+    window.addEventListener(REPORTS_EVENT, reload);
+    return () => window.removeEventListener(REPORTS_EVENT, reload);
+  }, []);
   const [openAiModels, setOpenAiModels] = useState<string[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
@@ -142,10 +150,8 @@ export default function AiAnalyst({ active }: { active: boolean }) {
     setError(null);
     abort.current = new AbortController();
     try {
-      const saved = await analyseTraffic(settings, snapshot, windowId, abort.current.signal);
-      const next = [saved, ...reports].slice(0, 10);
-      setReports(next);
-      saveReports(next);
+      const saved = await analyseTraffic(settings, snapshot, { window: windowId, focus: "all" }, abort.current.signal);
+      setReports(addReport(saved));
       setOpenId(saved.id);
     } catch (e) {
       setError(describeError(e, settings.secret));
@@ -332,7 +338,7 @@ export default function AiAnalyst({ active }: { active: boolean }) {
                     <span className={`badge badge-sm badge-soft ${RISK_BADGE[r.report.overall_risk]}`}>{r.report.overall_risk}</span>
                   </td>
                   <td className="text-base-content/60 text-xs">
-                    {r.report.findings.length} finding{r.report.findings.length === 1 ? "" : "s"} · {WINDOWS.find((w) => w.id === r.window)?.label} · {r.model}
+                    {r.report.findings.length} finding{r.report.findings.length === 1 ? "" : "s"} · {r.label ?? WINDOWS.find((w) => w.id === r.window)?.label} · {r.model}
                   </td>
                   <td className="flex flex-wrap items-center justify-end gap-1">
                     <button className="link link-primary" onClick={() => setOpenId(r.id)}>
@@ -350,7 +356,7 @@ export default function AiAnalyst({ active }: { active: boolean }) {
   );
 }
 
-function ReportView({ saved, exeByApp, onInvestigate }: { saved: SavedReport; exeByApp: Map<string, string>; onInvestigate: (path: string) => void }) {
+export function ReportView({ saved, exeByApp, onInvestigate }: { saved: SavedReport; exeByApp: Map<string, string>; onInvestigate: (path: string) => void }) {
   const { report } = saved;
   const findings = [...report.findings].sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity));
   return (
@@ -360,6 +366,7 @@ function ReportView({ saved, exeByApp, onInvestigate }: { saved: SavedReport; ex
           Report <span className={`badge badge-sm badge-soft ${RISK_BADGE[report.overall_risk]}`}>Overall risk: {report.overall_risk}</span>
         </h2>
         <span className="text-base-content/60 text-xs">
+          {saved.label ? `${saved.label} · ` : ""}
           {new Date(saved.at).toLocaleString()} · {saved.servedBy ? `${saved.servedBy} (fallback for ${saved.model})` : saved.model} ·{" "}
           {saved.inputTokens.toLocaleString()} in / {saved.outputTokens.toLocaleString()} out tokens
         </span>

@@ -9,7 +9,9 @@
 //! rights; anything that can't be read is reported as unknown, not guessed.
 
 pub mod advanced;
+pub mod hw_sensors;
 pub mod network;
+pub mod sensors;
 pub mod provenance;
 pub mod security;
 pub mod startup;

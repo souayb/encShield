@@ -49,8 +49,8 @@ export function buildTrafficSnapshot(state: TrafficSource, windowId: WindowId, n
   return buildTrafficSnapshotSince(state, now - WINDOWS.find((w) => w.id === windowId)!.ms, now);
 }
 
-export function buildTrafficSnapshotSince(state: TrafficSource, since: number, now = Date.now()) {
-  const flows = [...state.flows.values()].filter((f) => f.lastSeen >= since);
+export function buildTrafficSnapshotSince(state: TrafficSource, since: number, now = Date.now(), only?: Set<string>) {
+  const flows = [...state.flows.values()].filter((f) => f.lastSeen >= since && (!only || only.has(f.app)));
   const rank = (f: (typeof flows)[number]) => {
     const s = maxSeverity(f.flags.values());
     return s === "high" ? 3 : s === "medium" ? 2 : s === "info" ? 1 : 0;
@@ -86,18 +86,39 @@ export function buildTrafficSnapshotSince(state: TrafficSource, since: number, n
       window: `${iso(since)} to ${iso(now)}`,
       recording_started: iso(state.historyStart),
       dns_names_readable: (state.latest?.dnsNamesKnown ?? 0) > 0,
+      ...(only ? { focus: "Only the apps the local rules flagged are included, with all their connections in the window." } : {}),
       connections_in_window: flows.length,
       connections_included: kept.length,
     },
     apps: [...apps.values()],
     alerts: state.alerts
-      .filter((a) => a.at >= since)
+      .filter((a) => a.at >= since && (!only || only.has(a.app)))
       .slice(0, 50)
       .map((a) => ({ time: iso(a.at), app: a.app, destination: a.host, finding: a.code, severity: a.severity, detail: a.message })),
     listening_on_all_interfaces: (state.latest?.listeners ?? [])
-      .filter((l) => l.allInterfaces)
+      .filter((l) => l.allInterfaces && (!only || only.has(l.processName)))
       .slice(0, 60)
       .map((l) => ({ app: l.processName, protocol: l.protocol, port: l.port, service: l.service })),
   };
 }
 
+
+/** Apps with a medium/high finding (watchlist hits included) seen since `since`. */
+export function flaggedApps(flows: Map<string, FlowEntry>, since: number): Set<string> {
+  const apps = new Set<string>();
+  for (const f of flows.values()) {
+    if (f.lastSeen < since) continue;
+    if ([...f.flags.values()].some((x) => x.severity !== "info")) apps.add(f.app);
+  }
+  return apps;
+}
+
+/**
+ * Just the flagged traffic: every connection of the apps the local rules flagged (so the model sees
+ * how each one behaves overall), their alerts and their open ports. `app` narrows it to one app.
+ */
+export function buildSuspiciousSnapshot(state: TrafficSource, since: number, app?: string, now = Date.now()) {
+  const flagged = flaggedApps(state.flows, since);
+  const only = app ? new Set(flagged.has(app) ? [app] : []) : flagged;
+  return buildTrafficSnapshotSince(state, since, now, only);
+}

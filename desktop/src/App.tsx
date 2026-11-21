@@ -2,7 +2,9 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import SystemMonitor from "./components/SystemMonitor";
 import SecurityCenter from "./components/SecurityCenter";
 import NetworkMonitor from "./components/NetworkMonitor";
+import ProcessAudit from "./components/ProcessAudit";
 import Privacy from "./components/Privacy";
+import CameraMic from "./components/CameraMic";
 import DiskAnalyzer from "./components/DiskAnalyzer";
 import Cleaner from "./components/Cleaner";
 import StartupApps from "./components/StartupApps";
@@ -20,13 +22,15 @@ import { DataSource, dataSource, setBrowserDataSource } from "./lib/tauri";
 import { NetAlert, startRecorder, useRecorder } from "./lib/recorder";
 import { sevAlert } from "./lib/ui";
 
-type Tab = "monitor" | "security" | "network" | "privacy" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai";
+type Tab = "monitor" | "security" | "processes" | "network" | "privacy" | "sensors" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai";
 
 const TABS: { id: Tab; label: string; icon: string; advanced?: boolean }[] = [
   { id: "monitor", label: "System Monitor", icon: "◔" },
   { id: "security", label: "Security", icon: "⛨" },
+  { id: "processes", label: "Processes", icon: "⌬" },
   { id: "network", label: "Network", icon: "⇄" },
   { id: "privacy", label: "Privacy", icon: "◐" },
+  { id: "sensors", label: "Camera & Mic", icon: "◎" },
   { id: "disk", label: "Disk Analyzer", icon: "▤" },
   { id: "cleaner", label: "Cleaner", icon: "✧" },
   { id: "startup", label: "Startup Apps", icon: "⏻" },
@@ -77,8 +81,10 @@ export default function App() {
             <section key={t.id} hidden={t.id !== tab} className="mx-auto max-w-7xl">
               {t.id === "monitor" && <SystemMonitor active={tab === "monitor"} />}
               {t.id === "security" && <SecurityCenter />}
-              {t.id === "network" && <NetworkMonitor active={tab === "network"} />}
+              {t.id === "processes" && <ProcessAudit active={tab === "processes"} />}
+              {t.id === "network" && <NetworkMonitor active={tab === "network"} onOpenAi={() => open("ai")} />}
               {t.id === "privacy" && <Privacy active={tab === "privacy"} />}
+              {t.id === "sensors" && <CameraMic active={tab === "sensors"} />}
               {t.id === "disk" && <DiskAnalyzer />}
               {t.id === "cleaner" && <Cleaner />}
               {t.id === "startup" && <StartupApps />}
