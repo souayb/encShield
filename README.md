@@ -7,6 +7,8 @@ phone/    Phone Connected — mobile security & device health app (React Native 
 desktop/  Desktop Analyser — Windows/macOS/Linux system + disk analyzer with a cleaner (Tauri + Rust + React)
 ```
 
+[![Desktop Analyser promo video](desktop/docs/media/desktop-analyser-promo.jpg)](desktop/docs/media/desktop-analyser-promo.mp4)
+
 ## Builds
 
 Every push builds installable apps in GitHub Actions (download them from the run's **Artifacts**):
