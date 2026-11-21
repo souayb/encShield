@@ -428,6 +428,19 @@ def open_camera(index, attempts=3):
     return cap
 
 
+def camera_error(index, kind="open"):
+    """What to tell the user when a camera can't be used. On macOS the usual cause is the camera
+    permission of the app that started FaceLock, which macOS denies silently."""
+    problem = f"Can't open camera {index}." if kind == "open" else f"Camera {index} gives no picture."
+    if IS_MAC:
+        return (f"{problem} macOS may not have allowed the app that started FaceLock to use the camera: turn it on in "
+                "System Settings > Privacy & Security > Camera (Desktop Analyser, or for the browser preview the terminal or "
+                "editor running it), then try again. Another app may also be using the camera, or pick another camera in Settings.")
+    if kind == "open":
+        return f"{problem} Check that no other app is using it, or pick another camera in Settings."
+    return f"{problem} Another app may be using it, or pick another camera in Settings."
+
+
 def grab(cap):
     ok, frame = cap.read()
     return frame if ok and frame is not None else None
@@ -700,7 +713,7 @@ def cmd_enroll(cfg, args):
     try:
         cap = open_camera(args.camera)
         if cap is None:
-            fail(f"Cannot open camera {args.camera}")
+            fail(camera_error(args.camera))
         crops, target = [], 25
         print(f"{name}: look at the camera. Slowly turn your head a little left/right/up/down. Press Q to abort.", file=sys.stderr)
         last, last_frame = 0, time.time()
@@ -709,7 +722,7 @@ def cmd_enroll(cfg, args):
             if frame is None:
                 if time.time() - last_frame > 5:
                     cap.release()
-                    fail("The camera gives no picture. Another app may be using it, or pick another camera in Settings.")
+                    fail(camera_error(args.camera, "picture"))
                 continue
             last_frame = time.time()
             faces = eng.faces(frame)
@@ -753,7 +766,7 @@ def cmd_test(cfg, args):
     eng, owner = FaceEngine(cfg), load_allowed(cfg)
     cap = open_camera(args.camera)
     if cap is None:
-        sys.exit(f"Cannot open camera {args.camera}")
+        sys.exit(camera_error(args.camera))
     print("Preview only - nothing will be locked. Press Q to quit.")
     track, track_time = None, 0.0
     while True:
