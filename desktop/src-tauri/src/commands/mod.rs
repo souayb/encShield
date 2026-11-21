@@ -5,6 +5,7 @@ pub mod disk_analyzer;
 pub mod facelock;
 pub mod network;
 pub mod privacy;
+pub mod processes;
 pub mod security;
 pub mod sensors;
 pub mod startup;

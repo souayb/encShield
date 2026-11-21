@@ -17,6 +17,7 @@ pub fn run() {
             commands::privacy::get_privacy_info,
             commands::privacy::run_privacy_capture,
             commands::sensors::get_sensor_report,
+            commands::processes::audit_processes,
             commands::sensors::reset_sensor_access,
             commands::sensors::open_privacy_pane,
             commands::cleaner::scan_cleaner_candidates,

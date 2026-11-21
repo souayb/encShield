@@ -447,7 +447,8 @@ export async function handle(command: string, args: Args): Promise<unknown> {
   if (READ_ONLY_COMMANDS.has(command)) throw new Error(READ_ONLY_MESSAGE);
   // macOS / Linux: no PowerShell, so the probes go to the Rust core the desktop
   // app runs. The AI and FaceLock handlers are plain Node and work everywhere.
-  if (process.platform !== "win32" && !PORTABLE_COMMANDS.has(command)) return rustCall(command, args);
+  // The process audit is Rust on every platform (Win32 APIs on Windows), not a PowerShell probe.
+  if (command === "audit_processes" || (process.platform !== "win32" && !PORTABLE_COMMANDS.has(command))) return rustCall(command, args);
   const handler = HANDLERS[command];
   if (!handler) throw new Error(`Unknown command ${command}`);
   const key = `${command}:${JSON.stringify(args)}`;

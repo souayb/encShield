@@ -45,6 +45,7 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
         "get_privacy_info" => to_json(privacy::info()),
         "investigate_program" => threat::investigate(&text("path")).and_then(to_json),
         "list_quarantine" => threat::list_quarantine().and_then(to_json),
+        "audit_processes" => to_json(desktop_core::processes::audit()),
         "get_sensor_report" => {
             let hours = args.get("hours").and_then(Value::as_u64).unwrap_or(24) as u32;
             to_json(state.sensors.lock().unwrap_or_else(|p| p.into_inner()).report(hours))

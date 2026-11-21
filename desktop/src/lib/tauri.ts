@@ -661,6 +661,55 @@ export interface SensorReport {
   error: string | null;
 }
 
+// ---------- Process audit: hidden processes and abnormal behaviour (core/src/processes.rs) ----------
+
+export interface ProcessView {
+  name: string;
+  detail: string;
+  count: number;
+}
+
+export interface HiddenProcess {
+  pid: number;
+  name: string | null;
+  exePath: string | null;
+  seenBy: string[];
+  missingFrom: string[];
+  severity: Severity;
+  message: string;
+}
+
+export interface ProcessFinding {
+  pid: number;
+  parentPid: number | null;
+  name: string;
+  exePath: string | null;
+  parentName: string | null;
+  commandLine: string;
+  userId: number | null;
+  cpuPercent: number;
+  startedMs: number;
+  signature: { status: string; signer: string | null } | null;
+  severity: Severity;
+  flags: NetFlag[];
+}
+
+export interface ProcessAudit {
+  supported: boolean;
+  scannedAtMs: number;
+  durationMs: number;
+  processCount: number;
+  views: ProcessView[];
+  hidden: HiddenProcess[];
+  findings: ProcessFinding[];
+  systemFlags: NetFlag[];
+  error: string | null;
+}
+
+export function auditProcesses(): Promise<ProcessAudit> {
+  return call("audit_processes");
+}
+
 export function getSensorReport(hours: number): Promise<SensorReport> {
   return call("get_sensor_report", { hours });
 }
