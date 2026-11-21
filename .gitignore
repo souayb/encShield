@@ -25,3 +25,10 @@ src-tauri/target/
 .idea/
 *.log
 .DS_Store
+
+# Agent tool state (claude-flow / ruflo), at any depth
+.claude-flow/
+.swarm/
+ruvector.db
+agentdb.rvf
+agentdb.rvf.lock

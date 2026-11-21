@@ -13,10 +13,10 @@ const LEVEL_LABEL: Record<PrivacyFinding["level"], string> = {
 };
 
 const LEVEL_BADGE: Record<PrivacyFinding["level"], string> = {
-  high: "sev-high",
-  medium: "sev-medium",
-  info: "sev-info",
-  good: "pass",
+  high: "badge-error",
+  medium: "badge-warning",
+  info: "badge-info",
+  good: "badge-success",
 };
 
 export default function Privacy({ active }: { active: boolean }) {
@@ -56,21 +56,21 @@ export default function Privacy({ active }: { active: boolean }) {
   const supported = info?.supported ?? true;
 
   return (
-    <div className="panel">
-      <header className="view-header">
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1>Privacy</h1>
-          <p className="muted">What your internet provider can see about you, even when sites use HTTPS.</p>
+          <p className="text-base-content/60">What your internet provider can see about you, even when sites use HTTPS.</p>
         </div>
       </header>
 
-      <section className="card">
-        <div className="card-header wrap">
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>Record your connection</h2>
-          <div className="filter-row">
-            <label className="check">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="label cursor-pointer gap-2 text-sm text-base-content">
               Length
-              <select value={seconds} disabled={running} onChange={(e) => setSeconds(Number(e.target.value))}>
+              <select className="select select-sm w-auto" value={seconds} disabled={running} onChange={(e) => setSeconds(Number(e.target.value))}>
                 {DURATIONS.map((d) => (
                   <option key={d} value={d}>
                     {d} seconds
@@ -78,31 +78,34 @@ export default function Privacy({ active }: { active: boolean }) {
                 ))}
               </select>
             </label>
-            <button className="primary" disabled={running || !supported} onClick={start}>
+            <button className="btn btn-primary btn-sm" disabled={running || !supported} onClick={start}>
               {running ? "Recording…" : report ? "Record again" : "Start recording"}
             </button>
           </div>
         </div>
-        <p className="muted">
+        <p className="text-base-content/60">
           Browse normally while it records. It looks only at what travels outside your connection: DNS lookups, the server name at the start of HTTPS
           connections, and how much data goes where. {info?.note}
         </p>
-        <p className="muted small">
-          The recording is analysed on this PC and deleted straight away. Only a summary is kept in memory, and it is never sent anywhere. It contains
+        <p className="text-base-content/60 text-xs">
+          The recording is analysed on this computer and deleted straight away. Only a summary is kept in memory, and it is never sent anywhere. It contains
           your browsing history, so treat the screen like one.
         </p>
         {running && (
-          <div className="meter-row">
-            <span className="meter-label">
+          <div className="flex items-center gap-3 text-xs">
+            <span className="flex items-center gap-2 whitespace-nowrap">
+              <span className="loading loading-spinner loading-xs" />
               {elapsed < seconds ? `Recording… ${Math.min(elapsed, seconds)}/${seconds}s` : "Analysing…"}
             </span>
-            <div className="meter">
-              <div className="meter-fill" style={{ width: `${Math.min(100, (elapsed / seconds) * 100)}%` }} />
-            </div>
+            {elapsed < seconds ? (
+              <progress className="progress progress-primary" value={Math.min(100, (elapsed / seconds) * 100)} max={100} />
+            ) : (
+              <progress className="progress progress-primary" />
+            )}
           </div>
         )}
-        {!supported && <div className="error">{info?.note}</div>}
-        {error && <div className="error">{error}</div>}
+        {!supported && <div className="alert alert-error alert-soft">{info?.note}</div>}
+        {error && <div className="alert alert-error alert-soft">{error}</div>}
       </section>
 
       {report && <Results report={report} />}
@@ -115,60 +118,66 @@ function Results({ report }: { report: PrivacyReport }) {
   const maxBytes = Math.max(1, ...report.destinations.map((d) => d.bytes));
   return (
     <>
-      <div className="stat-grid four">
-        <div className={`stat card ${report.plaintextDnsQueries ? "stat-alert" : ""}`}>
-          <span className="stat-label">Unencrypted DNS</span>
-          <span className="stat-value">{report.plaintextDnsQueries}</span>
-          <span className="muted small">lookups anyone on the path can read</span>
+      <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
+        <div className={`stat ${report.plaintextDnsQueries ? "bg-error/10" : ""}`}>
+          <span className="stat-title">Unencrypted DNS</span>
+          <span className="stat-value text-2xl">{report.plaintextDnsQueries}</span>
+          <span className="stat-desc">lookups anyone on the path can read</span>
         </div>
-        <div className="stat card">
-          <span className="stat-label">Domains exposed</span>
-          <span className="stat-value">{report.visibleDomains}</span>
-          <span className="muted small">from DNS and TLS names</span>
+        <div className="stat">
+          <span className="stat-title">Domains exposed</span>
+          <span className="stat-value text-2xl">{report.visibleDomains}</span>
+          <span className="stat-desc">from DNS and TLS names</span>
         </div>
-        <div className="stat card">
-          <span className="stat-label">Data seen</span>
-          <span className="stat-value">{formatBytes(report.totalBytes)}</span>
-          <span className="muted small">{report.totalPackets.toLocaleString()} packets in {report.durationSecs}s</span>
+        <div className="stat">
+          <span className="stat-title">Data seen</span>
+          <span className="stat-value text-2xl">{formatBytes(report.totalBytes)}</span>
+          <span className="stat-desc">{report.totalPackets.toLocaleString()} packets in {report.durationSecs}s</span>
         </div>
-        <div className="stat card">
-          <span className="stat-label">QUIC packets</span>
-          <span className="stat-value">{report.quicPackets.toLocaleString()}</span>
-          <span className="muted small">names not decoded</span>
+        <div className="stat">
+          <span className="stat-title">QUIC packets</span>
+          <span className="stat-value text-2xl">{report.quicPackets.toLocaleString()}</span>
+          <span className="stat-desc">names not decoded</span>
         </div>
       </div>
 
-      <section className="card">
-        <div className="card-header">
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>What this means</h2>
-          <span className="muted small">
+          <span className="text-base-content/60 text-xs">
             {report.tool}
             {report.interface ? ` on ${report.interface}` : ""} · {new Date(report.capturedAtMs).toLocaleTimeString()}
           </span>
         </div>
-        <div className="check-list">
+        <ul className="list -mx-4 -mb-4">
           {report.findings.map((f, i) => (
-            <div className="check-item" key={i}>
-              <span className={`badge ${LEVEL_BADGE[f.level]}`}>{LEVEL_LABEL[f.level]}</span>
-              <div className="check-body">
-                <div className="check-title">{f.title}</div>
-                <div className="muted small">{f.detail}</div>
-                {f.remediation && <div className="small">How to fix: {f.remediation}</div>}
+            <li className="list-row items-start" key={i}>
+              <span className={`badge badge-sm badge-soft ${LEVEL_BADGE[f.level]} mt-0.5 shrink-0`}>{LEVEL_LABEL[f.level]}</span>
+              <div className="flex flex-col gap-1">
+                <div className="font-medium">{f.title}</div>
+                <div className="text-xs text-base-content/60">{f.detail}</div>
+                {f.remediation && (
+                  <div className="alert alert-soft mt-1 px-3 py-2 text-xs">
+                    <span>
+                      <strong>How to fix:</strong> {f.remediation}
+                    </span>
+                  </div>
+                )}
               </div>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       </section>
 
-      <section className="card">
-        <div className="card-header">
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>Who answers your DNS lookups</h2>
         </div>
         {report.resolvers.length === 0 ? (
-          <p className="muted">No plaintext DNS lookups were seen.</p>
+          <p className="text-base-content/60">No plaintext DNS lookups were seen.</p>
         ) : (
-          <div className="table-scroll">
-            <table>
+          <div className="overflow-x-auto">
+            <table className="table table-sm">
               <thead>
                 <tr>
                   <th>Resolver</th>
@@ -179,7 +188,7 @@ function Results({ report }: { report: PrivacyReport }) {
               <tbody>
                 {report.resolvers.map((r) => (
                   <tr key={r.address}>
-                    <td className="mono">{r.address}</td>
+                    <td className="font-mono">{r.address}</td>
                     <td>{r.kind === "local" ? "Your router" : r.kind === "public" ? `${r.label} (public)` : "Likely your ISP"}</td>
                     <td>{r.queries}</td>
                   </tr>
@@ -190,28 +199,28 @@ function Results({ report }: { report: PrivacyReport }) {
         )}
       </section>
 
-      <div className="two-col">
-        <section className="card">
-          <div className="card-header">
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section className="card card-border bg-base-100 p-4 gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2>DNS lookups an observer can read</h2>
           </div>
           <NameTable rows={report.dnsQueries.map((d) => ({ name: d.name, count: d.count }))} empty="None seen." />
         </section>
-        <section className="card">
-          <div className="card-header">
+        <section className="card card-border bg-base-100 p-4 gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2>Site names in HTTPS handshakes</h2>
           </div>
           <NameTable rows={report.tlsNames.map((t) => ({ name: t.name, count: t.count, note: t.ech ? "ECH" : undefined }))} empty="None decoded." />
         </section>
       </div>
 
-      <section className="card">
-        <div className="card-header">
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>Where the data went</h2>
-          <span className="muted small">Only sizes and addresses are visible, not content.</span>
+          <span className="text-base-content/60 text-xs">Only sizes and addresses are visible, not content.</span>
         </div>
-        <div className="table-scroll">
-          <table>
+        <div className="overflow-x-auto">
+          <table className="table table-sm">
             <thead>
               <tr>
                 <th>Server</th>
@@ -222,14 +231,16 @@ function Results({ report }: { report: PrivacyReport }) {
             <tbody>
               {report.destinations.map((d) => (
                 <tr key={d.address}>
-                  <td className="ellipsis">
-                    {d.name ?? <span className="muted">unknown</span>}
-                    {d.quic && <span className="badge sev-info">QUIC</span>}
+                  <td className="truncate">
+                    {d.name ?? <span className="text-base-content/60">unknown</span>}
+                    {d.quic && <span className="badge badge-sm badge-soft badge-info">QUIC</span>}
                   </td>
-                  <td className="mono nowrap">{d.address}</td>
-                  <td className="volume-cell">
-                    <div className="volume-bar" style={{ width: `${(d.bytes / maxBytes) * 100}%` }} />
-                    <span className="small nowrap">{formatBytes(d.bytes)}</span>
+                  <td className="font-mono whitespace-nowrap">{d.address}</td>
+                  <td>
+                    <div className="flex min-w-32 items-center gap-2">
+                      <progress className="progress progress-primary h-1.5" value={(d.bytes / maxBytes) * 100} max={100} />
+                      <span className="text-xs whitespace-nowrap">{formatBytes(d.bytes)}</span>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -238,9 +249,9 @@ function Results({ report }: { report: PrivacyReport }) {
         </div>
       </section>
 
-      <section className="card">
+      <section className="card card-border bg-base-100 p-4 gap-3">
         <h2>What your ISP cannot see</h2>
-        <p className="muted">
+        <p className="text-base-content/60">
           The pages you open, URL paths, form contents and passwords: HTTPS encrypts all of it. They see which servers you talk to, when, and how much,
           not what was said.
         </p>
@@ -250,18 +261,18 @@ function Results({ report }: { report: PrivacyReport }) {
 }
 
 function NameTable({ rows, empty }: { rows: { name: string; count: number; note?: string }[]; empty: string }) {
-  if (rows.length === 0) return <p className="muted">{empty}</p>;
+  if (rows.length === 0) return <p className="text-base-content/60">{empty}</p>;
   return (
-    <div className="table-scroll short">
-      <table>
+    <div className="overflow-x-auto max-h-72 overflow-y-auto">
+      <table className="table table-sm">
         <tbody>
           {rows.map((r) => (
             <tr key={r.name}>
-              <td className="ellipsis">
+              <td className="truncate">
                 {r.name}
-                {r.note && <span className="badge pass">{r.note}</span>}
+                {r.note && <span className="badge badge-sm badge-soft badge-success">{r.note}</span>}
               </td>
-              <td className="muted nowrap">{r.count}×</td>
+              <td className="text-base-content/60 whitespace-nowrap">{r.count}×</td>
             </tr>
           ))}
         </tbody>

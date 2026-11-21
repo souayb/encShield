@@ -24,6 +24,7 @@ struct State {
     // Created on first use: priming the CPU sampler sleeps briefly.
     system: OnceLock<Mutex<SystemMonitor>>,
     network: Mutex<NetworkMonitor>,
+    sensors: Mutex<desktop_core::sensors::SensorMonitor>,
 }
 
 fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
@@ -44,6 +45,13 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
         "get_privacy_info" => to_json(privacy::info()),
         "investigate_program" => threat::investigate(&text("path")).and_then(to_json),
         "list_quarantine" => threat::list_quarantine().and_then(to_json),
+        "audit_processes" => to_json(desktop_core::processes::audit()),
+        "get_sensor_report" => {
+            let hours = args.get("hours").and_then(Value::as_u64).unwrap_or(24) as u32;
+            to_json(state.sensors.lock().unwrap_or_else(|p| p.into_inner()).report(hours))
+        }
+        // Opens System Settings; changes nothing.
+        "open_privacy_pane" => desktop_core::sensors::open_privacy_pane(&text("pane")).map(|_| Value::Null),
         "list_installed_apps" => advanced::list_installed_apps(),
         "list_drivers" => advanced::list_drivers(),
         "get_power_info" => advanced::get_power_info(),
@@ -54,7 +62,7 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
 }
 
 fn main() {
-    let state = Arc::new(State { system: OnceLock::new(), network: Mutex::new(NetworkMonitor::new()) });
+    let state = Arc::new(State { system: OnceLock::new(), network: Mutex::new(NetworkMonitor::new()), sensors: Mutex::default() });
     let stdout = Arc::new(Mutex::new(std::io::stdout()));
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };

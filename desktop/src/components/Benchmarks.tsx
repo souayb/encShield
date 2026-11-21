@@ -105,66 +105,69 @@ export default function Benchmarks() {
   const shown: Partial<Results> = running ? partial : (latest?.results ?? {});
 
   return (
-    <div className="panel">
-      <header className="view-header">
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1>Benchmarks</h1>
-          <p className="muted">
+          <p className="text-base-content/60">
             Three short tests, about {Math.round((TESTS.length * TEST_MS) / 1000)} seconds in all. Close heavy apps and plug in first; results drop on
             battery or when the PC is hot.
           </p>
         </div>
-        <button className="primary" onClick={start} disabled={running !== null}>
+        <button className="btn btn-primary btn-sm" onClick={start} disabled={running !== null}>
           {running ? `Running ${TESTS.find((t) => t.id === running)?.label}…` : latest ? "Run again" : "Start benchmark"}
         </button>
       </header>
 
-      {error && <div className="error">{error}</div>}
+      {error && <div className="alert alert-error alert-soft">{error}</div>}
 
-      <div className="stat-grid four">
-        <div className="stat card">
-          <span className="stat-label">Score</span>
-          <span className="stat-value">{running ? "…" : latest ? latest.score : "–"}</span>
-          <span className="muted small">{best ? `best ${best.score} · 1000 = Ryzen 7 250 laptop` : "1000 = Ryzen 7 250 laptop"}</span>
+      <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
+        <div className="stat">
+          <span className="stat-title">Score</span>
+          <span className="stat-value text-2xl">{running ? "…" : latest ? latest.score : "–"}</span>
+          <span className="stat-desc">{best ? `best ${best.score} · 1000 = Ryzen 7 250 laptop` : "1000 = Ryzen 7 250 laptop"}</span>
         </div>
         {TESTS.map((t) => {
           const v = shown[t.id];
           const bestV = best?.results[t.id];
           return (
-            <div key={t.id} className="stat card">
-              <span className="stat-label">{t.label}</span>
-              <span className="stat-value">{running === t.id ? "…" : v === undefined ? "–" : `${fmt(v)} ${t.unit}`}</span>
-              <span className="muted small">{t.id === "multi" ? `${threads} threads · ${t.note}` : t.note}</span>
+            <div key={t.id} className="stat">
+              <span className="stat-title">{t.label}</span>
+              <span className="stat-value text-2xl">{running === t.id ? "…" : v === undefined ? "–" : `${fmt(v)} ${t.unit}`}</span>
+              <span className="stat-desc">{t.id === "multi" ? `${threads} threads · ${t.note}` : t.note}</span>
               {v !== undefined && bestV !== undefined && (
-                <div className="meter" title={`${Math.round((v / bestV) * 100)}% of your best`}>
-                  <div className="meter-fill" style={{ width: `${Math.min(100, (v / bestV) * 100)}%` }} />
-                </div>
+                <progress
+                  className="progress progress-primary mt-2 h-1.5 w-full"
+                  title={`${Math.round((v / bestV) * 100)}% of your best`}
+                  value={Math.min(100, (v / bestV) * 100)}
+                  max={100}
+                />
               )}
             </div>
           );
         })}
       </div>
 
-      <section className="card">
-        <div className="card-header">
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>History</h2>
           {runs.length > 0 && (
-            <button className="link" onClick={clearHistory} disabled={running !== null}>
+            <button className="link link-primary" onClick={clearHistory} disabled={running !== null}>
               Clear history
             </button>
           )}
         </div>
         {runs.length === 0 ? (
-          <p className="muted">Benchmark runs will appear here as they complete.</p>
+          <p className="text-base-content/60">Benchmark runs will appear here as they complete.</p>
         ) : (
-          <table>
+          <table className="table table-sm">
             <thead>
               <tr>
                 <th>When</th>
                 <th>Score</th>
                 {TESTS.map((t) => (
                   <th key={t.id}>
-                    {t.label} <span className="muted small">{t.unit}</span>
+                    {t.label} <span className="text-base-content/60 text-xs">{t.unit}</span>
                   </th>
                 ))}
               </tr>
@@ -172,10 +175,10 @@ export default function Benchmarks() {
             <tbody>
               {runs.map((r) => (
                 <tr key={r.at}>
-                  <td className="muted small nowrap">{new Date(r.at).toLocaleString()}</td>
+                  <td className="text-base-content/60 text-xs whitespace-nowrap">{new Date(r.at).toLocaleString()}</td>
                   <td>
                     <strong>{r.score}</strong>
-                    {r === best && runs.length > 1 && <span className="badge pass">Best</span>}
+                    {r === best && runs.length > 1 && <span className="badge badge-sm badge-soft badge-success">Best</span>}
                   </td>
                   {TESTS.map((t) => (
                     <td key={t.id}>{fmt(r.results[t.id])}</td>
@@ -185,7 +188,7 @@ export default function Benchmarks() {
             </tbody>
           </table>
         )}
-        <p className="muted small">
+        <p className="text-base-content/60 text-xs">
           The tests run inside Desktop Analyser's JavaScript engine, so scores compare this PC over time, or against other PCs running Desktop Analyser.
           They aren't comparable with native benchmarks.
         </p>

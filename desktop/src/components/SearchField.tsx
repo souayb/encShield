@@ -30,9 +30,13 @@ export default function SearchField({
   }, []);
 
   return (
-    <input
+    <label className="input input-sm w-full sm:w-64">
+      <span className="text-base-content/50" aria-hidden>
+        ⌕
+      </span>
+      <input
       ref={input}
-      className="search"
+      className="grow"
       type="search"
       placeholder={placeholder}
       aria-label={placeholder}
@@ -46,15 +50,17 @@ export default function SearchField({
         }
       }}
     />
+      <kbd className="kbd kbd-xs hidden sm:inline-flex">{navigator.platform.toLowerCase().includes("mac") ? "⌘F" : "Ctrl F"}</kbd>
+    </label>
   );
 }
 
 /** Shown in place of a table when the filter, not the data, is why nothing is listed. */
 export function SearchEmptyNotice({ onClear }: { onClear: () => void }) {
   return (
-    <p className="muted">
+    <p className="text-base-content/60">
       No entries match your current search filter.{" "}
-      <button className="link" onClick={onClear}>
+      <button className="link link-primary" onClick={onClear}>
         Clear filter
       </button>
     </p>

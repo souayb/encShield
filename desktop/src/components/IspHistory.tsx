@@ -121,11 +121,11 @@ export default function IspHistory({ active }: { active: boolean }) {
   const tunnels = useMemo(() => tunnelsSeen(flows.values(), 0), [flows]);
 
   return (
-    <section className="card">
-      <div className="card-header wrap">
+    <section className="card card-border bg-base-100 p-4 gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>Your ISP's log of you, from recorded history</h2>
-        <div className="filter-row">
-          <select value={rangeIndex} onChange={(e) => setRangeIndex(Number(e.target.value))} aria-label="Time range">
+        <div className="flex flex-wrap items-center gap-3">
+          <select className="select select-sm w-auto" value={rangeIndex} onChange={(e) => setRangeIndex(Number(e.target.value))} aria-label="Time range">
             {RANGES.map((r, i) => (
               <option key={r.label} value={i}>
                 {r.label}
@@ -133,12 +133,12 @@ export default function IspHistory({ active }: { active: boolean }) {
             ))}
           </select>
           <SearchField placeholder="Filter site, IP, or app" value={search} onChange={setSearch} />
-          <button onClick={() => download(`isp-view-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(rows))} disabled={rows.length === 0}>
+          <button className="btn btn-sm" onClick={() => download(`isp-view-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(rows))} disabled={rows.length === 0}>
             Export CSV
           </button>
         </div>
       </div>
-      <p className="muted">
+      <p className="text-base-content/60">
         Even with HTTPS, your provider sees <strong>every server address you connect to, when, and how much data flows</strong>. Unless your DNS is
         encrypted, it also sees <strong>each site name you look up</strong>, and the name usually travels in the clear in the HTTPS handshake (SNI). This
         list comes from the connections Desktop Analyser has recorded since {new Date(historyStart).toLocaleString()}, so it needs no admin rights.
@@ -146,43 +146,43 @@ export default function IspHistory({ active }: { active: boolean }) {
         instead.
       </p>
       {tunnels.length > 0 && (
-        <div className="info">
+        <div className="alert alert-info alert-soft">
           <strong>{tunnels.join(" and ")} is routing this PC's traffic.</strong> While it's connected, your ISP mostly sees encrypted
           connections to {tunnels.length > 1 ? "those services" : tunnels[0]}, not the sites below. {tunnels.length > 1 ? "They see" : `${tunnels[0]} sees`} the
           destinations instead; on a work PC that's your employer's security provider.
         </div>
       )}
       {latest && latest.dnsNamesKnown === 0 && all.length > 0 && (
-        <div className="info">
+        <div className="alert alert-info alert-soft">
           {hostOs === "macos"
             ? "macOS doesn't expose its DNS cache, so every server is listed by address. Site names may still be visible on the wire;"
             : "No site names could be read from this PC's DNS cache, so every server is listed by address. Site names may still be visible on the wire;"}{" "}
           use the recording above to check.
         </div>
       )}
-      <div className="stat-grid">
-        <div className="stat card">
-          <span className="stat-label">Servers contacted</span>
-          <span className="stat-value">{all.length}</span>
+      <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
+        <div className="stat">
+          <span className="stat-title">Servers contacted</span>
+          <span className="stat-value text-2xl">{all.length}</span>
         </div>
-        <div className="stat card">
-          <span className="stat-label">Site name likely visible</span>
-          <span className="stat-value">{named}</span>
-          <span className="muted small">looked up by name: plaintext DNS or SNI</span>
+        <div className="stat">
+          <span className="stat-title">Site name likely visible</span>
+          <span className="stat-value text-2xl">{named}</span>
+          <span className="stat-desc">looked up by name: plaintext DNS or SNI</span>
         </div>
-        <div className="stat card">
-          <span className="stat-label">Address only</span>
-          <span className="stat-value">{all.length - named}</span>
-          <span className="muted small">the ISP sees the IP, and can usually resolve whose it is</span>
+        <div className="stat">
+          <span className="stat-title">Address only</span>
+          <span className="stat-value text-2xl">{all.length - named}</span>
+          <span className="stat-desc">the ISP sees the IP, and can usually resolve whose it is</span>
         </div>
       </div>
       {searchExcludesEveryEntry(search, all.length, rows.length) ? (
         <SearchEmptyNotice onClear={() => setSearch("")} />
       ) : rows.length === 0 ? (
-        <p className="muted">Nothing recorded in this period yet. Recording runs in the background while Desktop Analyser is open.</p>
+        <p className="text-base-content/60">Nothing recorded in this period yet. Recording runs in the background while Desktop Analyser is open.</p>
       ) : (
-        <div className="table-scroll">
-          <table>
+        <div className="overflow-x-auto">
+          <table className="table table-sm">
             <thead>
               <tr>
                 <th>Destination</th>
@@ -197,29 +197,29 @@ export default function IspHistory({ active }: { active: boolean }) {
             <tbody>
               {rows.slice(0, 500).map((r) => (
                 <tr key={r.destination}>
-                  <td className="ellipsis server-cell" title={r.names.join("\n")}>
+                  <td className="truncate max-w-xs" title={r.names.join("\n")}>
                     {r.destination}
                   </td>
-                  <td className="nowrap">
-                    {r.named ? <span className="badge sev-medium">Name + address</span> : <span className="badge sev-info">Address</span>}
+                  <td className="whitespace-nowrap">
+                    {r.named ? <span className="badge badge-sm badge-soft badge-warning">Name + address</span> : <span className="badge badge-sm badge-soft badge-info">Address</span>}
                   </td>
-                  <td className="muted small ellipsis" title={r.addresses.join("\n")}>
+                  <td className="text-base-content/60 text-xs truncate" title={r.addresses.join("\n")}>
                     {r.addresses[0]}
                     {r.addresses.length > 1 && ` +${r.addresses.length - 1}`}
                   </td>
-                  <td className="muted small">{r.ports.join(", ")}</td>
-                  <td className="small ellipsis" title={r.apps.join("\n")}>
+                  <td className="text-base-content/60 text-xs">{r.ports.join(", ")}</td>
+                  <td className="text-xs truncate" title={r.apps.join("\n")}>
                     {r.apps.join(", ")}
                   </td>
-                  <td className="muted small nowrap">{new Date(r.firstSeen).toLocaleString()}</td>
-                  <td className="muted small nowrap">{new Date(r.lastSeen).toLocaleString()}</td>
+                  <td className="text-base-content/60 text-xs whitespace-nowrap">{new Date(r.firstSeen).toLocaleString()}</td>
+                  <td className="text-base-content/60 text-xs whitespace-nowrap">{new Date(r.lastSeen).toLocaleString()}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-      {rows.length > 500 && <p className="muted small">Showing the 500 most recent of {rows.length}; Export CSV includes all of them.</p>}
+      {rows.length > 500 && <p className="text-base-content/60 text-xs">Showing the 500 most recent of {rows.length}; Export CSV includes all of them.</p>}
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { statusAlert } from "../lib/ui";
 import { ReactNode, useEffect, useState } from "react";
 import {
   blockProgramNetwork,
@@ -73,38 +74,46 @@ export default function InvestigatePanel({ path, onClose, onChanged }: { path: s
   const verdict = data ? assess(data) : null;
 
   return (
-    <div className="drawer-backdrop" onClick={onClose}>
-      <aside className="drawer" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={`Investigate ${name}`}>
-        <header className="drawer-header">
-          <div className="ellipsis">
-            <h1 className="ellipsis">{name}</h1>
-            <p className="muted small mono ellipsis" title={path}>
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/50" onClick={onClose}>
+      <aside className="flex h-full w-full max-w-2xl flex-col bg-base-200 shadow-2xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={`Investigate ${name}`}>
+        <header className="flex items-start justify-between gap-3 border-b border-base-300 bg-base-100 p-4">
+          <div className="min-w-0">
+            <h1 className="truncate">{name}</h1>
+            <p className="text-base-content/60 text-xs font-mono truncate" title={path}>
               {path}
             </p>
           </div>
-          <button className="link" onClick={onClose} aria-label="Close">
+          <button className="btn btn-circle btn-ghost btn-sm" onClick={onClose} aria-label="Close">
             ✕
           </button>
         </header>
 
-        <div className="drawer-body">
-          {loading && !data && <div className="card">Tracing where this program came from…</div>}
-          {error && <div className="error">{error}</div>}
-          {notice && <div className={notice.tone === "warn" ? "error" : "info"}>{notice.text}</div>}
+        <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+          {loading && !data && (
+            <div className="card card-border bg-base-100 flex-row items-center gap-3 p-4">
+              <span className="loading loading-spinner loading-sm" /> Tracing where this program came from…
+            </div>
+          )}
+          {error && <div className="alert alert-error alert-soft">{error}</div>}
+          {notice && (
+            <div role="alert" className={notice.tone === "warn" ? "alert alert-warning alert-soft" : "alert alert-info alert-soft"}>
+              {notice.text}
+            </div>
+          )}
 
           {data && file && (
             <>
               {verdict && (
-                <div className={`verdict ${verdict.tone}`}>
+                <div role="status" className={`${statusAlert(verdict.tone)} alert-vertical items-start gap-1`}>
                   <strong>{verdict.title}</strong>
-                  <span>{verdict.detail}</span>
+                  <span className="text-sm">{verdict.detail}</span>
                 </div>
               )}
 
-              <section className="card">
+              <section className="card card-border bg-base-100 p-4 gap-3">
                 <h2>Actions</h2>
-                {data.protectedReason && <p className="muted small">{data.protectedReason}</p>}
-                <div className="action-grid">
+                {data.protectedReason && <p className="text-base-content/60 text-xs">{data.protectedReason}</p>}
+                <div className="grid gap-2 sm:grid-cols-2">
                   <ActionButton
                     label="Stop it"
                     hint={data.instances.length ? `${data.instances.length} running` : "not running"}
@@ -173,21 +182,21 @@ export default function InvestigatePanel({ path, onClose, onChanged }: { path: s
                 </div>
               </section>
 
-              <section className="card">
-                <div className="card-header">
+              <section className="card card-border bg-base-100 p-4 gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2>Where it came from</h2>
                   {(file.hostUrl || file.referrerUrl) && (
-                    <label className="check small">
-                      <input type="checkbox" checked={showFullUrls} onChange={(e) => setShowFullUrls(e.target.checked)} /> Show full URLs
+                    <label className="label cursor-pointer gap-2 text-sm text-base-content text-xs">
+                      <input className="checkbox checkbox-sm" type="checkbox" checked={showFullUrls} onChange={(e) => setShowFullUrls(e.target.checked)} /> Show full URLs
                     </label>
                   )}
                 </div>
-                <ul className="lead-list">
+                <ul className="list-disc space-y-1 pl-5">
                   {data.originSummary.map((lead) => (
                     <li key={lead}>{lead}</li>
                   ))}
                 </ul>
-                <dl className="facts">
+                <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2">
                   {file.hostUrl && <Fact label="Download URL">{showFullUrls ? file.hostUrl : redact(file.hostUrl)}</Fact>}
                   {file.referrerUrl && <Fact label="From page">{showFullUrls ? file.referrerUrl : redact(file.referrerUrl)}</Fact>}
                   {file.zoneId !== null && <Fact label={hostOs === "windows" ? "Windows zone" : "Quarantine flag"}>{hostOs === "windows" ? zoneName(file.zoneId) : "Downloaded from the internet (checked by Gatekeeper)"}</Fact>}
@@ -202,24 +211,24 @@ export default function InvestigatePanel({ path, onClose, onChanged }: { path: s
                           {i.parentPid !== null && ` (PID ${i.parentPid})`}
                         </>
                       )}
-                      <div className="mono small muted">{i.commandLine}</div>
+                      <div className="font-mono text-xs text-base-content/60">{i.commandLine}</div>
                     </Fact>
                   ))}
                 </dl>
-                {showFullUrls && <p className="muted small">Full URLs can contain access tokens. Don't paste them anywhere public.</p>}
+                {showFullUrls && <p className="text-base-content/60 text-xs">Full URLs can contain access tokens. Don't paste them anywhere public.</p>}
               </section>
 
-              <section className="card">
+              <section className="card card-border bg-base-100 p-4 gap-3">
                 <h2>How it starts automatically</h2>
-                {!autostarts(data) && <p className="muted">No startup entries, scheduled tasks or services launch this program.</p>}
-                <ul className="persist-list">
+                {!autostarts(data) && <p className="text-base-content/60">No startup entries, scheduled tasks or services launch this program.</p>}
+                <ul className="list -mx-4 -mb-4">
                   {data.startupEntries.map((entry) => (
-                    <li key={entry.id}>
-                      <div>
-                        <strong>Startup entry</strong> {entry.name} <span className="muted small">({entry.location})</span>
-                        <div className="mono small muted ellipsis">{entry.command}</div>
+                    <li className="list-row items-center" key={entry.id}>
+                      <div className="min-w-0">
+                        <strong>Startup entry</strong> {entry.name} <span className="text-base-content/60 text-xs">({entry.location})</span>
+                        <div className="font-mono text-xs text-base-content/60 truncate">{entry.command}</div>
                       </div>
-                      <button
+                      <button className="btn btn-sm"
                         disabled={!entry.enabled || !entry.canToggle || busy !== null}
                         title={entry.canToggle ? undefined : "Requires administrator"}
                         onClick={() =>
@@ -234,13 +243,13 @@ export default function InvestigatePanel({ path, onClose, onChanged }: { path: s
                     </li>
                   ))}
                   {file.scheduledTasks.map((task) => (
-                    <li key={task.path + task.name}>
-                      <div>
+                    <li className="list-row items-center" key={task.path + task.name}>
+                      <div className="min-w-0">
                         <strong>Scheduled task</strong> {task.path}
-                        {task.name} <span className="muted small">({task.state})</span>
-                        <div className="mono small muted ellipsis">{task.command}</div>
+                        {task.name} <span className="text-base-content/60 text-xs">({task.state})</span>
+                        <div className="font-mono text-xs text-base-content/60 truncate">{task.command}</div>
                       </div>
-                      <button
+                      <button className="btn btn-sm"
                         disabled={task.state === "Disabled" || blocked || busy !== null}
                         onClick={() =>
                           run(`task:${task.name}`, null, async () => {
@@ -254,30 +263,30 @@ export default function InvestigatePanel({ path, onClose, onChanged }: { path: s
                     </li>
                   ))}
                   {file.services.map((service) => (
-                    <li key={service.name}>
-                      <div>
+                    <li className="list-row items-center" key={service.name}>
+                      <div className="min-w-0">
                         <strong>Service</strong> {service.displayName}{" "}
-                        <span className="muted small">
+                        <span className="text-base-content/60 text-xs">
                           ({service.state}, {service.startMode})
                         </span>
-                        <div className="mono small muted ellipsis">{service.pathName}</div>
+                        <div className="font-mono text-xs text-base-content/60 truncate">{service.pathName}</div>
                       </div>
-                      <span className="muted small">Stop it in services.msc (admin)</span>
+                      <span className="text-base-content/60 text-xs">Stop it in services.msc (admin)</span>
                     </li>
                   ))}
                 </ul>
               </section>
 
-              <section className="card">
+              <section className="card card-border bg-base-100 p-4 gap-3">
                 <h2>File</h2>
-                <dl className="facts">
+                <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2">
                   <Fact label="Publisher">
                     {file.signatureStatus === "Valid" ? (
                       <>
-                        {file.signer} <span className="badge pass">verified</span>
+                        {file.signer} <span className="badge badge-sm badge-soft badge-success">verified</span>
                       </>
                     ) : (
-                      <span className="text-fail">{file.signatureStatus === "NotSigned" ? "Not signed" : (file.signatureStatus ?? "Unknown")}</span>
+                      <span className="text-error">{file.signatureStatus === "NotSigned" ? "Not signed" : (file.signatureStatus ?? "Unknown")}</span>
                     )}
                   </Fact>
                   {(file.productName || file.companyName) && (
@@ -287,20 +296,20 @@ export default function InvestigatePanel({ path, onClose, onChanged }: { path: s
                   <Fact label="Size">{file.exists ? formatBytes(file.sizeBytes) : "file no longer exists"}</Fact>
                   {file.sha256 && (
                     <Fact label="SHA-256">
-                      <span className="mono small">{file.sha256}</span>
+                      <span className="font-mono text-xs">{file.sha256}</span>
                     </Fact>
                   )}
                 </dl>
-                <div className="button-row">
+                <div className="flex flex-wrap items-center gap-2">
                   {file.sha256 && (
-                    <button
+                    <button className="btn btn-sm"
                       onClick={() => openExternal(`https://www.virustotal.com/gui/file/${file.sha256}`)}
                       title="Sends only the file's hash (not the file) to VirusTotal"
                     >
                       Look up hash on VirusTotal ↗
                     </button>
                   )}
-                  {file.exists && <button onClick={() => revealInFileManager(path).catch((e) => setError(errorMessage(e)))}>Show in {fileManagerName}</button>}
+                  {file.exists && <button className="btn btn-sm" onClick={() => revealInFileManager(path).catch((e) => setError(errorMessage(e)))}>Show in {fileManagerName}</button>}
                 </div>
               </section>
             </>
@@ -313,9 +322,12 @@ export default function InvestigatePanel({ path, onClose, onChanged }: { path: s
 
 function ActionButton(props: { label: string; hint: string; onClick: () => void; disabled: boolean; busy: boolean; danger?: boolean }) {
   return (
-    <button className={`action-button ${props.danger ? "danger" : ""}`} onClick={props.onClick} disabled={props.disabled}>
-      <span>{props.busy ? "Working…" : props.label}</span>
-      <span className="muted small">{props.hint}</span>
+    <button className={`btn h-auto flex-col items-start gap-0.5 py-2 text-left ${props.danger ? "btn-error btn-outline" : ""}`} onClick={props.onClick} disabled={props.disabled}>
+      <span className="flex items-center gap-2">
+        {props.busy && <span className="loading loading-spinner loading-xs" />}
+        {props.busy ? "Working…" : props.label}
+      </span>
+      <span className="text-xs font-normal opacity-70">{props.hint}</span>
     </button>
   );
 }
@@ -323,8 +335,8 @@ function ActionButton(props: { label: string; hint: string; onClick: () => void;
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <>
-      <dt>{label}</dt>
-      <dd>{children}</dd>
+      <dt className="text-base-content/60">{label}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
     </>
   );
 }
@@ -346,13 +358,17 @@ function zoneName(zone: number) {
 function assess(d: Investigation): { tone: "fail" | "warn" | "pass"; title: string; detail: string } {
   const f = d.file;
   const lower = d.path.toLowerCase();
-  const fromWritable = ["\\downloads\\", "\\appdata\\local\\temp\\", "\\windows\\temp\\", "\\users\\public\\"].some((p) => lower.includes(p));
+  const writable = hostOs === "windows" ? ["\\downloads\\", "\\appdata\\local\\temp\\", "\\windows\\temp\\", "\\users\\public\\"] : ["/downloads/", "/tmp/", "/private/var/tmp/", "/users/shared/", "/.trash/"];
+  const fromWritable = writable.some((p) => lower.includes(p));
   const unsigned = f.signatureStatus !== null && f.signatureStatus !== "Valid";
   if (unsigned && (fromWritable || f.zoneId === 3)) {
     return {
       tone: "fail",
       title: "Looks suspicious",
-      detail: "Unsigned and downloaded from the internet or running from a user folder. Scan it with Defender, then quarantine it if you don't recognize it.",
+      detail:
+        hostOs === "windows"
+          ? "Unsigned and downloaded from the internet or running from a user folder. Scan it with Defender, then quarantine it if you don't recognize it."
+          : "Unsigned and downloaded from the internet or running from a user folder. Quarantine it if you don't recognize it.",
     };
   }
   if (unsigned || fromWritable) {

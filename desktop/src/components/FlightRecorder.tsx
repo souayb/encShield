@@ -1,3 +1,4 @@
+import { sevBadge } from "../lib/ui";
 import { useEffect, useState } from "react";
 import { confirmAction } from "../lib/tauri";
 import { errorMessage, formatBytes, formatClock } from "../lib/format";
@@ -43,29 +44,29 @@ export default function FlightRecorder() {
   }
 
   return (
-    <div className="panel">
-      <header className="view-header">
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1>Flight Recorder</h1>
-          <p className="muted">
+          <p className="text-base-content/60">
             Records CPU, memory, the busiest processes, open internet connections and alerts every {SAMPLE_MS / 1000}s, whichever tab you're on.
             Replay it later to see what happened during a slowdown or a suspicious burst of traffic. Up to an hour per recording; stored only on this PC.
           </p>
         </div>
         {recording ? (
-          <button className="primary danger-button" onClick={stop}>
+          <button className="btn btn-error btn-sm" onClick={stop}>
             ■ Stop recording
           </button>
         ) : (
-          <button className="primary" onClick={startRecording}>
+          <button className="btn btn-primary btn-sm" onClick={startRecording}>
             ● Start recording
           </button>
         )}
       </header>
 
-      {(error || loadError) && <div className="error">{error ?? loadError}</div>}
+      {(error || loadError) && <div className="alert alert-error alert-soft">{error ?? loadError}</div>}
       {recording && (
-        <div className="info">
+        <div className="alert alert-info alert-soft">
           <span className="rec-dot" aria-hidden /> Recording for {formatClock(Math.round((recording.end - recording.start) / 1000))} ·{" "}
           {recording.samples.length} samples. You can switch tabs; it keeps recording.
         </div>
@@ -73,12 +74,12 @@ export default function FlightRecorder() {
 
       {open && <Replay flight={open} onClose={() => setOpen(null)} />}
 
-      <section className="card">
+      <section className="card card-border bg-base-100 p-4 gap-3">
         <h2>Recordings</h2>
         {flights.length === 0 ? (
-          <p className="muted">No recordings yet. Start one before reproducing a problem.</p>
+          <p className="text-base-content/60">No recordings yet. Start one before reproducing a problem.</p>
         ) : (
-          <table>
+          <table className="table table-sm">
             <thead>
               <tr>
                 <th>Started</th>
@@ -90,16 +91,16 @@ export default function FlightRecorder() {
             </thead>
             <tbody>
               {flights.map((f) => (
-                <tr key={f.id} className={open?.id === f.id ? "selected" : ""}>
+                <tr key={f.id} className={open?.id === f.id ? "bg-base-200" : ""}>
                   <td>{new Date(f.start).toLocaleString()}</td>
                   <td>{formatClock(Math.round((f.end - f.start) / 1000))}</td>
                   <td>{f.peakCpu.toFixed(0)}%</td>
-                  <td>{f.alertCount ? <span className="badge sev-medium">{f.alertCount}</span> : <span className="muted">0</span>}</td>
-                  <td className="row-actions nowrap">
-                    <button className="link" onClick={() => show(f.id)}>
+                  <td>{f.alertCount ? <span className="badge badge-sm badge-soft badge-warning">{f.alertCount}</span> : <span className="text-base-content/60">0</span>}</td>
+                  <td className="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
+                    <button className="link link-primary" onClick={() => show(f.id)}>
                       Replay
                     </button>
-                    <button className="link danger" onClick={() => remove(f.id)}>
+                    <button className="link link-primary text-error" onClick={() => remove(f.id)}>
                       Delete
                     </button>
                   </td>
@@ -138,32 +139,32 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
   const alertsSoFar = flight.alerts.filter((a) => a.at <= s.t);
 
   return (
-    <section className="card replay">
-      <div className="card-header wrap">
+    <section className="card card-border bg-base-100 p-4 gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>
           Replay · {new Date(flight.start).toLocaleString()}
           {flight.hostName ? ` · ${flight.hostName}` : ""}
         </h2>
-        <div className="button-row">
-          <button onClick={() => download(`${flight.id}.json`, JSON.stringify(flight))}>Export JSON</button>
-          <button className="link" onClick={onClose}>
+        <div className="flex flex-wrap items-center gap-2">
+          <button className="btn btn-sm" onClick={() => download(`${flight.id}.json`, JSON.stringify(flight))}>Export JSON</button>
+          <button className="link link-primary" onClick={onClose}>
             Close
           </button>
         </div>
       </div>
 
-      <div className="replay-controls">
-        <button onClick={() => (pos >= last ? (setPos(0), setPlaying(true)) : setPlaying((p) => !p))} aria-label={playing ? "Pause" : "Play"}>
+      <div className="flex flex-wrap items-center gap-3">
+        <button className="btn btn-sm" onClick={() => (pos >= last ? (setPos(0), setPlaying(true)) : setPlaying((p) => !p))} aria-label={playing ? "Pause" : "Play"}>
           {playing ? "❚❚ Pause" : "▶ Play"}
         </button>
-        <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label="Playback speed">
+        <select className="select select-sm w-auto" value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label="Playback speed">
           {SPEEDS.map((x) => (
             <option key={x} value={x}>
               {x}×
             </option>
           ))}
         </select>
-        <input
+        <input className="range range-xs range-primary min-w-48 flex-1"
           type="range"
           min={0}
           max={last}
@@ -174,14 +175,14 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
           }}
           aria-label="Position in recording"
         />
-        <span className="muted small nowrap">
+        <span className="text-base-content/60 text-xs whitespace-nowrap">
           {new Date(s.t).toLocaleTimeString()} · {formatClock(Math.round((s.t - flight.start) / 1000))} / {formatClock(Math.round((flight.end - flight.start) / 1000))}
         </span>
       </div>
 
-      <div className="chart-pair">
+      <div className="grid gap-4 lg:grid-cols-2">
         <div>
-          <div className="card-header">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <strong>CPU {s.cpu.toFixed(0)}%</strong>
           </div>
           <LineChart
@@ -196,7 +197,7 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
           />
         </div>
         <div>
-          <div className="card-header">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <strong>Memory {formatBytes(s.memory)}</strong>
           </div>
           <LineChart
@@ -213,10 +214,10 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
         </div>
       </div>
 
-      <div className="chart-pair">
+      <div className="grid gap-4 lg:grid-cols-2">
         <div>
           <h3>Busiest processes at this moment</h3>
-          <table>
+          <table className="table table-sm">
             <thead>
               <tr>
                 <th>Name</th>
@@ -229,7 +230,7 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
               {s.processes.map((p) => (
                 <tr key={p.pid}>
                   <td>{p.name}</td>
-                  <td className="muted">{p.pid}</td>
+                  <td className="text-base-content/60">{p.pid}</td>
                   <td>{p.cpu.toFixed(1)}%</td>
                   <td>{formatBytes(p.memory)}</td>
                 </tr>
@@ -240,17 +241,17 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
         <div>
           <h3>Open internet connections ({s.connections.length})</h3>
           {s.connections.length === 0 ? (
-            <p className="muted small">None open at this moment (or the network recorder hadn't sampled yet).</p>
+            <p className="text-base-content/60 text-xs">None open at this moment (or the network recorder hadn't sampled yet).</p>
           ) : (
-            <div className="table-scroll replay-connections">
-              <table>
+            <div className="max-h-96 overflow-auto">
+              <table className="table table-sm">
                 <tbody>
                   {s.connections.map((c, i) => (
                     <tr key={`${c.app}|${c.host}|${c.port}|${i}`}>
                       <td>{c.app}</td>
-                      <td className="ellipsis">{c.host}</td>
-                      <td className="muted small">{c.port}</td>
-                      <td>{c.severity && c.severity !== "info" && <span className={`badge sev-${c.severity}`}>{c.severity === "high" ? "High risk" : "Worth a look"}</span>}</td>
+                      <td className="truncate">{c.host}</td>
+                      <td className="text-base-content/60 text-xs">{c.port}</td>
+                      <td>{c.severity && c.severity !== "info" && <span className={sevBadge(c.severity)}>{c.severity === "high" ? "High risk" : "Worth a look"}</span>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -260,12 +261,12 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
           {alertsSoFar.length > 0 && (
             <>
               <h3>Alerts so far</h3>
-              <ul className="alert-list">
+              <ul className="list">
                 {alertsSoFar.map((a) => (
-                  <li key={a.id}>
-                    <span className={`badge sev-${a.severity}`}>{a.severity === "high" ? "High risk" : a.severity === "medium" ? "Worth a look" : "New"}</span>
-                    <span className="muted small nowrap">{new Date(a.at).toLocaleTimeString()}</span>
-                    <span className="alert-text">
+                  <li key={a.id} className="list-row items-center">
+                    <span className={sevBadge(a.severity)}>{a.severity === "high" ? "High risk" : a.severity === "medium" ? "Worth a look" : "New"}</span>
+                    <span className="text-base-content/60 text-xs whitespace-nowrap">{new Date(a.at).toLocaleTimeString()}</span>
+                    <span className="min-w-0 text-sm">
                       <strong>{a.app}</strong> → {a.host}: {a.message}
                     </span>
                   </li>

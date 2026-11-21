@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { DirEntryNode, DiskSnapshot, getSystemSnapshot, pickFolder, revealInFileManager, scanDirectory } from "../lib/tauri";
-import { errorMessage, fileManagerName, formatBytes } from "../lib/format";
+import { errorMessage, fileManagerName, formatBytes, hostOs } from "../lib/format";
 
 const DEPTH_OPTIONS = [2, 3, 4, 6];
 const DEFAULT_SCAN_DEPTH = 3;
@@ -52,58 +52,59 @@ export default function DiskAnalyzer() {
   }
 
   return (
-    <div className="panel">
-      <header className="view-header">
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1>Disk Analyzer</h1>
-          <p className="muted">Find what's taking up space. Click a folder to expand it; double-click to open it in {fileManagerName}.</p>
+          <p className="text-base-content/60">Find what's taking up space. Click a folder to expand it; double-click to open it in {fileManagerName}.</p>
         </div>
       </header>
 
-      <section className="card">
-        <div className="scan-form">
-          <input
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="join w-full flex-wrap sm:flex-nowrap">
+          <input className="input input-sm join-item grow"
             type="text"
-            placeholder="Folder to scan, e.g. C:\Users\you"
+            placeholder={hostOs === "windows" ? "Folder to scan, e.g. C:\\Users\\you" : "Folder to scan, e.g. /Users/you"}
             value={path}
             onChange={(e) => setPath(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && scan(path)}
           />
-          <button onClick={browse} disabled={loading}>
+          <button className="btn btn-sm join-item" onClick={browse} disabled={loading}>
             Browse…
           </button>
-          <select value={depth} onChange={(e) => setDepth(Number(e.target.value))} title="How many folder levels to show">
+          <select className="select select-sm join-item w-auto" value={depth} onChange={(e) => setDepth(Number(e.target.value))} title="How many folder levels to show">
             {DEPTH_OPTIONS.map((d) => (
               <option key={d} value={d}>
                 {d} levels
               </option>
             ))}
           </select>
-          <button className="primary" onClick={() => scan(path)} disabled={loading || !path.trim()}>
+          <button className="btn btn-primary btn-sm join-item" onClick={() => scan(path)} disabled={loading || !path.trim()}>
+            {loading && <span className="loading loading-spinner loading-xs" />}
             {loading ? "Scanning…" : "Scan"}
           </button>
         </div>
         {drives.length > 0 && (
-          <div className="chip-row">
-            <span className="muted small">Quick scan:</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-base-content/60 text-xs">Quick scan:</span>
             {drives.map((d) => (
-              <button key={d.mountPoint} className="chip" onClick={() => scan(d.mountPoint)} disabled={loading}>
-                {d.mountPoint} <span className="muted">{formatBytes(d.totalBytes - d.availableBytes)} used</span>
+              <button key={d.mountPoint} className="btn btn-sm rounded-full" onClick={() => scan(d.mountPoint)} disabled={loading}>
+                {d.mountPoint} <span className="text-base-content/60">{formatBytes(d.totalBytes - d.availableBytes)} used</span>
               </button>
             ))}
           </div>
         )}
-        {loading && <p className="muted small">Scanning a whole drive can take a minute or two.</p>}
+        {loading && <p className="text-base-content/60 text-xs">Scanning a whole drive can take a minute or two.</p>}
       </section>
 
-      {error && <div className="error">{error}</div>}
+      {error && <div className="alert alert-error alert-soft">{error}</div>}
       {tree && (
-        <section className="card">
-          <div className="card-header">
-            <h2 className="ellipsis" title={tree.path}>
+        <section className="card card-border bg-base-100 p-4 gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="truncate" title={tree.path}>
               {tree.path} — {formatBytes(tree.sizeBytes)}
             </h2>
-            {elapsedMs !== null && <span className="muted small">scanned in {(elapsedMs / 1000).toFixed(1)}s</span>}
+            {elapsedMs !== null && <span className="text-base-content/60 text-xs">scanned in {(elapsedMs / 1000).toFixed(1)}s</span>}
           </div>
           <DirTree node={tree} depth={0} parentSize={tree.sizeBytes} onReveal={reveal} />
         </section>
@@ -127,21 +128,19 @@ function DirTree({
   const share = parentSize > 0 ? (node.sizeBytes / parentSize) * 100 : 0;
 
   return (
-    <div className="dir-tree-node">
+    <div>
       <div
-        className="dir-tree-row"
+        className="grid grid-cols-[1rem_minmax(8rem,1fr)_minmax(4rem,12rem)_3rem_5.5rem] items-center gap-2 rounded-field px-1 py-1 text-sm hover:bg-base-200"
         style={{ paddingLeft: depth * 16, cursor: node.isDir ? "pointer" : "default" }}
         onClick={() => node.isDir && setExpanded((v) => !v)}
         onDoubleClick={() => onReveal(node.path)}
         title={node.path}
       >
-        <span className="dir-tree-icon">{node.isDir ? (expanded ? "▾" : "▸") : "·"}</span>
-        <span className="dir-tree-name">{node.name}</span>
-        <span className="dir-tree-bar">
-          <span style={{ width: `${share}%` }} />
-        </span>
-        <span className="dir-tree-share">{share.toFixed(0)}%</span>
-        <span className="dir-tree-size">{formatBytes(node.sizeBytes)}</span>
+        <span className="text-base-content/50">{node.isDir ? (expanded ? "▾" : "▸") : "·"}</span>
+        <span className="truncate">{node.name}</span>
+        <progress className="progress progress-primary h-1.5" value={share} max={100} />
+        <span className="text-right text-xs text-base-content/60">{share.toFixed(0)}%</span>
+        <span className="text-right text-xs tabular-nums">{formatBytes(node.sizeBytes)}</span>
       </div>
       {node.isDir && expanded && (
         <>
@@ -149,7 +148,7 @@ function DirTree({
             <DirTree key={child.path} node={child} depth={depth + 1} parentSize={node.sizeBytes} onReveal={onReveal} />
           ))}
           {node.omittedChildren > 0 && (
-            <div className="dir-tree-row muted small" style={{ paddingLeft: (depth + 1) * 16 + 22 }}>
+            <div className="py-1 text-xs text-base-content/60" style={{ paddingLeft: (depth + 1) * 16 + 22 }}>
               …and {node.omittedChildren} smaller items
             </div>
           )}

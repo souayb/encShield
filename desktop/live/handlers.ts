@@ -58,6 +58,7 @@ const READ_ONLY_COMMANDS = new Set([
   // Recording packets needs an admin prompt, which only the desktop app can show.
   "run_privacy_capture",
   "uninstall_app",
+  "reset_sensor_access",
 ]);
 
 const PORTABLE_COMMANDS = new Set(["ai_http", "ai_claude_code", "ai_codex", "facelock", "facelock_update"]);
@@ -122,7 +123,7 @@ async function systemSnapshot(): Promise<SystemSnapshot> {
     usedSwapBytes: raw.swapUsedMb * 1024 * 1024,
     disks: list(raw.disks),
     processCount: processes.length,
-    topProcesses: processes.slice(0, 100),
+    topProcesses: processes.slice(0, 5000),
   };
 }
 
@@ -446,7 +447,8 @@ export async function handle(command: string, args: Args): Promise<unknown> {
   if (READ_ONLY_COMMANDS.has(command)) throw new Error(READ_ONLY_MESSAGE);
   // macOS / Linux: no PowerShell, so the probes go to the Rust core the desktop
   // app runs. The AI and FaceLock handlers are plain Node and work everywhere.
-  if (process.platform !== "win32" && !PORTABLE_COMMANDS.has(command)) return rustCall(command, args);
+  // The process audit is Rust on every platform (Win32 APIs on Windows), not a PowerShell probe.
+  if (command === "audit_processes" || (process.platform !== "win32" && !PORTABLE_COMMANDS.has(command))) return rustCall(command, args);
   const handler = HANDLERS[command];
   if (!handler) throw new Error(`Unknown command ${command}`);
   const key = `${command}:${JSON.stringify(args)}`;

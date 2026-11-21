@@ -1,3 +1,4 @@
+import { usageProgress } from "../lib/ui";
 import { useEffect, useMemo, useState } from "react";
 import { confirmAction, getSystemSnapshot, killProcess, openExternal, ProcessSnapshot, SystemSnapshot } from "../lib/tauri";
 import InvestigatePanel from "./InvestigatePanel";
@@ -16,14 +17,21 @@ interface Sample {
   cores: number[];
 }
 
-type SortKey = "memory" | "cpu" | "name";
+type SortKey = "memory" | "cpu" | "name" | "pid";
+type SortDir = "asc" | "desc";
+/** Rows drawn until "Show all": the list refreshes every 2 s, and a thousand rows each time is slow. */
+const ROW_LIMIT = 100;
+/** First click on a column: biggest first for numbers, A→Z / lowest PID first otherwise. */
+const DEFAULT_DIR: Record<SortKey, SortDir> = { memory: "desc", cpu: "desc", name: "asc", pid: "asc" };
 
 export default function SystemMonitor({ active }: { active: boolean }) {
   const [snapshot, setSnapshot] = useState<SystemSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
-  const [sortKey, setSortKey] = useState<SortKey>("memory");
+  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: "memory", dir: "desc" });
+  const [showAll, setShowAll] = useState(false);
+  const onSort = (key: SortKey) => setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: DEFAULT_DIR[key] }));
   const [investigating, setInvestigating] = useState<string | null>(null);
   // shortcut: history only grows while this tab is on screen; sample in the background if gaps bother anyone.
   const [history, setHistory] = useState<Sample[]>([]);
@@ -60,13 +68,17 @@ export default function SystemMonitor({ active }: { active: boolean }) {
   const processes = useMemo(() => {
     if (!snapshot) return [];
     const list = snapshot.topProcesses.filter((p) => matchesSearch(filter, p.name, p.pid, p.exePath));
+    // Ascending comparisons; PID breaks ties so equal rows don't swap places on every refresh.
     const compare: Record<SortKey, (a: ProcessSnapshot, b: ProcessSnapshot) => number> = {
-      memory: (a, b) => b.memoryBytes - a.memoryBytes,
-      cpu: (a, b) => b.cpuUsagePercent - a.cpuUsagePercent,
-      name: (a, b) => a.name.localeCompare(b.name),
+      memory: (a, b) => a.memoryBytes - b.memoryBytes,
+      cpu: (a, b) => a.cpuUsagePercent - b.cpuUsagePercent,
+      name: (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }),
+      pid: (a, b) => a.pid - b.pid,
     };
-    return list.sort(compare[sortKey]);
-  }, [snapshot, filter, sortKey]);
+    const sign = sort.dir === "asc" ? 1 : -1;
+    return list.sort((a, b) => sign * compare[sort.key](a, b) || a.pid - b.pid);
+  }, [snapshot, filter, sort]);
+  const shown = showAll ? processes : processes.slice(0, ROW_LIMIT);
 
   async function handleKill(p: ProcessSnapshot) {
     const ok = await confirmAction(
@@ -85,23 +97,31 @@ export default function SystemMonitor({ active }: { active: boolean }) {
   }
 
   if (!snapshot) {
-    return error ? <div className="panel error">Failed to read system stats: {error}</div> : <div className="panel">Loading…</div>;
+    return error ? (
+      <div role="alert" className="alert alert-error alert-soft">
+        Failed to read system stats: {error}
+      </div>
+    ) : (
+      <div className="flex items-center gap-2 text-base-content/60">
+        <span className="loading loading-spinner loading-sm" /> Loading…
+      </div>
+    );
   }
 
   const memPercent = (snapshot.usedMemoryBytes / snapshot.totalMemoryBytes) * 100;
 
   return (
-    <div className="panel">
-      <header className="view-header">
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1>System Monitor</h1>
-          <p className="muted">
+          <p className="text-base-content/60">
             {[snapshot.hostName, snapshot.osVersion, `up ${formatDuration(snapshot.uptimeSeconds)}`].filter(Boolean).join(" · ")}
           </p>
         </div>
       </header>
 
-      <div className="stat-grid">
+      <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
         <Stat label="CPU" value={`${snapshot.cpuUsagePercent.toFixed(0)}%`} sub={snapshot.cpuBrand || `${coreCount} cores`} percent={snapshot.cpuUsagePercent} />
         <Stat
           label="Memory"
@@ -112,11 +132,11 @@ export default function SystemMonitor({ active }: { active: boolean }) {
         <Stat label="Processes" value={String(snapshot.processCount)} sub={`${coreCount} logical cores`} />
       </div>
 
-      <div className="chart-pair">
-        <section className="card">
-          <div className="card-header">
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section className="card card-border bg-base-100 p-4 gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2>CPU utilization</h2>
-            <span className="muted small">last {(HISTORY * REFRESH_INTERVAL_MS) / 60000} min · 0–100%</span>
+            <span className="text-base-content/60 text-xs">last {(HISTORY * REFRESH_INTERVAL_MS) / 60000} min · 0–100%</span>
           </div>
           <LineChart
             label="CPU utilization"
@@ -127,10 +147,10 @@ export default function SystemMonitor({ active }: { active: boolean }) {
             format={(v) => `${v.toFixed(1)}%`}
           />
         </section>
-        <section className="card">
-          <div className="card-header">
+        <section className="card card-border bg-base-100 p-4 gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2>Memory in use</h2>
-            <span className="muted small">of {formatBytes(snapshot.totalMemoryBytes)}</span>
+            <span className="text-base-content/60 text-xs">of {formatBytes(snapshot.totalMemoryBytes)}</span>
           </div>
           <LineChart
             label="Memory in use"
@@ -139,22 +159,22 @@ export default function SystemMonitor({ active }: { active: boolean }) {
             capacity={HISTORY}
             intervalMs={REFRESH_INTERVAL_MS}
             format={formatBytes}
-            color="#a78bfa"
+            color="var(--color-secondary)"
           />
         </section>
       </div>
 
-      <section className="card">
-        <div className="card-header">
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>Utilization by logical processor</h2>
-          <span className="muted small">{coreCount} logical processors</span>
+          <span className="text-base-content/60 text-xs">{coreCount} logical processors</span>
         </div>
-        <div className="core-grid">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
           {snapshot.perCoreUsagePercent.map((usage, i) => (
-            <div key={i} className="core-tile">
-              <div className="core-tile-head">
+            <div key={i} className="flex flex-col gap-1">
+              <div className="flex justify-between text-xs">
                 <span>CPU {i}</span>
-                <span className="muted">{usage.toFixed(0)}%</span>
+                <span className="text-base-content/60">{usage.toFixed(0)}%</span>
               </div>
               <LineChart
                 label={`CPU ${i}`}
@@ -172,7 +192,7 @@ export default function SystemMonitor({ active }: { active: boolean }) {
         <MeterRow label="Swap" used={snapshot.usedSwapBytes} total={snapshot.totalSwapBytes} />
       </section>
 
-      <section className="card">
+      <section className="card card-border bg-base-100 p-4 gap-3">
         <h2>Drives</h2>
         {snapshot.disks.map((disk) => (
           <MeterRow
@@ -185,44 +205,44 @@ export default function SystemMonitor({ active }: { active: boolean }) {
         ))}
       </section>
 
-      <section className="card">
-        <div className="card-header">
+      <section className="card card-border bg-base-100 p-4 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>Processes</h2>
           <SearchField placeholder="Filter by name, PID, or path" value={filter} onChange={setFilter} />
         </div>
-        {error && <div className="error">{error}</div>}
-        {notice && <div className="info">{notice}</div>}
+        {error && <div className="alert alert-error alert-soft">{error}</div>}
+        {notice && <div className="alert alert-info alert-soft">{notice}</div>}
         {searchExcludesEveryEntry(filter, snapshot.topProcesses.length, processes.length) ? (
           <SearchEmptyNotice onClear={() => setFilter("")} />
         ) : (
-        <table>
+        <table className="table table-sm">
           <thead>
             <tr>
-              <SortHeader label="Name" k="name" current={sortKey} onSort={setSortKey} />
-              <th>PID</th>
-              <SortHeader label="CPU" k="cpu" current={sortKey} onSort={setSortKey} />
-              <SortHeader label="Memory" k="memory" current={sortKey} onSort={setSortKey} />
+              <SortHeader label="Name" k="name" sort={sort} onSort={onSort} />
+              <SortHeader label="PID" k="pid" sort={sort} onSort={onSort} />
+              <SortHeader label="CPU" k="cpu" sort={sort} onSort={onSort} />
+              <SortHeader label="Memory" k="memory" sort={sort} onSort={onSort} />
               <th></th>
             </tr>
           </thead>
           <tbody>
-            {processes.map((p) => (
+            {shown.map((p) => (
               <tr key={p.pid}>
                 <td title={p.exePath ?? undefined}>{p.name}</td>
-                <td className="muted">{p.pid}</td>
+                <td className="text-base-content/60">{p.pid}</td>
                 {/* sysinfo reports per-core share; normalize to whole-machine like Task Manager. */}
                 <td>{(p.cpuUsagePercent / coreCount).toFixed(1)}%</td>
                 <td>{formatBytes(p.memoryBytes)}</td>
-                <td className="row-actions nowrap">
-                  <button className="link" title={`Look up "${p.name}" on the web`} onClick={() => openExternal(searchOnlineUrl(p.name))}>
+                <td className="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
+                  <button className="link link-primary" title={`Look up "${p.name}" on the web`} onClick={() => openExternal(searchOnlineUrl(p.name))}>
                     Search online
                   </button>
                   {p.exePath && (
-                    <button className="link" onClick={() => setInvestigating(p.exePath)}>
+                    <button className="link link-primary" onClick={() => setInvestigating(p.exePath)}>
                       Investigate
                     </button>
                   )}
-                  <button className="link danger" onClick={() => handleKill(p)}>
+                  <button className="link link-primary text-error" onClick={() => handleKill(p)}>
                     End
                   </button>
                 </td>
@@ -231,8 +251,20 @@ export default function SystemMonitor({ active }: { active: boolean }) {
           </tbody>
         </table>
         )}
+        {processes.length > ROW_LIMIT && (
+          <div className="flex flex-wrap items-center gap-3 text-xs text-base-content/60">
+            <span>
+              {showAll ? `All ${processes.length} processes.` : `First ${ROW_LIMIT} of ${processes.length} processes, in the order chosen above.`}
+            </span>
+            <button className="link link-primary" onClick={() => setShowAll((v) => !v)}>
+              {showAll ? `Show the first ${ROW_LIMIT}` : `Show all ${processes.length}`}
+            </button>
+          </div>
+        )}
         {snapshot.processCount > snapshot.topProcesses.length && (
-          <p className="muted small">Showing the {snapshot.topProcesses.length} processes using the most memory.</p>
+          <p className="text-base-content/60 text-xs">
+            {snapshot.processCount - snapshot.topProcesses.length} more processes aren't listed (only the {snapshot.topProcesses.length} using the most memory are read).
+          </p>
         )}
       </section>
       {investigating && <InvestigatePanel path={investigating} onClose={() => setInvestigating(null)} />}
@@ -240,28 +272,34 @@ export default function SystemMonitor({ active }: { active: boolean }) {
   );
 }
 
-function SortHeader({ label, k, current, onSort }: { label: string; k: SortKey; current: SortKey; onSort: (k: SortKey) => void }) {
+function SortHeader({ label, k, sort, onSort }: { label: string; k: SortKey; sort: { key: SortKey; dir: SortDir }; onSort: (k: SortKey) => void }) {
+  const active = sort.key === k;
   return (
-    <th className="sortable" onClick={() => onSort(k)}>
-      {label}
-      {current === k ? " ▾" : ""}
+    <th aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+      <button
+        type="button"
+        className={`inline-flex items-center gap-1 cursor-pointer select-none hover:text-base-content ${active ? "text-base-content" : ""}`}
+        onClick={() => onSort(k)}
+        title={`Sort by ${label.toLowerCase()}${active ? ` (click to reverse)` : ""}`}
+      >
+        {label}
+        <span className={active ? "" : "opacity-30"} aria-hidden>
+          {active ? (sort.dir === "asc" ? "▲" : "▼") : "↕"}
+        </span>
+      </button>
     </th>
   );
 }
 
 function Stat({ label, value, sub, percent }: { label: string; value: string; sub: string; percent?: number }) {
   return (
-    <div className="stat card">
-      <span className="stat-label">{label}</span>
-      <span className="stat-value">{value}</span>
-      <span className="muted small ellipsis" title={sub}>
+    <div className="stat">
+      <span className="stat-title">{label}</span>
+      <span className="stat-value text-2xl">{value}</span>
+      <span className="stat-desc truncate" title={sub}>
         {sub}
       </span>
-      {percent !== undefined && (
-        <div className="meter">
-          <div className={`meter-fill ${levelClass(percent)}`} style={{ width: `${percent}%` }} />
-        </div>
-      )}
+      {percent !== undefined && <progress className={`progress ${usageProgress(percent)} mt-2 h-1.5 w-full`} value={percent} max={100} />}
     </div>
   );
 }
@@ -269,22 +307,15 @@ function Stat({ label, value, sub, percent }: { label: string; value: string; su
 function MeterRow({ label, hint, used, total }: { label: string; hint?: string; used: number; total: number }) {
   const percent = total > 0 ? (used / total) * 100 : 0;
   return (
-    <div className="meter-row">
-      <span className="meter-label" title={hint}>
+    <div className="grid grid-cols-[6rem_1fr_auto] items-center gap-3 text-xs">
+      <span className="truncate" title={hint}>
         {label}
       </span>
-      <div className="meter">
-        <div className={`meter-fill ${levelClass(percent)}`} style={{ width: `${percent}%` }} />
-      </div>
-      <span className="meter-value">
+      <progress className={`progress ${usageProgress(percent)}`} value={percent} max={100} />
+      <span className="whitespace-nowrap text-base-content/60">
         {formatBytes(used)} / {formatBytes(total)}
       </span>
     </div>
   );
 }
 
-function levelClass(percent: number): string {
-  if (percent >= 90) return "critical";
-  if (percent >= 75) return "high";
-  return "";
-}

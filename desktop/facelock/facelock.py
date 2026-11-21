@@ -406,17 +406,39 @@ def offender(scores, me, cfg):
     return others[0] if others else None
 
 
-def open_camera(index):
+def open_camera(index, attempts=3):
+    """Opens a camera, retrying briefly: a camera that's waking up (or was just released by
+    another app) can fail the first open on macOS, then work a second later."""
     backend = cv2.CAP_DSHOW if IS_WINDOWS else cv2.CAP_AVFOUNDATION if IS_MAC else cv2.CAP_ANY
-    cap = cv2.VideoCapture(index, backend)
-    if not cap.isOpened():
+    cap = None
+    for attempt in range(attempts):
+        cap = cv2.VideoCapture(index, backend)
+        if cap.isOpened():
+            break
         cap.release()
+        cap = None
+        if attempt + 1 < attempts:
+            time.sleep(1)
+    if cap is None:
         return None
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
     for _ in range(5):  # let auto-exposure settle
         cap.read()
     return cap
+
+
+def camera_error(index, kind="open"):
+    """What to tell the user when a camera can't be used. On macOS the usual cause is the camera
+    permission of the app that started FaceLock, which macOS denies silently."""
+    problem = f"Can't open camera {index}." if kind == "open" else f"Camera {index} gives no picture."
+    if IS_MAC:
+        return (f"{problem} macOS may not have allowed the app that started FaceLock to use the camera: turn it on in "
+                "System Settings > Privacy & Security > Camera (Desktop Analyser, or for the browser preview the terminal or "
+                "editor running it), then try again. Another app may also be using the camera, or pick another camera in Settings.")
+    if kind == "open":
+        return f"{problem} Check that no other app is using it, or pick another camera in Settings."
+    return f"{problem} Another app may be using it, or pick another camera in Settings."
 
 
 def grab(cap):
@@ -671,7 +693,7 @@ def cmd_cameras(cfg, args):
     found = []
     try:
         for i in range(6):
-            cap = open_camera(i)
+            cap = open_camera(i, attempts=1)  # listing: a missing index shouldn't cost 2 s each
             if cap is None:
                 continue
             frame = grab(cap)
@@ -691,7 +713,7 @@ def cmd_enroll(cfg, args):
     try:
         cap = open_camera(args.camera)
         if cap is None:
-            fail(f"Cannot open camera {args.camera}")
+            fail(camera_error(args.camera))
         crops, target = [], 25
         print(f"{name}: look at the camera. Slowly turn your head a little left/right/up/down. Press Q to abort.", file=sys.stderr)
         last, last_frame = 0, time.time()
@@ -700,7 +722,7 @@ def cmd_enroll(cfg, args):
             if frame is None:
                 if time.time() - last_frame > 5:
                     cap.release()
-                    fail("The camera gives no picture. Another app may be using it, or pick another camera in Settings.")
+                    fail(camera_error(args.camera, "picture"))
                 continue
             last_frame = time.time()
             faces = eng.faces(frame)
@@ -744,7 +766,7 @@ def cmd_test(cfg, args):
     eng, owner = FaceEngine(cfg), load_allowed(cfg)
     cap = open_camera(args.camera)
     if cap is None:
-        sys.exit(f"Cannot open camera {args.camera}")
+        sys.exit(camera_error(args.camera))
     print("Preview only - nothing will be locked. Press Q to quit.")
     track, track_time = None, 0.0
     while True:

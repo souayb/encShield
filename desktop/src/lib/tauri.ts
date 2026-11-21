@@ -487,7 +487,8 @@ export interface PowerInfo {
   /** Effective speed as % of base clock; above 100 means boosting. */
   performancePct: number;
   corePerformancePct: number[];
-  thermalZones: { name: string; celsius: number }[];
+  /** `sensor`: the raw sensor name on macOS (`PMU tdie3`), shown as a tooltip. */
+  thermalZones: { name: string; celsius: number; sensor?: string }[];
   batteryPercent: number | null;
   onAc: boolean;
   powerPlan: string | null;
@@ -498,11 +499,38 @@ export interface PowerInfo {
   efficiencyCores?: number | null;
   /** What this system can't report, in plain words. */
   note?: string | null;
+  /** Apple silicon: average of the CPU die sensors. */
+  cpuCelsius?: number | null;
+  /** Apple silicon: live clock per CPU cluster (IOReport), sampled over 250 ms. */
+  clusters?: ClusterSpeed[];
+  coreSpeeds?: CoreSpeed[];
+}
+
+export interface ClusterSpeed {
+  name: string;
+  kind: "performance" | "efficiency";
+  /** Average clock while running; 0 when idle the whole sample. */
+  mhz: number;
+  maxMhz: number;
+  activePct: number;
+}
+
+export interface CoreSpeed {
+  name: string;
+  kind: "performance" | "efficiency";
+  mhz: number;
+  activePct: number;
 }
 
 export async function getPowerInfo(): Promise<PowerInfo> {
   const raw = await call<PowerInfo>("get_power_info");
-  return { ...raw, corePerformancePct: many(raw.corePerformancePct), thermalZones: many(raw.thermalZones) };
+  return {
+    ...raw,
+    corePerformancePct: many(raw.corePerformancePct),
+    thermalZones: many(raw.thermalZones),
+    clusters: raw.clusters ? many(raw.clusters) : [],
+    coreSpeeds: raw.coreSpeeds ? many(raw.coreSpeeds) : [],
+  };
 }
 
 export interface ProxyRequest {
@@ -620,4 +648,108 @@ export function faceLock<T = unknown>(folder: string, args: string[]): Promise<T
 /** Installs this app's FaceLock scripts into the folder (the previous facelock.py is kept as .bak) and runs FaceLock's installer; returns its output. */
 export function faceLockUpdate(folder: string): Promise<string> {
   return call("facelock_update", { folder });
+}
+
+// ---------- Camera, microphone, screen recording, location (core/src/sensors.rs) ----------
+
+export type SensorKind = "camera" | "microphone" | "screen" | "location";
+
+export interface SensorApp {
+  bundleId: string;
+  name: string;
+  path: string | null;
+  /** Part of macOS itself. */
+  system: boolean;
+}
+
+export interface SensorSession {
+  kind: SensorKind;
+  app: SensorApp;
+  startMs: number;
+  /** null while still in use. */
+  endMs: number | null;
+}
+
+export interface SensorGrant {
+  kind: Exclude<SensorKind, "location">;
+  app: SensorApp;
+  access: "allowed" | "denied" | "limited";
+  changedMs: number | null;
+}
+
+export interface SensorReport {
+  supported: boolean;
+  active: SensorSession[];
+  sessions: SensorSession[];
+  historySinceMs: number;
+  /** null when the permission list couldn't be read: see grantsError. */
+  grants: SensorGrant[] | null;
+  /** "full-disk-access" when macOS blocked reading the privacy database. */
+  grantsError: string | null;
+  error: string | null;
+}
+
+// ---------- Process audit: hidden processes and abnormal behaviour (core/src/processes.rs) ----------
+
+export interface ProcessView {
+  name: string;
+  detail: string;
+  count: number;
+}
+
+export interface HiddenProcess {
+  pid: number;
+  name: string | null;
+  exePath: string | null;
+  seenBy: string[];
+  missingFrom: string[];
+  severity: Severity;
+  message: string;
+}
+
+export interface ProcessFinding {
+  pid: number;
+  parentPid: number | null;
+  name: string;
+  exePath: string | null;
+  parentName: string | null;
+  commandLine: string;
+  userId: number | null;
+  cpuPercent: number;
+  startedMs: number;
+  signature: { status: string; signer: string | null } | null;
+  severity: Severity;
+  flags: NetFlag[];
+}
+
+export interface ProcessAudit {
+  supported: boolean;
+  scannedAtMs: number;
+  durationMs: number;
+  processCount: number;
+  views: ProcessView[];
+  hidden: HiddenProcess[];
+  findings: ProcessFinding[];
+  systemFlags: NetFlag[];
+  error: string | null;
+}
+
+export function auditProcesses(): Promise<ProcessAudit> {
+  return call("audit_processes");
+}
+
+export function getSensorReport(hours: number): Promise<SensorReport> {
+  return call("get_sensor_report", { hours });
+}
+
+/** The app must ask again before it can use this device (macOS `tccutil reset`). */
+export function resetSensorAccess(kind: SensorKind, bundleId: string): Promise<void> {
+  return call("reset_sensor_access", { kind, bundleId });
+}
+
+export type PrivacyPane = "full-disk-access" | "camera" | "microphone" | "screen" | "location";
+
+/** Opens the matching System Settings privacy pane. */
+export function openPrivacyPane(pane: PrivacyPane): Promise<void> {
+  return call("open_privacy_pane", { pane });
 }

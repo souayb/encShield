@@ -2,7 +2,9 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import SystemMonitor from "./components/SystemMonitor";
 import SecurityCenter from "./components/SecurityCenter";
 import NetworkMonitor from "./components/NetworkMonitor";
+import ProcessAudit from "./components/ProcessAudit";
 import Privacy from "./components/Privacy";
+import CameraMic from "./components/CameraMic";
 import DiskAnalyzer from "./components/DiskAnalyzer";
 import Cleaner from "./components/Cleaner";
 import StartupApps from "./components/StartupApps";
@@ -18,14 +20,17 @@ import { useFlightRecorder } from "./lib/flight";
 import { formatClock } from "./lib/format";
 import { DataSource, dataSource, setBrowserDataSource } from "./lib/tauri";
 import { NetAlert, startRecorder, useRecorder } from "./lib/recorder";
+import { sevAlert } from "./lib/ui";
 
-type Tab = "monitor" | "security" | "network" | "privacy" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai";
+type Tab = "monitor" | "security" | "processes" | "network" | "privacy" | "sensors" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai";
 
 const TABS: { id: Tab; label: string; icon: string; advanced?: boolean }[] = [
   { id: "monitor", label: "System Monitor", icon: "◔" },
   { id: "security", label: "Security", icon: "⛨" },
+  { id: "processes", label: "Processes", icon: "⌬" },
   { id: "network", label: "Network", icon: "⇄" },
   { id: "privacy", label: "Privacy", icon: "◐" },
+  { id: "sensors", label: "Camera & Mic", icon: "◎" },
   { id: "disk", label: "Disk Analyzer", icon: "▤" },
   { id: "cleaner", label: "Cleaner", icon: "✧" },
   { id: "startup", label: "Startup Apps", icon: "⏻" },
@@ -54,64 +59,137 @@ export default function App() {
     setVisited((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
   }
 
+  // Narrow windows show the sidebar as an overlay; picking a page closes it.
+  const [navOpen, setNavOpen] = useState(false);
+  const go = (next: Tab) => {
+    open(next);
+    setNavOpen(false);
+  };
+
   return (
-    <div className="app">
-      <nav className="sidebar">
-        <div className="brand">
-          <span className="brand-mark">⛨</span>
-          <span className="nav-label">Desktop Analyser</span>
-        </div>
-        {TABS.map((t, i) => [
-          t.advanced && !TABS[i - 1]?.advanced && (
-            <div key="advanced" className="nav-section">
-              Advanced
-            </div>
-          ),
-          <button key={t.id} className={t.id === tab ? "nav-item active" : "nav-item"} onClick={() => open(t.id)} title={t.label}>
-            <span className="nav-icon" aria-hidden>
-              {t.icon}
+    <div className="drawer lg:drawer-open h-screen">
+      <input id="app-nav" type="checkbox" className="drawer-toggle" checked={navOpen} onChange={(e) => setNavOpen(e.target.checked)} />
+      <div className="drawer-content flex h-screen min-w-0 flex-col">
+        <header className="navbar min-h-12 border-b border-base-300 bg-base-100 px-2 lg:hidden">
+          <label htmlFor="app-nav" className="btn btn-square btn-ghost btn-sm drawer-button" aria-label="Open the menu">
+            ☰
+          </label>
+          <span className="ml-2 font-semibold">{TABS.find((t) => t.id === tab)?.label}</span>
+        </header>
+        <main className="flex-1 overflow-y-auto p-4 lg:p-6">
+          {TABS.filter((t) => visited.has(t.id)).map((t) => (
+            <section key={t.id} hidden={t.id !== tab} className="mx-auto max-w-7xl">
+              {t.id === "monitor" && <SystemMonitor active={tab === "monitor"} />}
+              {t.id === "security" && <SecurityCenter />}
+              {t.id === "processes" && <ProcessAudit active={tab === "processes"} />}
+              {t.id === "network" && <NetworkMonitor active={tab === "network"} onOpenAi={() => open("ai")} />}
+              {t.id === "privacy" && <Privacy active={tab === "privacy"} />}
+              {t.id === "sensors" && <CameraMic active={tab === "sensors"} />}
+              {t.id === "disk" && <DiskAnalyzer />}
+              {t.id === "cleaner" && <Cleaner />}
+              {t.id === "startup" && <StartupApps />}
+              {t.id === "apps" && <InstalledApps />}
+              {t.id === "drivers" && <Drivers />}
+              {t.id === "power" && <PowerFreq active={tab === "power"} />}
+              {t.id === "bench" && <Benchmarks />}
+              {t.id === "flight" && <FlightRecorder />}
+              {t.id === "facelock" && <FaceLock active={tab === "facelock"} />}
+              {t.id === "ai" && (
+                <Suspense
+                  fallback={
+                    <div className="flex items-center gap-2 text-base-content/60">
+                      <span className="loading loading-spinner loading-sm" /> Loading…
+                    </div>
+                  }
+                >
+                  <AiAnalyst active={tab === "ai"} />
+                </Suspense>
+              )}
+            </section>
+          ))}
+        </main>
+      </div>
+      <div className="drawer-side z-40">
+        <label htmlFor="app-nav" aria-label="Close the menu" className="drawer-overlay" />
+        <aside className="flex min-h-full w-60 flex-col border-r border-base-300 bg-base-100">
+          <div className="flex items-center gap-2 px-5 pt-5 pb-3 font-semibold">
+            <span className="text-xl text-primary" aria-hidden>
+              ⛨
             </span>
-            <span className="nav-label">{t.label}</span>
-            {t.id === "network" && unread > 0 && (
-              <span className="nav-count" aria-label={`${unread} new alerts`}>
-                {unread}
-              </span>
+            Desktop Analyser
+          </div>
+          <ul className="menu menu-sm w-full grow gap-0.5 px-3">
+            {TABS.map((t, i) => [
+              t.advanced && !TABS[i - 1]?.advanced && (
+                <li key="advanced" className="menu-title mt-3">
+                  Advanced
+                </li>
+              ),
+              <li key={t.id}>
+                <button className={t.id === tab ? "menu-active bg-primary/15! font-medium text-primary!" : ""} onClick={() => go(t.id)} aria-current={t.id === tab ? "page" : undefined}>
+                  <span className="w-5 text-center" aria-hidden>
+                    {t.icon}
+                  </span>
+                  {t.label}
+                  {t.id === "network" && unread > 0 && (
+                    <span className="badge badge-error badge-sm ml-auto" aria-label={`${unread} new alerts`}>
+                      {unread}
+                    </span>
+                  )}
+                </button>
+              </li>,
+            ])}
+          </ul>
+          <div className="flex flex-col gap-2 p-3">
+            {recording && (
+              <button className="btn btn-error btn-soft btn-sm justify-start" onClick={() => go("flight")} title="Flight Recorder is recording; click to open it">
+                <span className="status status-error animate-pulse" aria-hidden /> Recording {formatClock(Math.round((recording.end - recording.start) / 1000))}
+              </button>
             )}
-          </button>,
-        ])}
-        {recording && (
-          <button className="rec-indicator" onClick={() => open("flight")} title="Flight Recorder is recording; click to open it">
-            <span className="rec-dot" aria-hidden /> Recording {formatClock(Math.round((recording.end - recording.start) / 1000))}
-          </button>
-        )}
-        <SourceBadge />
-      </nav>
-      <main>
-        {TABS.filter((t) => visited.has(t.id)).map((t) => (
-          <section key={t.id} hidden={t.id !== tab} className="view">
-            {t.id === "monitor" && <SystemMonitor active={tab === "monitor"} />}
-            {t.id === "security" && <SecurityCenter />}
-            {t.id === "network" && <NetworkMonitor active={tab === "network"} />}
-            {t.id === "privacy" && <Privacy active={tab === "privacy"} />}
-            {t.id === "disk" && <DiskAnalyzer />}
-            {t.id === "cleaner" && <Cleaner />}
-            {t.id === "startup" && <StartupApps />}
-            {t.id === "apps" && <InstalledApps />}
-            {t.id === "drivers" && <Drivers />}
-            {t.id === "power" && <PowerFreq active={tab === "power"} />}
-            {t.id === "bench" && <Benchmarks />}
-            {t.id === "flight" && <FlightRecorder />}
-            {t.id === "facelock" && <FaceLock active={tab === "facelock"} />}
-            {t.id === "ai" && (
-              <Suspense fallback={<div className="panel">Loading…</div>}>
-                <AiAnalyst active={tab === "ai"} />
-              </Suspense>
-            )}
-          </section>
-        ))}
-      </main>
+            <SourceBadge />
+            <ThemeSwitch />
+          </div>
+        </aside>
+      </div>
       <AlertToasts alerts={alerts} onOpen={() => open("network")} />
     </div>
+  );
+}
+
+const THEME_KEY = "desktop-analyser.theme";
+const LIGHT = "analyser-light";
+const DARK = "analyser-dark";
+
+/** Light/dark switch. Starts from the saved choice, else the system setting. */
+function ThemeSwitch() {
+  const [light, setLight] = useState(() => {
+    try {
+      const saved = localStorage.getItem(THEME_KEY);
+      if (saved) return saved === LIGHT;
+    } catch {
+      // Storage can be unavailable (private mode); fall back to the system setting.
+    }
+    return window.matchMedia?.("(prefers-color-scheme: light)").matches ?? false;
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", light ? LIGHT : DARK);
+    try {
+      localStorage.setItem(THEME_KEY, light ? LIGHT : DARK);
+    } catch {
+      // Not saved; the switch still works for this session.
+    }
+  }, [light]);
+
+  return (
+    <label className="flex cursor-pointer items-center justify-between gap-2 px-1 text-xs text-base-content/60">
+      <span>{light ? "Light theme" : "Dark theme"}</span>
+      <span className="flex items-center gap-1.5">
+        <span aria-hidden>☾</span>
+        <input type="checkbox" className="toggle toggle-xs" checked={light} onChange={(e) => setLight(e.target.checked)} aria-label="Use the light theme" />
+        <span aria-hidden>☀</span>
+      </span>
+    </label>
   );
 }
 
@@ -134,18 +212,20 @@ function AlertToasts({ alerts, onOpen }: { alerts: NetAlert[]; onOpen: () => voi
 
   if (shown.length === 0) return null;
   return (
-    <div className="toast-stack" role="status" aria-live="polite">
+    <div className="toast toast-end toast-bottom z-50" role="status" aria-live="polite">
       {shown.map((a) => (
         <button
           key={a.id}
-          className={`toast sev-${a.severity}`}
+          className={`${sevAlert(a.severity)} max-w-sm cursor-pointer flex-col items-start gap-0.5 text-left shadow-lg`}
           onClick={() => {
             setDismissed((d) => new Set(d).add(a.id));
             onOpen();
           }}
         >
-          <strong>{a.app}</strong> → {a.host}
-          <div className="muted small">{a.message}</div>
+          <span>
+            <strong>{a.app}</strong> → {a.host}
+          </span>
+          <span className="text-xs opacity-80">{a.message}</span>
         </button>
       ))}
     </div>
@@ -160,20 +240,13 @@ function SourceBadge() {
   }, []);
 
   if (source === null || source === "app") return null;
-  return source === "live" ? (
-    <div className="source-badge live">
-      <strong>Live data from this PC</strong>
-      <span>Browser preview, read-only.</span>
-      <button className="link" onClick={() => setBrowserDataSource("mock")}>
-        Use mock data
-      </button>
-    </div>
-  ) : (
-    <div className="source-badge mock">
-      <strong>Mock data</strong>
-      <span>Browser preview with fabricated data.</span>
-      <button className="link" onClick={() => setBrowserDataSource("live")}>
-        Use live data
+  const live = source === "live";
+  return (
+    <div role="status" className={`alert alert-soft alert-vertical items-start gap-0.5 p-3 text-xs ${live ? "alert-success" : "alert-warning"}`}>
+      <strong>{live ? "Live data from this computer" : "Mock data"}</strong>
+      <span>{live ? "Browser preview, read-only." : "Browser preview with fabricated data."}</span>
+      <button className="link" onClick={() => setBrowserDataSource(live ? "mock" : "live")}>
+        {live ? "Use mock data" : "Use live data"}
       </button>
     </div>
   );
