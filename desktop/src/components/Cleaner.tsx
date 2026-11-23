@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CleanerCandidate, cleanItems, confirmAction, scanCleanerCandidates } from "../lib/tauri";
 import { errorMessage, formatBytes } from "../lib/format";
+import ProjectCleaner from "./ProjectCleaner";
 
 const RECYCLE_BIN_ID = "::recycle-bin::"; // mirrors cleaner::RECYCLE_BIN_ID
 
@@ -16,6 +17,21 @@ const CATEGORY_LABEL: Record<string, string> = {
 };
 
 export default function Cleaner() {
+  const [view, setView] = useState<"system" | "projects">("system");
+  return (
+    <div className="flex flex-col gap-4">
+      <h1>Disk Cleaner</h1>
+      <div className="join self-start" role="group" aria-label="Disk Cleaner views">
+        <button className={`btn btn-sm join-item ${view === "system" ? "btn-active" : ""}`} aria-pressed={view === "system"} onClick={() => setView("system")}>System junk</button>
+        <button className={`btn btn-sm join-item ${view === "projects" ? "btn-active" : ""}`} aria-pressed={view === "projects"} onClick={() => setView("projects")}>Project artifacts</button>
+      </div>
+      <div hidden={view !== "system"}><SystemCleaner /></div>
+      <div hidden={view !== "projects"}><ProjectCleaner /></div>
+    </div>
+  );
+}
+
+function SystemCleaner() {
   const [candidates, setCandidates] = useState<CleanerCandidate[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [category, setCategory] = useState<string>("all");
@@ -116,7 +132,6 @@ export default function Cleaner() {
     <div className="flex flex-col gap-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1>Cleaner</h1>
           <p className="text-base-content/60">
             {loading
               ? "Scanning temp, cache and log locations (up to about 20 seconds)…"

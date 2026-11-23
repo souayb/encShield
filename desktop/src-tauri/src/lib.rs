@@ -8,9 +8,11 @@ pub fn run() {
         .manage(commands::system_monitor::MonitorState::default())
         .manage(commands::network::NetworkState::default())
         .manage(commands::sensors::SensorState::default())
+        .manage(commands::cleaner::ProjectCleanerState::default())
         .invoke_handler(tauri::generate_handler![
             commands::system_monitor::get_system_snapshot,
             commands::system_monitor::kill_process,
+            commands::server_monitoring::fleet_query,
             commands::disk_analyzer::scan_directory,
             commands::disk_analyzer::reveal_in_file_manager,
             commands::network::get_network_snapshot,
@@ -22,6 +24,8 @@ pub fn run() {
             commands::sensors::open_privacy_pane,
             commands::cleaner::scan_cleaner_candidates,
             commands::cleaner::clean_items,
+            commands::cleaner::scan_project_artifacts,
+            commands::cleaner::clean_project_artifacts,
             commands::security::run_security_checks,
             commands::startup::list_startup_entries,
             commands::startup::set_startup_entry_enabled,

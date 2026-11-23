@@ -1,0 +1,64 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Plugin } from "vite";
+
+const prefix = "/__fleet/";
+const routes = /^(servers|config|alerts|servers\/[a-zA-Z0-9_.:-]{1,64}\/(dashboard|logs)|traces\/[a-fA-F0-9]{32})$/;
+const limit = 8 * 1024 * 1024;
+
+export function fleetMiddleware(port: number) {
+  const hosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`]);
+  const upstreamPort = Number(process.env.FLEET_API_PORT ?? "18080");
+  return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    if (!req.url?.startsWith(prefix)) return next();
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Cache-Control", "no-store");
+    const send = (status: number, error: string) => {
+      res.statusCode = status;
+      res.end(JSON.stringify({ error }));
+    };
+    const host = req.headers.host ?? "";
+    if (!hosts.has(host) || (req.headers.origin && req.headers.origin !== `http://${host}`) || req.headers["x-fleet-request"] !== "1") {
+      return send(403, "Fleet monitoring requires a local app request.");
+    }
+    if (req.method !== "GET") return send(405, "GET only.");
+    const [rawPath, search = ""] = req.url.slice(prefix.length).split("?", 2);
+    const path = rawPath.replace(/%3a/gi, ":");
+    if (!routes.test(path) || path.split("/").some((part) => part === "." || part === "..")) return send(404, "Unknown monitoring endpoint.");
+    if (!Number.isInteger(upstreamPort) || upstreamPort < 1 || upstreamPort > 65535) return send(503, "Invalid Fleet Monitor API port.");
+
+    try {
+      const params = new URLSearchParams(search);
+      const upstream = await fetch(`http://127.0.0.1:${upstreamPort}/api/${path}?${params}`, {
+        redirect: "error",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!upstream.ok) return send(upstream.status, `Fleet Monitor returned HTTP ${upstream.status}.`);
+      if (!upstream.headers.get("content-type")?.includes("application/json") || !upstream.body) {
+        return send(502, "Fleet Monitor did not return JSON.");
+      }
+      const buffers: Buffer[] = [];
+      let size = 0;
+      for await (const block of upstream.body as unknown as AsyncIterable<Uint8Array>) {
+        size += block.length;
+        if (size > limit) return send(502, "Fleet Monitor response is too large.");
+        buffers.push(Buffer.from(block));
+      }
+      res.end(Buffer.concat(buffers));
+    } catch {
+      send(502, `Could not reach the Fleet Monitor API on 127.0.0.1:${upstreamPort}.`);
+    }
+  };
+}
+
+export function fleetBridge(): Plugin {
+  return {
+    name: "fleet-monitoring-local-bridge",
+    configureServer(server) {
+      server.middlewares.use(fleetMiddleware(server.config.server.port ?? 1420));
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(fleetMiddleware(server.config.preview.port ?? 1421));
+    },
+  };
+}

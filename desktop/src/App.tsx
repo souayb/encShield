@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import SystemMonitor from "./components/SystemMonitor";
+import ServerMonitoring from "./components/ServerMonitoring";
 import SecurityCenter from "./components/SecurityCenter";
 import NetworkMonitor from "./components/NetworkMonitor";
 import ProcessAudit from "./components/ProcessAudit";
@@ -22,9 +23,9 @@ import { DataSource, dataSource, setBrowserDataSource } from "./lib/tauri";
 import { NetAlert, startRecorder, useRecorder } from "./lib/recorder";
 import { sevAlert } from "./lib/ui";
 
-type Tab = "monitor" | "security" | "processes" | "network" | "privacy" | "sensors" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai";
+type Tab = "monitor" | "security" | "processes" | "network" | "privacy" | "sensors" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai" | "servers";
 
-const TABS: { id: Tab; label: string; icon: string; advanced?: boolean }[] = [
+const TABS: { id: Tab; label: string; icon: string; group?: string }[] = [
   { id: "monitor", label: "System Monitor", icon: "◔" },
   { id: "security", label: "Security", icon: "⛨" },
   { id: "processes", label: "Processes", icon: "⌬" },
@@ -32,22 +33,23 @@ const TABS: { id: Tab; label: string; icon: string; advanced?: boolean }[] = [
   { id: "privacy", label: "Privacy", icon: "◐" },
   { id: "sensors", label: "Camera & Mic", icon: "◎" },
   { id: "disk", label: "Disk Analyzer", icon: "▤" },
-  { id: "cleaner", label: "Cleaner", icon: "✧" },
+  { id: "cleaner", label: "Disk Cleaner", icon: "✧" },
   { id: "startup", label: "Startup Apps", icon: "⏻" },
-  { id: "apps", label: "Installed Apps", icon: "▦", advanced: true },
-  { id: "drivers", label: "Drivers", icon: "⚙", advanced: true },
-  { id: "power", label: "Power & Freq", icon: "ϟ", advanced: true },
-  { id: "bench", label: "Benchmarks", icon: "◷", advanced: true },
-  { id: "flight", label: "Flight Recorder", icon: "◉", advanced: true },
-  { id: "facelock", label: "FaceLock", icon: "☺", advanced: true },
-  { id: "ai", label: "AI Analyst", icon: "✦", advanced: true },
+  { id: "apps", label: "Installed Apps", icon: "▦", group: "Advanced" },
+  { id: "drivers", label: "Drivers", icon: "⚙", group: "Advanced" },
+  { id: "power", label: "Power & Freq", icon: "ϟ", group: "Advanced" },
+  { id: "bench", label: "Benchmarks", icon: "◷", group: "Advanced" },
+  { id: "flight", label: "Flight Recorder", icon: "◉", group: "Advanced" },
+  { id: "facelock", label: "FaceLock", icon: "☺", group: "Advanced" },
+  { id: "ai", label: "AI Analyst", icon: "✦", group: "Advanced" },
+  { id: "servers", label: "Server Monitoring", icon: "▥", group: "Infrastructure" },
 ];
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>("monitor");
+  const [tab, setTab] = useState<Tab>(() => new URLSearchParams(window.location.search).get("view") === "servers" ? "servers" : "monitor");
   // Tabs stay mounted once opened so switching back doesn't redo a slow scan
   // (security probe, cleaner scan) or lose a disk tree the user was browsing.
-  const [visited, setVisited] = useState<Set<Tab>>(new Set(["monitor"]));
+  const [visited, setVisited] = useState<Set<Tab>>(() => new Set([tab]));
   const alerts = useRecorder((s) => s.alerts);
   const unread = alerts.filter((a) => !a.read).length;
   const { recording } = useFlightRecorder();
@@ -78,8 +80,9 @@ export default function App() {
         </header>
         <main className="flex-1 overflow-y-auto p-4 lg:p-6">
           {TABS.filter((t) => visited.has(t.id)).map((t) => (
-            <section key={t.id} hidden={t.id !== tab} className="mx-auto max-w-7xl">
+            <section key={t.id} hidden={t.id !== tab} className={t.id === "servers" ? undefined : "mx-auto max-w-7xl"}>
               {t.id === "monitor" && <SystemMonitor active={tab === "monitor"} />}
+              {t.id === "servers" && <ServerMonitoring active={tab === "servers"} onAiSettings={() => go("ai")} />}
               {t.id === "security" && <SecurityCenter />}
               {t.id === "processes" && <ProcessAudit active={tab === "processes"} />}
               {t.id === "network" && <NetworkMonitor active={tab === "network"} onOpenAi={() => open("ai")} />}
@@ -120,9 +123,9 @@ export default function App() {
           </div>
           <ul className="menu menu-sm w-full grow gap-0.5 px-3">
             {TABS.map((t, i) => [
-              t.advanced && !TABS[i - 1]?.advanced && (
-                <li key="advanced" className="menu-title mt-3">
-                  Advanced
+              t.group && t.group !== TABS[i - 1]?.group && (
+                <li key={t.group} className="menu-title mt-3">
+                  {t.group}
                 </li>
               ),
               <li key={t.id}>
@@ -141,17 +144,17 @@ export default function App() {
             ])}
           </ul>
           <div className="flex flex-col gap-2 p-3">
-            {recording && (
+            {recording && tab !== "servers" && (
               <button className="btn btn-error btn-soft btn-sm justify-start" onClick={() => go("flight")} title="Flight Recorder is recording; click to open it">
                 <span className="status status-error animate-pulse" aria-hidden /> Recording {formatClock(Math.round((recording.end - recording.start) / 1000))}
               </button>
             )}
-            <SourceBadge />
+            <SourceBadge hidden={tab === "servers"} />
             <ThemeSwitch />
           </div>
         </aside>
       </div>
-      <AlertToasts alerts={alerts} onOpen={() => open("network")} />
+      <AlertToasts alerts={alerts} visible={tab !== "servers"} onOpen={() => open("network")} />
     </div>
   );
 }
@@ -196,7 +199,7 @@ function ThemeSwitch() {
 const TOAST_MS = 10_000;
 
 /** Pops medium/high alerts that arrive while the app is open, on any tab. */
-function AlertToasts({ alerts, onOpen }: { alerts: NetAlert[]; onOpen: () => void }) {
+function AlertToasts({ alerts, visible, onOpen }: { alerts: NetAlert[]; visible: boolean; onOpen: () => void }) {
   const [since] = useState(() => Date.now());
   const [now, setNow] = useState(() => Date.now());
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
@@ -210,7 +213,7 @@ function AlertToasts({ alerts, onOpen }: { alerts: NetAlert[]; onOpen: () => voi
     return () => window.clearTimeout(t);
   });
 
-  if (shown.length === 0) return null;
+  if (!visible || shown.length === 0) return null;
   return (
     <div className="toast toast-end toast-bottom z-50" role="status" aria-live="polite">
       {shown.map((a) => (
@@ -233,13 +236,13 @@ function AlertToasts({ alerts, onOpen }: { alerts: NetAlert[]; onOpen: () => voi
 }
 
 /** Tells browser-preview users whether they're looking at their PC or at fake data. */
-function SourceBadge() {
+function SourceBadge({ hidden }: { hidden: boolean }) {
   const [source, setSource] = useState<DataSource | null>(null);
   useEffect(() => {
     dataSource().then(setSource);
   }, []);
 
-  if (source === null || source === "app") return null;
+  if (hidden || source === null || source === "app") return null;
   const live = source === "live";
   return (
     <div role="status" className={`alert alert-soft alert-vertical items-start gap-0.5 p-3 text-xs ${live ? "alert-success" : "alert-warning"}`}>

@@ -8,6 +8,7 @@ pub mod privacy;
 pub mod processes;
 pub mod security;
 pub mod sensors;
+pub mod server_monitoring;
 pub mod startup;
 pub mod system_monitor;
 pub mod threat;

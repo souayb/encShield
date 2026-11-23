@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && tsc -p tsconfig.node.json && vite build",
+    "test": "tsx --test live/fleetBridge.test.ts",
     "preview": "vite preview",
     "tauri": "tauri",
     "mcp": "tsx mcp/server.ts",

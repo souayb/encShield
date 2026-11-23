@@ -2,6 +2,17 @@ use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
+pub(crate) fn is_indirection(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // Windows marks junctions and volume mount points as reparse points.
+        metadata.is_symlink() || metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    metadata.is_symlink()
+}
+
 /// Recursively sums file sizes under `path`. Symlinks are not followed (their
 /// own directory-entry size is counted, not the target's) to avoid double
 /// counting or infinite loops on symlink cycles.
@@ -34,7 +45,7 @@ pub fn dir_size_until(path: &Path, deadline: Instant) -> (u64, bool) {
             return (total, false);
         }
         let Ok(metadata) = fs::symlink_metadata(&current) else { continue };
-        if metadata.is_symlink() {
+        if is_indirection(&metadata) {
             continue;
         }
         if metadata.is_file() {

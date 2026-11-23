@@ -1,0 +1,52 @@
+// COPY THIS FILE TO EACH LINUX HOST AND REPLACE the three values below:
+//   vps-01              -> unique ID from server/servers.json
+//   100.100.100.100     -> private Tailscale IP of the monitoring VPS
+// Do NOT point these URLs at the public internet. Loki and Prometheus do not
+// authenticate incoming writes in this starter deployment.
+
+prometheus.exporter.unix "host" {}
+
+discovery.relabel "host" {
+  targets = prometheus.exporter.unix.host.targets
+  rule {
+    target_label = "instance"
+    replacement  = "vps-01"
+  }
+  rule {
+    target_label = "job"
+    replacement  = "node"
+  }
+}
+
+prometheus.scrape "host" {
+  targets         = discovery.relabel.host.output
+  forward_to      = [prometheus.remote_write.central.receiver]
+  scrape_interval = "15s"
+}
+
+prometheus.remote_write "central" {
+  endpoint {
+    url = "http://100.100.100.100:9090/api/v1/write"
+  }
+}
+
+loki.relabel "journal" {
+  forward_to = []
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+}
+
+loki.source.journal "system" {
+  max_age       = "1h"
+  labels        = { instance = "vps-01", job = "journal" }
+  relabel_rules = loki.relabel.journal.rules
+  forward_to    = [loki.write.central.receiver]
+}
+
+loki.write "central" {
+  endpoint {
+    url = "http://100.100.100.100:3100/loki/api/v1/push"
+  }
+}
