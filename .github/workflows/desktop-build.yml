@@ -102,6 +102,14 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Test Fleet Monitor bridge
+        if: inputs.platform == 'linux'
+        run: npm test
+
+      - name: Test Fleet Monitor hub
+        if: inputs.platform == 'linux'
+        run: cargo test --locked --manifest-path monitoring/hub/Cargo.toml
+
       - name: Test desktop-core
         # Platform probes are chosen at runtime, so the whole suite runs everywhere
         # (the macOS job also runs the live probes against the runner).

@@ -1,0 +1,9 @@
+[
+  {
+    "id": "home-01",
+    "name": "Home server",
+    "group": "Home",
+    "region": "Local network",
+    "kind": "local"
+  }
+]

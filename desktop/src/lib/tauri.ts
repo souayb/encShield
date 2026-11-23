@@ -190,6 +190,31 @@ export function cleanItems(paths: string[]): Promise<CleanResult[]> {
   return call("clean_items", { request: { paths } });
 }
 
+export interface ProjectArtifact {
+  id: number;
+  project: string;
+  kind: string;
+  folder: string;
+  sizeBytes: number;
+  sizeComplete: boolean;
+  modifiedMs: number | null;
+}
+
+export interface ProjectScan {
+  scanId: number;
+  root: string;
+  discoveryComplete: boolean;
+  items: ProjectArtifact[];
+}
+
+export function scanProjectArtifacts(root: string): Promise<ProjectScan> {
+  return invoke("scan_project_artifacts", { root });
+}
+
+export function cleanProjectArtifacts(scanId: number, ids: number[]): Promise<CleanResult[]> {
+  return invoke("clean_project_artifacts", { scanId, ids });
+}
+
 export function runSecurityChecks(): Promise<SecurityReport> {
   return call("run_security_checks");
 }
