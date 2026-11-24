@@ -1,0 +1,33 @@
+policy:
+  id: encshield_linux_baseline
+  file: wazuh-linux-baseline.yml
+  name: encShield Linux baseline
+  description: Read-only checks of kernel settings on Linux endpoints.
+  regex_type: pcre2
+
+requirements:
+  title: Linux kernel settings are available
+  description: The policy reads live kernel settings from procfs.
+  condition: all
+  rules:
+    - 'f:/proc/sys/kernel/randomize_va_space'
+
+checks:
+  - id: 100001
+    title: Full address space randomization is enabled
+    description: Checks whether the running kernel randomizes memory addresses, including the heap.
+    condition: all
+    rules:
+      - 'f:/proc/sys/kernel/randomize_va_space -> r:^2$'
+  - id: 100002
+    title: Sticky-directory symlink restrictions are enabled
+    description: Checks whether the kernel restricts following other users’ symbolic links in sticky directories.
+    condition: all
+    rules:
+      - 'f:/proc/sys/fs/protected_symlinks -> r:^1$'
+  - id: 100003
+    title: Hard-link protections are enabled
+    description: Checks whether the kernel restricts creating hard links to other users’ files.
+    condition: all
+    rules:
+      - 'f:/proc/sys/fs/protected_hardlinks -> r:^1$'

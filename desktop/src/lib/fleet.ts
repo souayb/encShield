@@ -9,6 +9,7 @@ export interface FleetServer {
   kind: string;
   online: boolean;
   last_sample?: number | null;
+  ssh_host?: string;
   cpu: number | null;
   memory: number | null;
   disk: number | null;
@@ -28,7 +29,74 @@ export interface FleetDashboardData {
 }
 export interface FleetLog { timestamp_ns: string; message: string; labels: Record<string, string> }
 export interface FleetAlert { state: string; labels: Record<string, string>; annotations?: Record<string, string>; activeAt?: string }
-export interface FleetConfig { tracingEnabled: boolean }
+export interface FleetConfig { tracingEnabled: boolean; enrollmentEnabled?: boolean; wazuhEnabled?: boolean }
+
+export interface ServerSetupRequest {
+  id: string;
+  name: string;
+  sshHost: string;
+  installWazuh: boolean;
+  existingServer: boolean;
+}
+
+export interface ServerSetupResult {
+  id: string;
+  registered: boolean;
+  alloy: "pending" | "active" | "failed";
+  wazuh: "skipped" | "active" | "failed";
+  reporting: boolean;
+  message: string;
+}
+export interface SecurityList<T> { total: number; items: T[] }
+export type SecuritySeverity = "critical" | "high" | "medium" | "low";
+export type SecurityCounts = Record<SecuritySeverity, number>;
+export interface WazuhOverview {
+  start: number;
+  end: number;
+  counts: SecurityCounts;
+  timeline: Array<{ at: number; counts: SecurityCounts }>;
+  rules: Array<{ id: string; name: string; count: number }>;
+  techniques: Array<{ id: string; count: number }>;
+}
+export interface WazuhAlert {
+  timestamp: string;
+  rule: { id: string; description: string; level: number; groups?: string[]; mitre?: { id: string[] } };
+  syscheck?: { path?: string };
+}
+export interface WazuhVulnerability {
+  vulnerability: { id: string; severity?: string; score?: { base?: number } };
+  package?: { name?: string; version?: string };
+}
+export interface WazuhPackage { name: string; version: string; architecture?: string }
+export interface WazuhCheck {
+  id: number;
+  title: string;
+  result?: string;
+  status?: string;
+  description?: string;
+  rationale?: string;
+  remediation?: string;
+}
+export type WazuhSection = "events" | "integrity" | "vulnerabilities" | "software" | "checks";
+export type WazuhRow = WazuhAlert | WazuhVulnerability | WazuhPackage | WazuhCheck;
+export interface WazuhDetail extends SecurityList<WazuhRow> {
+  offset: number;
+  pageSize: number;
+  hasNext: boolean;
+  end: number;
+}
+export type WazuhReport = { status: "disabled" } | { status: "unregistered"; agentName: string } | {
+  status: "enrolled";
+  agent: { id: string; name: string; status: string; lastKeepAlive?: string; version?: string; os?: { name?: string; version?: string } };
+  alerts: SecurityList<WazuhAlert> | null;
+  fileIntegrity: SecurityList<WazuhAlert> | null;
+  vulnerabilities: (SecurityList<WazuhVulnerability> & { severity?: SecurityCounts }) | null;
+  overview?: WazuhOverview | null;
+  packages: SecurityList<WazuhPackage> | null;
+  policies: SecurityList<{ policy_id: string; name: string; pass: number; fail: number; invalid: number; score: number }> | null;
+  unavailable: string[];
+  indexerConfigured: boolean;
+};
 
 interface Results {
   servers: FleetServer[];
@@ -37,6 +105,8 @@ interface Results {
   dashboard: FleetDashboardData;
   logs: FleetLog[];
   trace: unknown;
+  security: WazuhReport;
+  securityDetail: WazuhDetail;
 }
 
 type Queries = {
@@ -45,6 +115,8 @@ type Queries = {
   dashboard: { kind: "dashboard"; id: string; minutes: number; end?: number };
   logs: { kind: "logs"; id: string; minutes: number; search: string; end?: number };
   trace: { kind: "trace"; id: string };
+  security: { kind: "security"; id: string; minutes: number; end?: number };
+  securityDetail: { kind: "securityDetail"; id: string; section: WazuhSection; minutes: number; end?: number; offset: number; search: string; severity?: SecuritySeverity; policy?: string };
 };
 
 const demoServers: FleetServer[] = [
@@ -98,6 +170,10 @@ function demoQuery(query: Queries[keyof Queries]): Results[keyof Results] {
     }
     case "trace":
       return { traceID: query.id, spans: [{ name: "GET /api", durationMs: 850 }, { name: "database.query", durationMs: 625 }] };
+    case "security":
+      return { status: "disabled" };
+    case "securityDetail":
+      return { total: 0, items: [], offset: 0, pageSize: 50, hasNext: false, end: 0 };
   }
 }
 
@@ -106,26 +182,48 @@ export interface FleetSource {
   port: number;
 }
 
+export async function setupFleetServer(source: FleetSource, request: ServerSetupRequest): Promise<ServerSetupResult> {
+  if (source.demo) throw new Error("Switch to live data to set up a server.");
+  if (isTauri) return invoke("fleet_setup_server", { port: source.port, request });
+  const response = await fetch("/__fleet/setup", {
+    method: "POST", headers: { "x-fleet-request": "1", "content-type": "application/json" },
+    body: JSON.stringify(request), signal: AbortSignal.timeout(450_000),
+  });
+  if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("Server setup requires the local encShield preview.");
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error ?? `Setup returned HTTP ${response.status}.`);
+  return payload as ServerSetupResult;
+}
+
 export async function queryFleet<K extends keyof Queries>(source: FleetSource, query: Queries[K] & { kind: K }): Promise<Results[K]> {
   if (source.demo) return demoQuery(query) as Results[K];
   if (isTauri) return invoke<Results[K]>("fleet_query", { port: source.port, query });
 
   const args: Queries[keyof Queries] = query;
   let route: string = args.kind;
-  if (args.kind === "dashboard" || args.kind === "logs") {
+  if (args.kind === "dashboard" || args.kind === "logs" || args.kind === "security" || args.kind === "securityDetail") {
     const params = new URLSearchParams({ minutes: String(args.minutes) });
     if (args.kind === "logs") {
       params.set("search", args.search);
       params.set("limit", "120");
     }
+    if (args.kind === "securityDetail") {
+      params.set("section", args.section);
+      params.set("offset", String(args.offset));
+      if (args.search) params.set("search", args.search);
+      if (args.severity) params.set("severity", args.severity);
+      if (args.policy) params.set("policy", args.policy);
+    }
     if (args.end !== undefined) {
       params.set("end", String(args.end));
     }
-    route = `servers/${encodeURIComponent(args.id)}/${args.kind}?${params}`;
+    const endpoint = args.kind === "securityDetail" ? "security/detail" : args.kind;
+    route = `servers/${encodeURIComponent(args.id)}/${endpoint}?${params}`;
   } else if (args.kind === "trace") {
     route = `traces/${encodeURIComponent(args.id)}`;
   }
-  const response = await fetch(`/__fleet/${route}`, { headers: { "x-fleet-request": "1" }, signal: AbortSignal.timeout(13_000) });
+  const security = args.kind === "security" || args.kind === "securityDetail";
+  const response = await fetch(`/__fleet/${route}`, { headers: { "x-fleet-request": "1" }, signal: AbortSignal.timeout(security ? 49_000 : 13_000) });
   if (!response.headers.get("content-type")?.includes("application/json")) {
     throw new Error("Live monitoring requires the desktop app or the local Vite preview with its Fleet Monitor bridge.");
   }

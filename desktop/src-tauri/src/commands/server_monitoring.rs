@@ -1,9 +1,87 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{sync::OnceLock, time::Duration};
 
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 static CLIENT: OnceLock<Result<reqwest::Client, reqwest::Error>> = OnceLock::new();
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerSetup {
+    id: String,
+    name: String,
+    ssh_host: String,
+    install_wazuh: bool,
+    existing_server: bool,
+}
+
+#[tauri::command]
+pub async fn fleet_setup_server(
+    app: tauri::AppHandle,
+    port: u16,
+    request: ServerSetup,
+) -> Result<Value, String> {
+    #[cfg(not(windows))]
+    {
+        let _ = (app, port, request);
+        Err("SSH setup is available on a Windows hub.".into())
+    }
+    #[cfg(windows)]
+    {
+        use std::{
+            io::Write,
+            os::windows::process::CommandExt,
+            path::PathBuf,
+            process::{Command, Stdio},
+        };
+        use tauri::{path::BaseDirectory, Manager};
+        if port == 0 {
+            return Err("Enter a valid Fleet Monitor port.".into());
+        }
+        let source =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../monitoring/setup-server.ps1");
+        let script = if cfg!(debug_assertions) && source.is_file() {
+            source
+        } else {
+            app.path()
+                .resolve("monitoring/setup-server.ps1", BaseDirectory::Resource)
+                .map_err(|error| error.to_string())?
+        };
+        if !cfg!(debug_assertions) && std::env::var_os("FLEET_SETUP_DIR").is_none() {
+            return Err("Set FLEET_SETUP_DIR to the Windows directory mounted as the hub’s registered-server inventory.".into());
+        }
+        let input = serde_json::to_vec(&request).map_err(|error| error.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut child = Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-File"])
+                .arg(script)
+                .arg("-HubPort")
+                .arg(port.to_string())
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .creation_flags(0x0800_0000)
+                .spawn()
+                .map_err(|error| error.to_string())?;
+            child
+                .stdin
+                .take()
+                .ok_or("Could not open server setup input.")?
+                .write_all(&input)
+                .map_err(|error| error.to_string())?;
+            let result = child
+                .wait_with_output()
+                .map_err(|error| error.to_string())?;
+            if !result.status.success() {
+                return Err(String::from_utf8_lossy(&result.stderr).trim().to_owned());
+            }
+            serde_json::from_slice(&result.stdout)
+                .map_err(|_| "Server setup did not return a result.".into())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -19,6 +97,21 @@ pub enum FleetQuery {
         id: String,
         minutes: u32,
         end: Option<u64>,
+    },
+    Security {
+        id: String,
+        minutes: u32,
+        end: Option<u64>,
+    },
+    SecurityDetail {
+        id: String,
+        section: String,
+        minutes: u32,
+        end: Option<u64>,
+        offset: u32,
+        search: String,
+        severity: Option<String>,
+        policy: Option<String>,
     },
     Logs {
         id: String,
@@ -69,14 +162,66 @@ pub async fn fleet_query(port: u16, query: FleetQuery) -> Result<Value, String> 
         FleetQuery::History { id, minutes } => client
             .get(format!("{}/history", server_path(&api, &id)?))
             .query(&[("minutes", minutes.clamp(5, 1440))]),
-        FleetQuery::Dashboard { id, minutes, end } => {
+        FleetQuery::Dashboard {
+            ref id,
+            minutes,
+            end,
+        }
+        | FleetQuery::Security {
+            ref id,
+            minutes,
+            end,
+        } => {
+            let view = if matches!(query, FleetQuery::Dashboard { .. }) {
+                "dashboard"
+            } else {
+                "security"
+            };
             let request = client
-                .get(format!("{}/dashboard", server_path(&api, &id)?))
+                .get(format!("{}/{view}", server_path(&api, id)?))
                 .query(&[("minutes", minutes.clamp(5, 1440))]);
+            let request = if view == "security" {
+                request.timeout(Duration::from_secs(48))
+            } else {
+                request
+            };
             match end {
                 Some(end) => request.query(&[("end", end)]),
                 None => request,
             }
+        }
+        FleetQuery::SecurityDetail {
+            id,
+            section,
+            minutes,
+            end,
+            offset,
+            search,
+            severity,
+            policy,
+        } => {
+            if search.len() > 160 {
+                return Err("Security search is limited to 160 UTF-8 bytes".into());
+            }
+            let mut params = vec![
+                ("section", section),
+                ("minutes", minutes.clamp(5, 1440).to_string()),
+                ("offset", offset.to_string()),
+                ("search", search),
+            ];
+            if let Some(end) = end {
+                params.push(("end", end.to_string()));
+            }
+            if let Some(severity) = severity {
+                params.push(("severity", severity));
+            }
+            if let Some(policy) = policy {
+                params.push(("policy", policy));
+            }
+            client
+                .get(format!("{}/security/detail", server_path(&api, &id)?))
+                .timeout(Duration::from_secs(48))
+                .query(&params)
         }
         FleetQuery::Logs {
             id,

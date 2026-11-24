@@ -1,2 +1,7 @@
 alerts.yml
 servers.json
+.fleet-servers/
+.wazuh.env
+.wazuh-dashboard.env
+.wazuh-dashboard-login.txt
+wazuh-certs/
