@@ -12,10 +12,10 @@ on:
   push:
     # Both lists are needed: with only `tags`, GitHub ignores branch pushes.
     branches: ["**"]
-    paths: ["desktop/**", ".github/workflows/desktop.yml", ".github/workflows/desktop-build.yml"]
+    paths: ["desktop/**", ".github/workflows/desktop.yml", ".github/workflows/desktop-build.yml", ".github/actions/plan-fallback/**"]
     tags: ["v*"]
   pull_request:
-    paths: ["desktop/**", ".github/workflows/desktop.yml", ".github/workflows/desktop-build.yml"]
+    paths: ["desktop/**", ".github/workflows/desktop.yml", ".github/workflows/desktop-build.yml", ".github/actions/plan-fallback/**"]
   workflow_dispatch:
 
 concurrency:
@@ -48,41 +48,15 @@ jobs:
     outputs:
       platforms: ${{ steps.plan.outputs.platforms }}
     steps:
+      # Only the shared planner action is needed, not the whole repository.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions
       - name: Find platforms whose GitHub runner never started
         id: plan
-        uses: actions/github-script@v7
-        env:
-          FALLBACK: ${{ vars.SELF_HOSTED_FALLBACK }}
+        uses: ./.github/actions/plan-fallback
         with:
-          script: |
-            const fallback = JSON.parse(process.env.FALLBACK);
-            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              run_id: context.runId,
-              attempt_number: Number(process.env.GITHUB_RUN_ATTEMPT),
-              per_page: 100,
-            });
-            // Hosted build jobs are named "<platform> / build". One that GitHub refused to start
-            // (spending limit, billing) fails with no runner assigned and no steps run.
-            const notStarted = jobs
-              .filter((j) => / \/ build$/.test(j.name) && !j.name.includes("(self-hosted)"))
-              .filter((j) => j.conclusion === "failure" && !j.runner_id && (j.steps ?? []).length === 0)
-              .map((j) => j.name.split(" / ")[0]);
-            const platforms = notStarted.filter((p) => fallback[p]);
-            const skipped = notStarted.filter((p) => !fallback[p]);
-            core.info(`GitHub runner never started for: ${notStarted.join(", ") || "none"}`);
-            core.info(`Rebuilding on self-hosted runners: ${platforms.join(", ") || "none"}`);
-            if (skipped.length) core.warning(`No self-hosted fallback configured for: ${skipped.join(", ")}`);
-            await core.summary
-              .addHeading("Self-hosted fallback", 3)
-              .addList([
-                `GitHub runner never started: ${notStarted.join(", ") || "none"}`,
-                `Rebuilt on self-hosted runners: ${platforms.join(", ") || "none"}`,
-                ...(skipped.length ? [`No fallback runner configured: ${skipped.join(", ")}`] : []),
-              ])
-              .write();
-            core.setOutput("platforms", JSON.stringify(platforms));
+          fallback: ${{ vars.SELF_HOSTED_FALLBACK }}
 
   fallback:
     name: ${{ matrix.platform }} (self-hosted)

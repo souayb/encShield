@@ -220,7 +220,18 @@ the Windows target so the Windows-only code is still checked. Tauri describes th
 less tested than building on Windows. **macOS can only be built on a Mac**; asking a non-Mac runner for it fails with a
 clear message.
 
-Keys are `windows`, `macos`, `linux` and `plan` (the runner that runs the planner; any self-hosted runner works, default
+The Mobile workflow uses the same variable with the keys `check`, `android` and `ios`, so one variable covers both
+(desktop runs ignore the mobile keys and vice versa):
+
+```sh
+# This Mac as planner and as the fallback for macOS, the mobile checks and both mobile apps:
+gh variable set SELF_HOSTED_FALLBACK --body '{"plan": ["self-hosted", "macOS"], "macos": ["self-hosted", "macOS"], "check": ["self-hosted", "macOS"], "android": ["self-hosted", "macOS"], "ios": ["self-hosted", "macOS"]}'
+```
+
+To register a machine as a runner (macOS or Linux), run `.github/runners/setup-runner.sh` on it: it downloads the
+runner, registers it for this repository with `gh` and starts it as a service.
+
+Desktop keys are `windows`, `macos`, `linux` and `plan` (the runner that runs the planner; any self-hosted runner works, default
 label `self-hosted`). A platform without a key isn't rebuilt; the run summary says so. While the variable is set but no
 matching runner is online, the planner waits in the queue (GitHub cancels it after 24 hours). The GitHub-hosted jobs that
 didn't start still show as failed in the checks; the `(self-hosted)` jobs next to them carry the result.
@@ -228,7 +239,9 @@ didn't start still show as failed in the checks; the `(self-hosted)` jobs next t
 A runner needs Git Bash (Windows), Node 22 and `rustup`; a Linux one also needs passwordless `sudo apt-get` for the WebKit
 packages. A macOS runner needs the Xcode Command Line Tools (`xcode-select --install`); the universal build installs both Rust
 targets itself. A PC whose Defender attack-surface rules block unsigned executables (as on the main development PC) can't compile Rust,
-so it can't be the Windows runner.
+so it can't be the Windows runner. A mobile `android` fallback runner needs Java 17 (installed by the workflow) and
+installs the Android SDK itself when `ANDROID_HOME` isn't set; an `ios` one needs Xcode and a Ruby 3.3 that
+`ruby/setup-ruby` can provide (on a self-hosted Mac it needs a writable tool cache, see that action's README).
 
 ## Local dev (Windows)
 
