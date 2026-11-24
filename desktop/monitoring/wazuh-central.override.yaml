@@ -1,0 +1,12 @@
+services:
+  wazuh.manager:
+    ports: !override
+      - "127.0.0.1:1514:1514"
+      - "127.0.0.1:1515:1515"
+    environment:
+      API_PASSWORD: ${WAZUH_BOOTSTRAP_API_PASSWORD:?Set a Wazuh Manager API password}
+      INDEXER_PASSWORD: ${WAZUH_BOOTSTRAP_INDEXER_PASSWORD:?Set a Wazuh Indexer password}
+    volumes:
+      - ./config/fleet-manager-tls.sh:/entrypoint-scripts/20-fleet-manager-tls.sh:ro
+  wazuh.indexer:
+    ports: !reset []

@@ -110,7 +110,7 @@ export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in
  * (`npm run dev`) either the dev server's live bridge (real, read-only data
  * from this PC, see live/) or fabricated mock data.
  */
-export type DataSource = "app" | "live" | "mock";
+export type DataSource = "app" | "live" | "mock" | "unavailable";
 
 const SOURCE_KEY = "desktop-analyser:data-source";
 
@@ -136,22 +136,22 @@ let liveAvailable: Promise<boolean> | null = null;
 
 function checkLiveBridge(): Promise<boolean> {
   liveAvailable ??= fetch("/__live/ping", { headers: { "x-live-bridge": "1" } })
-    .then((r) => r.ok)
+    .then(async (response) => response.ok && response.headers.get("content-type")?.includes("application/json") === true && (await response.json()).ok === true)
     .catch(() => false);
   return liveAvailable;
 }
 
 export async function dataSource(): Promise<DataSource> {
   if (isTauri) return "app";
-  if (!import.meta.env.DEV) return "mock";
-  return preferredBrowserSource() === "live" && (await checkLiveBridge()) ? "live" : "mock";
+  if (preferredBrowserSource() === "mock") return "mock";
+  return await checkLiveBridge() ? "live" : import.meta.env.DEV ? "mock" : "unavailable";
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (isTauri) return invoke<T>(command, args);
-  if (!import.meta.env.DEV) throw new Error("Desktop Analyser must be run inside its desktop app");
-
-  if ((await dataSource()) === "live") {
+  const source = await dataSource();
+  if (source === "unavailable") throw new Error("Open encShield through the local app preview to read this computer’s data.");
+  if (source === "live") {
     const res = await fetch(`/__live/${command}`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-live-bridge": "1" },

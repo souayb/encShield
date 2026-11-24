@@ -85,6 +85,24 @@ Install Alloy on each Linux host and adapt `alloy.example.alloy` with its invent
 
 Use `FLEET_API_PORT` to change the hub’s published port and the browser preview’s API target. The native app also accepts the port in **Connection**. For a remote hub with a loopback listener, forward it with `ssh -N -L 127.0.0.1:18080:127.0.0.1:18080 user@monitoring-hub`. Run `npm run build` and `npm run preview` from `desktop` to serve the browser app on loopback port 1421 with the live bridge.
 
+On a Windows hub, use **Add server** to register an existing Debian or Ubuntu machine and install Alloy through SSH. Use **Set up selected server** to verify or retry an existing registration. Setup uses the Windows OpenSSH key and an already trusted host key, and requires `sudo -n` on the server. It starts the reverse relays as needed and checks for accepted metric samples. Select **Also install Wazuh** when a Wazuh Manager is configured. [Alloy packages for Linux](https://grafana.com/docs/alloy/latest/set-up/install/linux/)
+
+Docker reads registrations from the `FLEET_SETUP_DIR` host directory. The Compose and development default is `desktop/monitoring/.fleet-servers`. For a packaged Windows app, set `FLEET_SETUP_DIR` to the same absolute host directory before launching the app. Synchronize the guest clock with the hub before enrolling. Existing manually configured server entries remain part of the inventory.
+
+### Wazuh security monitoring
+
+Open **Infrastructure → Server Monitoring → Security** for the selected server. This built-in view uses the Fleet Monitor hub’s Wazuh service credentials and opens within encShield. The agent reports independently of Alloy.
+
+The overview shows alert severity over time, the most frequent rules, and MITRE ATT&CK techniques. Select a severity, rule, or technique to open matching events. Events and file integrity follow the selected time window. Vulnerability findings, configuration checks, and software show the latest reported inventory. Search and filter at the source and move through 50 results per page. The rolling window refreshes at most every 30 seconds. Browsing later event pages holds the time window steady.
+
+For a Debian or Ubuntu server, run `sudo sh install-wazuh-agent.sh <manager-address> <agent-name>`. The script installs the signed Wazuh 4.14.10 package and starts the agent. Use the Fleet inventory `id` for the agent name, or set the optional `wazuh_agent_name` field to match an existing enrollment. For Windows, macOS, RPM-based Linux or another manager version, use the appropriate [Wazuh agent installation guide](https://documentation.wazuh.com/current/installation-guide/wazuh-agent/index.html). A local VM can use `127.0.0.1` as the manager address with a Windows `./start-relay.ps1 -AgentHost user@host -WazuhOnly` relay. It forwards TCP ports 1514 and 1515 without affecting the Alloy relay.
+
+For Linux releases without a matching built-in policy, `wazuh-linux-baseline.yml` provides three read-only kernel checks. Add it as a local SCA policy under the agent’s `etc` directory and reference its path in the `<sca><policies>` block of `ossec.conf`. The agent reports the result alongside any matching built-in policies. [Wazuh SCA policy configuration](https://documentation.wazuh.com/current/user-manual/capabilities/sec-config-assessment/how-to-configure.html)
+
+Connect an existing Manager and, for indexed alerts and vulnerabilities, an Indexer. Set their HTTPS service origins and read credentials using `wazuh.env.example` as a template for the ignored `.wazuh.env`. Copy the issuing public CA certificates to `wazuh-certs/manager-ca.pem` and `wazuh-certs/indexer-ca.pem` if using a private CA. The names in the URLs must match the server certificates. Keep credentials and private keys on the hub. Run `docker compose -f compose.yaml -f compose.wazuh.yaml up --build -d ui`. Set `FLEET_WAZUH_NETWORK` to the Docker network of your Wazuh services. The default is `fleet-wazuh_default`.
+
+For a local Manager and Indexer, start from the [official single-node Wazuh Docker deployment](https://documentation.wazuh.com/current/deployment-options/docker/wazuh-container.html). Generate the certificates, set a new password in the Indexer’s internal user database, and copy `fleet-manager-tls.sh` to the single-node `config/` directory. Run the official Compose file with `wazuh-central.override.yaml` as a second `-f` file and `-p fleet-wazuh`. Supply `WAZUH_BOOTSTRAP_API_PASSWORD` and `WAZUH_BOOTSTRAP_INDEXER_PASSWORD` through a local Compose environment file and start only `wazuh.indexer wazuh.manager`. The override publishes the two agent ports on loopback. The encShield app reads both services over the shared Docker network.
+
 ## Layout
 
 ```

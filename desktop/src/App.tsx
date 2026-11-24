@@ -243,6 +243,7 @@ function SourceBadge({ hidden }: { hidden: boolean }) {
   }, []);
 
   if (hidden || source === null || source === "app") return null;
+  if (source === "unavailable") return <div role="status" className="alert alert-soft alert-warning p-3 text-xs">Open the local preview to see live computer data.</div>;
   const live = source === "live";
   return (
     <div role="status" className={`alert alert-soft alert-vertical items-start gap-0.5 p-3 text-xs ${live ? "alert-success" : "alert-warning"}`}>

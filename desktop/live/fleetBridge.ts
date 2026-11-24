@@ -1,11 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
+import { setupServer } from "./fleetSetup";
 
 const prefix = "/__fleet/";
-const routes = /^(servers|config|alerts|servers\/[a-zA-Z0-9_.:-]{1,64}\/(dashboard|logs)|traces\/[a-fA-F0-9]{32})$/;
+const routes = /^(servers|config|alerts|servers\/[a-zA-Z0-9_.:-]{1,64}\/(dashboard|logs|security(?:\/detail)?)|traces\/[a-fA-F0-9]{32})$/;
 const limit = 8 * 1024 * 1024;
 
-export function fleetMiddleware(port: number) {
+export function fleetMiddleware(port: number, root?: string) {
   const hosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`]);
   const upstreamPort = Number(process.env.FLEET_API_PORT ?? "18080");
   return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
@@ -20,6 +21,27 @@ export function fleetMiddleware(port: number) {
     if (!hosts.has(host) || (req.headers.origin && req.headers.origin !== `http://${host}`) || req.headers["x-fleet-request"] !== "1") {
       return send(403, "Fleet monitoring requires a local app request.");
     }
+    if (req.url === `${prefix}setup`) {
+      if (!root) return send(404, "Setup is unavailable.");
+      if (req.method !== "POST") return send(405, "POST only.");
+      if (req.headers.origin !== `http://${host}`) return send(403, "Setup requires a same-origin app request.");
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      try {
+        for await (const chunk of req) {
+          bytes += chunk.length;
+          if (bytes > 8192) return send(413, "Setup request is too large.");
+          chunks.push(chunk);
+        }
+        let request: unknown;
+        try { request = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+        catch { return send(400, "Invalid setup request."); }
+        const result = await setupServer(root, upstreamPort, request);
+        return res.end(JSON.stringify(result));
+      } catch (failure) {
+        return send(502, failure instanceof Error ? failure.message : "Could not run server setup.");
+      }
+    }
     if (req.method !== "GET") return send(405, "GET only.");
     const [rawPath, search = ""] = req.url.slice(prefix.length).split("?", 2);
     const path = rawPath.replace(/%3a/gi, ":");
@@ -31,7 +53,7 @@ export function fleetMiddleware(port: number) {
       const upstream = await fetch(`http://127.0.0.1:${upstreamPort}/api/${path}?${params}`, {
         redirect: "error",
         headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.timeout(/\/security(?:\/detail)?$/.test(path) ? 48_000 : 12_000),
       });
       if (!upstream.ok) return send(upstream.status, `Fleet Monitor returned HTTP ${upstream.status}.`);
       if (!upstream.headers.get("content-type")?.includes("application/json") || !upstream.body) {
@@ -55,10 +77,10 @@ export function fleetBridge(): Plugin {
   return {
     name: "fleet-monitoring-local-bridge",
     configureServer(server) {
-      server.middlewares.use(fleetMiddleware(server.config.server.port ?? 1420));
+      server.middlewares.use(fleetMiddleware(server.config.server.port ?? 1420, server.config.root));
     },
     configurePreviewServer(server) {
-      server.middlewares.use(fleetMiddleware(server.config.preview.port ?? 1421));
+      server.middlewares.use(fleetMiddleware(server.config.preview.port ?? 1421, server.config.root));
     },
   };
 }

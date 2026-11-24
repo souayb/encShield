@@ -40,7 +40,7 @@ before(async () => {
   bridgeUrl = url;
   try {
     process.env.FLEET_API_PORT = String(upstreamPort);
-    const handler = fleetMiddleware(port);
+    const handler = fleetMiddleware(port, process.cwd());
     middleware = (req, res) => void handler(req, res, () => res.writeHead(404).end());
   } finally {
     if (original === undefined) delete process.env.FLEET_API_PORT;
@@ -71,6 +71,23 @@ test("passes historical range and journal filters to the hub", async () => {
   assert.deepEqual(await response.json(), { path: "/api/servers/node:01/logs", params });
 });
 
+test("forwards the selected server and time range to Wazuh security", async () => {
+  const params = { minutes: "60", end: "1700000000" };
+  const response = await fetch(`${bridgeUrl}/__fleet/servers/node%3A01/security?${new URLSearchParams(params)}`, { headers: localHeaders });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { path: "/api/servers/node:01/security", params });
+});
+
+test("forwards native security search and pagination without opening adjacent routes", async () => {
+  const params = { section: "events", minutes: "1440", offset: "50", search: "read & write", severity: "high" };
+  const response = await fetch(`${bridgeUrl}/__fleet/servers/node%3A01/security/detail?${new URLSearchParams(params)}`, { headers: localHeaders });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { path: "/api/servers/node:01/security/detail", params });
+  const unlisted = await fetch(`${bridgeUrl}/__fleet/servers/node%3A01/security/credentials`, { headers: localHeaders });
+  assert.equal(unlisted.status, 404);
+  await unlisted.json();
+});
+
 test("rejects unauthorized reads, writes, and unknown routes before contacting the hub", async () => {
   const beforeRequests = requests;
   const attempts: Array<[string, RequestInit, number]> = [
@@ -91,4 +108,17 @@ test("reports upstream failure to the dashboard", async () => {
   const response = await fetch(`${bridgeUrl}/__fleet/alerts`, { headers: localHeaders });
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "Fleet Monitor returned HTTP 503." });
+});
+
+test("server setup accepts only same-origin POST requests with a valid JSON body", async () => {
+  const path = `${bridgeUrl}/__fleet/setup`;
+  const missingOrigin = await fetch(path, { method: "POST", headers: localHeaders, body: "{}" });
+  assert.equal(missingOrigin.status, 403);
+  await missingOrigin.json();
+  const get = await fetch(path, { headers: localHeaders });
+  assert.equal(get.status, 405);
+  await get.json();
+  const invalid = await fetch(path, { method: "POST", headers: { ...localHeaders, Origin: bridgeUrl }, body: "{" });
+  assert.equal(invalid.status, 400);
+  await invalid.json();
 });

@@ -7,8 +7,15 @@ services:
       PROMETHEUS_URL: http://prometheus:9090
       LOKI_URL: http://loki:3100
       TEMPO_URL: ${TEMPO_URL:-}
+      FLEET_SERVER_DIRECTORY: /app/registered-servers
     volumes:
-      - ./servers.json:/app/servers.json:ro
+      - type: bind
+        source: ./servers.json
+        target: /app/servers.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - ${FLEET_SETUP_DIR:-./.fleet-servers}:/app/registered-servers:ro
     ports:
       - "127.0.0.1:${FLEET_API_PORT:-18080}:8080"
     depends_on: [prometheus, loki]

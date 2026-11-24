@@ -1,6 +1,13 @@
 mod dashboard;
+mod inventory;
+mod wazuh;
 
-use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    net::SocketAddr,
+    sync::{Arc, RwLock},
+    time::Duration,
+};
 
 use axum::{
     extract::{Path, Query, State},
@@ -19,6 +26,10 @@ struct Server {
     group: String,
     region: String,
     kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wazuh_agent_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ssh_host: Option<String>,
 }
 
 #[derive(Clone)]
@@ -27,7 +38,9 @@ struct AppState {
     prometheus: String,
     loki: String,
     tempo: Option<String>,
-    servers: Arc<Vec<Server>>,
+    servers: Arc<RwLock<Vec<Server>>>,
+    enrollment_enabled: bool,
+    wazuh: Option<Arc<wazuh::Wazuh>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -126,7 +139,20 @@ impl axum::response::IntoResponse for ApiError {
 
 impl AppState {
     fn has_server(&self, id: &str) -> bool {
-        self.servers.iter().any(|s| s.id == id)
+        self.servers
+            .read()
+            .expect("inventory lock")
+            .iter()
+            .any(|s| s.id == id)
+    }
+
+    fn server(&self, id: &str) -> Option<Server> {
+        self.servers
+            .read()
+            .expect("inventory lock")
+            .iter()
+            .find(|server| server.id == id)
+            .cloned()
     }
 
     async fn get_json(
@@ -238,7 +264,9 @@ async fn health() -> Json<Value> {
 }
 
 async fn config(State(state): State<AppState>) -> Json<Value> {
-    Json(json!({"tracingEnabled": state.tempo.is_some()}))
+    Json(
+        json!({"tracingEnabled": state.tempo.is_some(), "enrollmentEnabled": state.enrollment_enabled, "wazuhEnabled": state.wazuh.is_some()}),
+    )
 }
 
 async fn overview(State(state): State<AppState>) -> ApiResult<Vec<ServerOverview>> {
@@ -261,6 +289,8 @@ async fn overview(State(state): State<AppState>) -> ApiResult<Vec<ServerOverview
     let now = unix_now();
     let servers = state
         .servers
+        .read()
+        .expect("inventory lock")
         .iter()
         .cloned()
         .map(|server| {
@@ -437,6 +467,9 @@ async fn main() -> anyhow::Result<()> {
     let path = std::env::var("SERVERS_FILE").unwrap_or_else(|_| "servers.json".into());
     let servers: Vec<Server> = serde_json::from_slice(&tokio::fs::read(path).await?)?;
     validate_inventory(&servers)?;
+    let managed = std::env::var_os("FLEET_SERVER_DIRECTORY").map(std::path::PathBuf::from);
+    let enrollment_enabled = managed.is_some();
+    let servers = inventory::start(servers, managed).await?;
     let state = AppState {
         http: reqwest::Client::builder()
             .timeout(Duration::from_secs(8))
@@ -453,7 +486,15 @@ async fn main() -> anyhow::Result<()> {
             .ok()
             .filter(|x| !x.is_empty())
             .map(|x| x.trim_end_matches('/').into()),
-        servers: Arc::new(servers),
+        servers,
+        enrollment_enabled,
+        wazuh: match wazuh::Wazuh::from_env() {
+            Ok(wazuh) => wazuh.map(Arc::new),
+            Err(error) => {
+                tracing::error!(%error, "Wazuh integration configuration is invalid");
+                None
+            }
+        },
     };
     let address: SocketAddr = std::env::var("LISTEN_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:8080".into())
@@ -472,6 +513,11 @@ fn router(state: AppState) -> Router {
         .route("/api/servers/{id}/history", get(history))
         .route("/api/servers/{id}/dashboard", get(dashboard::dashboard))
         .route("/api/servers/{id}/logs", get(logs))
+        .route("/api/servers/{id}/security", get(wazuh::security))
+        .route(
+            "/api/servers/{id}/security/detail",
+            get(wazuh::security_detail),
+        )
         .route("/api/alerts", get(alerts))
         .route("/api/traces/{id}", get(trace_by_id))
         .with_state(state)
@@ -500,6 +546,8 @@ mod tests {
             group: "Home".into(),
             region: "Lab".into(),
             kind: "local".into(),
+            wazuh_agent_name: None,
+            ssh_host: None,
         };
         assert!(validate_inventory(&[entry.clone(), entry]).is_err());
     }

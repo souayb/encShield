@@ -6,12 +6,14 @@ import { useFleetReading } from "../lib/useFleetReading";
 import FleetExplain from "./FleetExplain";
 import FleetFeedback from "./FleetFeedback";
 import FleetMetrics from "./FleetMetrics";
+import FleetSecurity from "./FleetSecurity";
+import FleetSetup from "./FleetSetup";
 import { Logs, Traces } from "./FleetViews";
 import "./ServerMonitoring.css";
 
 const portKey = "desktop-analyser:fleet-port";
 const ranges = [[15, "15 min"], [60, "1 hour"], [360, "6 hours"], [1440, "24 hours"]] as const;
-const views = ["Charts", "Logs", "Alerts", "Traces"] as const;
+const views = ["Charts", "Logs", "Alerts", "Security", "Traces"] as const;
 type View = (typeof views)[number];
 
 function validPort(port: number) {
@@ -67,12 +69,17 @@ export default function ServerMonitoring({ active, onAiSettings }: { active: boo
 
 function Dashboard({ source, active, onAiSettings }: { source: FleetSource; active: boolean; onAiSettings: () => void }) {
   const [selected, setSelected] = useState("");
-  const [view, setView] = useState<View>("Charts");
+  const [view, setView] = useState<View>(() => {
+    const panel = new URLSearchParams(window.location.search).get("panel");
+    if (panel === "security" || panel === "wazuh") return "Security";
+    return "Charts";
+  });
   const [minutes, setMinutes] = useState(15);
   const [end, setEnd] = useState<number>();
   const [dateDraft, setDateDraft] = useState("");
   const [interval, setInterval] = useState(15_000);
   const [refresh, setRefresh] = useState(0);
+  const [setup, setSetup] = useState<{ existing?: FleetServer }>();
   const inventory = useFleetReading(useCallback(() => queryFleet(source, { kind: "servers" }), [source]), active, refresh, interval);
   const alerts = useFleetReading(useCallback(() => queryFleet(source, { kind: "alerts" }), [source]), active, refresh, interval);
   const config = useFleetReading(useCallback(() => queryFleet(source, { kind: "config" }), [source]), active, refresh, 0);
@@ -90,35 +97,41 @@ function Dashboard({ source, active, onAiSettings }: { source: FleetSource; acti
   }
 
   return <>
-    <div className="fleet-controls">
-      <label>Server <select value={server?.id ?? ""} onChange={(event) => setSelected(event.target.value)} disabled={!servers.length}>
-        {!servers.length && <option value="">No servers</option>}
-        {servers.map((item) => <option value={item.id} key={item.id}>{item.name}{item.online ? "" : " · Not reporting"}</option>)}
-      </select></label>
-      <div className="fleet-toolbar">
-        <label>Window <select value={minutes} onChange={(event) => setMinutes(Number(event.target.value))}>
-          {ranges.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    {config.data?.enrollmentEnabled && !source.demo && <div className="fleet-toolbar" aria-label="Server setup actions">
+      <button onClick={() => setSetup({})} disabled={!!setup}>Add server</button>
+      {server && <button onClick={() => setSetup({ existing: server })} disabled={!!setup}>Set up selected server</button>}
+    </div>}
+    {setup && <FleetSetup source={source} existing={setup.existing} wazuhEnabled={!!config.data?.wazuhEnabled}
+      onClose={() => setSetup(undefined)} onRegistered={(id) => { setSelected(id); setRefresh((current) => current + 1); }} />}
+      <div className="fleet-controls">
+        <label>Server <select value={server?.id ?? ""} onChange={(event) => setSelected(event.target.value)} disabled={!servers.length}>
+          {!servers.length && <option value="">No servers</option>}
+          {servers.map((item) => <option value={item.id} key={item.id}>{item.name}{item.online ? "" : " · Not reporting"}</option>)}
         </select></label>
-        <label>Refresh <select value={interval} onChange={(event) => setInterval(Number(event.target.value))}>
-          <option value={15000}>15 sec</option>
-          <option value={30000}>30 sec</option>
-          <option value={60000}>1 min</option>
-          <option value={0}>Paused</option>
-        </select></label>
-        <button onClick={() => setRefresh((value) => value + 1)}>Refresh now</button>
-        <details className="fleet-settings">
-          <summary>{end === undefined ? "Time…" : "Historical window"}</summary>
-          <form className="fleet-settings-content fleet-toolbar" onSubmit={setHistoricalEnd}>
-            <label>Window ends <input required type="datetime-local" value={dateDraft} onChange={(event) => setDateDraft(event.target.value)} /></label>
-            <button type="submit">Apply</button>
-            {end !== undefined && <button type="button" onClick={() => setEnd(undefined)}>Follow live</button>}
-          </form>
-        </details>
+        <div className="fleet-toolbar">
+          <label>Window <select value={minutes} onChange={(event) => setMinutes(Number(event.target.value))}>
+            {ranges.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label>
+          <label>Refresh <select value={interval} onChange={(event) => setInterval(Number(event.target.value))}>
+            <option value={15000}>15 sec</option>
+            <option value={30000}>30 sec</option>
+            <option value={60000}>1 min</option>
+            <option value={0}>Paused</option>
+          </select></label>
+          <button onClick={() => setRefresh((value) => value + 1)}>Refresh now</button>
+          <details className="fleet-settings">
+            <summary>{end === undefined ? "Time…" : "Historical window"}</summary>
+            <form className="fleet-settings-content fleet-toolbar" onSubmit={setHistoricalEnd}>
+              <label>Window ends <input required type="datetime-local" value={dateDraft} onChange={(event) => setDateDraft(event.target.value)} /></label>
+              <button type="submit">Apply</button>
+              {end !== undefined && <button type="button" onClick={() => setEnd(undefined)}>Follow live</button>}
+            </form>
+          </details>
+        </div>
       </div>
-    </div>
-    <FleetFeedback reading={inventory} />
-    {inventory.data?.length === 0 && <p className="muted">No servers are registered in the hub inventory.</p>}
-    {server && <StatusStrip server={server} firing={firing} stale={!!inventory.error} />}
+      <FleetFeedback reading={inventory} />
+      {inventory.data?.length === 0 && <p className="muted">No servers are registered in the hub inventory.</p>}
+      {server && view !== "Security" && <StatusStrip server={server} firing={firing} stale={!!inventory.error} />}
     <div className="fleet-controls fleet-section-tabs">
       <div className="fleet-segments" role="group" aria-label="Monitoring views">
         {views.map((name) => <button key={name} aria-pressed={view === name} onClick={() => setView(name)}>
@@ -151,6 +164,9 @@ function Dashboard({ source, active, onAiSettings }: { source: FleetSource; acti
         readings: { firing, total: serverAlerts?.length, sourceAvailable: !!alerts.data && !alerts.error, simulated: source.demo },
       }} />
     </section>}
+    {server && view === "Security" && <FleetSecurity key={server.id} serverId={server.id}
+      {...{ source, active, refresh, interval: historyInterval, minutes, end, onAiSettings }}
+    />}
     {view === "Traces" && <><FleetFeedback reading={config} /><Traces source={source} active={active} enabled={config.data?.tracingEnabled} onAiSettings={onAiSettings} /></>}
   </>;
 }

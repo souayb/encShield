@@ -5,10 +5,12 @@ param(
     [ValidateRange(1, 65535)]
     [int] $PrometheusPort = 19090,
     [ValidateRange(1, 65535)]
-    [int] $LokiPort = 13100
+    [int] $LokiPort = 13100,
+    [switch] $WazuhOnly
 )
 
 $ssh = (Get-Command ssh -ErrorAction Stop).Source
+$ports = if ($WazuhOnly) { 1514, 1515 } else { $PrometheusPort, $LokiPort }
 $options = @(
     '-N', '-T',
     '-o', 'BatchMode=yes',
@@ -16,11 +18,12 @@ $options = @(
     '-o', 'StrictHostKeyChecking=yes',
     '-o', 'ExitOnForwardFailure=yes',
     '-o', 'ServerAliveInterval=15',
-    '-o', 'ServerAliveCountMax=3',
-    '-R', "127.0.0.1:${PrometheusPort}:127.0.0.1:${PrometheusPort}",
-    '-R', "127.0.0.1:${LokiPort}:127.0.0.1:${LokiPort}",
-    $AgentHost
+    '-o', 'ServerAliveCountMax=3'
 )
+foreach ($port in $ports) {
+    $options += @('-R', "127.0.0.1:${port}:127.0.0.1:${port}")
+}
+$options += $AgentHost
 
 while ($true) {
     & $ssh @options

@@ -39,13 +39,17 @@ impl Fixture {
             prometheus: backend.clone(),
             loki: backend,
             tempo: None,
-            servers: Arc::new(vec![Server {
+            servers: Arc::new(RwLock::new(vec![Server {
                 id: "node".into(),
                 name: "Test node".into(),
                 group: "Test".into(),
                 region: "Lab".into(),
                 kind: "local".into(),
-            }]),
+                wazuh_agent_name: None,
+                ssh_host: None,
+            }])),
+            enrollment_enabled: false,
+            wazuh: None,
         }))
         .await;
         Self {
@@ -200,4 +204,20 @@ async fn dashboard_serves_twelve_panels_and_keeps_metrics_when_loki_fails() {
         json!({"series":[], "partial":true})
     );
     assert_eq!(degraded["panels"]["cpu"], panels["cpu"]);
+}
+
+#[tokio::test]
+async fn optional_wazuh_route_respects_the_inventory() {
+    let fixture = Fixture::start().await;
+    assert_eq!(
+        fixture.get("/api/servers/node/security").await,
+        json!({ "status":"disabled" })
+    );
+    let response = fixture
+        .client
+        .get(format!("{}/api/servers/unknown/security", fixture.hub))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }

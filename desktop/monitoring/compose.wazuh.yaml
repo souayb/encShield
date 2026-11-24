@@ -1,0 +1,12 @@
+services:
+  ui:
+    env_file: .wazuh.env
+    volumes:
+      - ./wazuh-certs:/app/wazuh-certs:ro
+    networks:
+      - default
+      - wazuh
+networks:
+  wazuh:
+    external: true
+    name: ${FLEET_WAZUH_NETWORK:-fleet-wazuh_default}
