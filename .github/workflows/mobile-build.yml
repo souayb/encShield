@@ -1,0 +1,165 @@
+name: Mobile build (one job)
+
+# Reusable: runs one Phone Connected job (check, android or ios) on the runner it's given.
+# mobile.yml calls it on GitHub's runners and, as a fallback, on self-hosted ones.
+# Every job here is named "build", so callers show up as "<target> / build".
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: check, android or ios
+        required: true
+        type: string
+      runs-on:
+        description: Runner label or list of labels, as JSON (e.g. "ubuntu-latest" or ["self-hosted","Linux"])
+        required: true
+        type: string
+
+jobs:
+  check:
+    name: build
+    if: inputs.target == 'check'
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: phone/apps/mobile/package-lock.json
+      - name: Typecheck the app
+        working-directory: phone/apps/mobile
+        run: |
+          npm ci
+          npm run typecheck
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: phone
+      - name: Test the security engine
+        working-directory: phone
+        run: cargo test -p security-engine
+
+  android:
+    name: build
+    if: inputs.target == 'android'
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    defaults:
+      run:
+        working-directory: phone/apps/mobile
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Check for an Android SDK
+        id: sdk
+        run: |
+          if [ -n "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" ] && [ -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      # GitHub's runners ship the SDK; a self-hosted runner may not.
+      - name: Install the Android SDK (self-hosted)
+        if: steps.sdk.outputs.present != 'true'
+        uses: android-actions/setup-android@v3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: phone/apps/mobile/package-lock.json
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install JS dependencies
+        run: npm ci
+      - name: Build release APK
+        working-directory: phone/apps/mobile/android
+        # Phones (arm64) and emulators (x86_64); 32-bit ABIs would double the native build time.
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --no-daemon
+      - name: Name the APK
+        run: |
+          # A self-hosted runner keeps its workspace between runs: start from an empty folder.
+          rm -rf ../../../dist-mobile
+          mkdir -p ../../../dist-mobile
+          cp android/app/build/outputs/apk/release/app-release.apk ../../../dist-mobile/PhoneConnected-android.apk
+      - name: Upload build (branches)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-connected-android
+          path: dist-mobile/*.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Attach to GitHub Release (tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-mobile/*.apk
+          # v1.2.3-beta.1 and similar are pre-releases, not the latest release.
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}
+
+  ios:
+    name: build
+    if: inputs.target == 'ios'
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    defaults:
+      run:
+        working-directory: phone/apps/mobile
+        shell: bash
+    steps:
+      - name: Check this is a Mac
+        if: runner.os != 'macOS'
+        working-directory: .
+        run: |
+          echo "iOS apps can only be built on a Mac; this runner is ${{ runner.os }}." >&2
+          exit 1
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: phone/apps/mobile/package-lock.json
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+          working-directory: phone/apps/mobile
+      - name: Install JS dependencies
+        run: npm ci
+      - name: Install CocoaPods
+        working-directory: phone/apps/mobile/ios
+        run: bundle exec pod install
+      - name: Build for devices (unsigned)
+        working-directory: phone/apps/mobile/ios
+        run: |
+          set -o pipefail
+          xcodebuild -workspace PhoneConnected.xcworkspace -scheme PhoneConnected -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 80
+      - name: Package unsigned IPA
+        working-directory: phone/apps/mobile/ios
+        run: |
+          # A self-hosted runner keeps its workspace between runs: start from empty folders.
+          rm -rf Payload ../../../../dist-mobile
+          mkdir -p Payload ../../../../dist-mobile
+          cp -R build/Build/Products/Release-iphoneos/PhoneConnected.app Payload/
+          zip -qry ../../../../dist-mobile/PhoneConnected-ios-unsigned.ipa Payload
+      - name: Upload build (branches)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-connected-ios
+          path: dist-mobile/*.ipa
+          if-no-files-found: error
+          retention-days: 14
+      - name: Attach to GitHub Release (tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-mobile/*.ipa
+          # v1.2.3-beta.1 and similar are pre-releases, not the latest release.
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}
