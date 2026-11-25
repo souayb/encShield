@@ -5,6 +5,7 @@ pub mod cleaner;
 pub mod project_cleaner;
 pub mod cli;
 pub mod codex_cli;
+pub mod content_filter;
 pub mod disk_analyzer;
 pub mod facelock;
 pub mod fs_utils;

@@ -1,10 +1,10 @@
 import { sevBadge } from "../lib/ui";
 import { lazy, Suspense, useMemo, useState } from "react";
-import { confirmAction, ListenerView, Severity } from "../lib/tauri";
+import { confirmAction, ListenerView, Severity, VmTraffic } from "../lib/tauri";
 import { buildGraph, FlowEntry, FlowGraph, maxSeverity } from "../lib/network";
 import { NetAlert, recorder, useRecorder } from "../lib/recorder";
 import { Watchlist, WATCH_CATEGORIES, WatchCategory } from "../lib/domains";
-import { hostOs } from "../lib/format";
+import { formatBytes, hostOs } from "../lib/format";
 import InvestigatePanel from "./InvestigatePanel";
 import SearchField, { SearchEmptyNotice } from "./SearchField";
 import { matchesSearch, searchExcludesEveryEntry } from "../lib/search";
@@ -157,6 +157,8 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
       <WatchlistCard watchlist={watchlist} dnsNamesKnown={latest?.dnsNamesKnown ?? null} />
 
       {error && <div className="alert alert-error alert-soft">{error}</div>}
+
+      {latest?.virtualMachines && latest.virtualMachines.length > 0 && <VirtualMachines vms={latest.virtualMachines} />}
 
       <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
         <div className="stat">
@@ -713,5 +715,54 @@ function Listeners({ listeners }: { listeners: ListenerView[] }) {
       </table>
       </div>
     </details>
+  );
+}
+
+const rate = (bytesPerSec: number | null) => (bytesPerSec === null ? "–" : `${formatBytes(bytesPerSec)}/s`);
+
+/** VMs on a shared network: the Mac's kernel forwards their traffic, so it has no app and isn't in the map. */
+function VirtualMachines({ vms }: { vms: VmTraffic[] }) {
+  return (
+    <section className="card card-border bg-base-100 p-4 gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2>Virtual machines</h2>
+        <span className="text-base-content/60 text-xs">shared network · live volume only</span>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="table table-sm">
+          <thead>
+            <tr>
+              <th>Machine</th>
+              <th>Address</th>
+              <th>Download</th>
+              <th>Upload</th>
+              <th>Since it started</th>
+            </tr>
+          </thead>
+          <tbody>
+            {vms.map((vm) => (
+              <tr key={`${vm.interface}|${vm.mac}`}>
+                <td>
+                  <div className="font-medium">{vm.name}</div>
+                  <div className="text-base-content/60 text-xs">
+                    {[vm.app, vm.hostname !== vm.name ? vm.hostname : null, vm.interface].filter(Boolean).join(" · ")}
+                  </div>
+                </td>
+                <td className="font-mono whitespace-nowrap">{vm.ip ?? "–"}</td>
+                <td className="whitespace-nowrap">{rate(vm.rxPerSec)}</td>
+                <td className="whitespace-nowrap">{rate(vm.txPerSec)}</td>
+                <td className="whitespace-nowrap text-base-content/60">
+                  ↓ {formatBytes(vm.rxBytes)} · ↑ {formatBytes(vm.txBytes)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-base-content/60 text-xs">
+        This Mac forwards these machines' traffic itself, so no app owns it and it isn't in the map below. To see which sites a virtual machine
+        visits (and flag adult sites), run a recording on the Privacy tab: it records the virtual network too.
+      </p>
+    </section>
   );
 }

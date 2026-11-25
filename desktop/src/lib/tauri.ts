@@ -283,12 +283,33 @@ export interface ListenerView {
   exePath: string | null;
 }
 
+/** A VM on a shared or bridged network (macOS vmnet): the kernel forwards its traffic, so no app owns it. */
+export interface VmTraffic {
+  /** The VM's name in UTM, else its host name, else its MAC address. */
+  name: string;
+  hostname: string | null;
+  ip: string | null;
+  mac: string;
+  /** `vmenet0`: the VM's interface on the Mac. */
+  interface: string;
+  bridge: string;
+  app: string | null;
+  /** Bytes delivered to / sent by the VM since its interface came up. */
+  rxBytes: number;
+  txBytes: number;
+  /** Download / upload rate since the previous snapshot; null on the first. */
+  rxPerSec: number | null;
+  txPerSec: number | null;
+}
+
 export interface NetworkSnapshot {
   supported: boolean;
   capturedAtMs: number;
   connections: ConnectionView[];
   listeners: ListenerView[];
   dnsNamesKnown: number;
+  /** macOS: virtual machines whose traffic the kernel forwards for them. */
+  virtualMachines?: VmTraffic[];
   error: string | null;
 }
 
@@ -312,6 +333,35 @@ export interface PrivacyFinding {
   remediation: string | null;
 }
 
+/** `adult` when the name is an adult site. */
+export type SiteCategory = "adult";
+
+export interface PrivacyName {
+  name: string;
+  count: number;
+  category?: SiteCategory | null;
+}
+
+export interface PrivacyDestination {
+  address: string;
+  name: string | null;
+  bytes: number;
+  packets: number;
+  quic: boolean;
+  category?: SiteCategory | null;
+}
+
+/** What one VM did during the capture, recorded on its bridge before the Mac's NAT (macOS). */
+export interface VmActivity {
+  name: string;
+  address: string;
+  bytes: number;
+  packets: number;
+  domains: PrivacyName[];
+  destinations: PrivacyDestination[];
+  adultDomains: string[];
+}
+
 export interface PrivacyReport {
   supported: boolean;
   platform: string;
@@ -326,11 +376,15 @@ export interface PrivacyReport {
   quicPackets: number;
   dotPackets: number;
   visibleDomains: number;
-  dnsQueries: { name: string; count: number }[];
-  tlsNames: { name: string; count: number; ech: boolean }[];
+  dnsQueries: PrivacyName[];
+  tlsNames: (PrivacyName & { ech: boolean })[];
   resolvers: { address: string; queries: number; kind: "local" | "public" | "other"; label: string | null }[];
-  destinations: { address: string; name: string | null; bytes: number; packets: number; quic: boolean }[];
+  destinations: PrivacyDestination[];
   encryptedDnsProviders: string[];
+  /** Adult sites among the names this computer looked up or connected to. */
+  adultDomains?: string[];
+  /** macOS: virtual machines on a shared network and what they did. */
+  virtualMachines?: VmActivity[];
   findings: PrivacyFinding[];
   error: string | null;
 }

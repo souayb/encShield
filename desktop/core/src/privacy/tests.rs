@@ -280,7 +280,7 @@ fn plaintext_dns_to_isp_is_the_top_finding() {
     let report = build_report(&analyze(&pcap(&frames)).unwrap(), "windows", None, 30);
     assert_eq!(report.plaintext_dns_queries, 3);
     assert_eq!(report.visible_domains, 2); // news.example appears in both DNS and TLS
-    assert_eq!(report.dns_queries[0], DnsName { name: "news.example".into(), count: 2 });
+    assert_eq!(report.dns_queries[0], DnsName { name: "news.example".into(), count: 2, category: None });
     assert_eq!(report.resolvers[0].kind, "other");
     assert_eq!(report.findings[0].level, Level::High);
     assert!(report.findings[0].remediation.as_deref().unwrap().contains("Settings"));
@@ -336,13 +336,31 @@ fn parses_default_route_interface() {
 
 #[test]
 fn osascript_embeds_only_validated_values() {
-    let ok = mac::build_osascript("en0", Path::new("/var/folders/ab/T/desktop-analyser-capture-1/capture.pcap"), 30).unwrap();
+    let one = |iface: &str, path: &str| vec![(iface.to_string(), std::path::PathBuf::from(path))];
+    let ok = mac::build_osascript(&one("en0", "/var/folders/ab/T/desktop-analyser-capture-1/capture.pcap"), 30).unwrap();
     assert!(ok.contains("-G 30 -W 1"));
     assert!(ok.contains("port 53 or port 853 or port 443"));
     assert!(ok.contains("with administrator privileges"));
-    assert!(mac::build_osascript("en0; rm -rf ~", Path::new("/tmp/x/capture.pcap"), 30).is_err());
-    assert!(mac::build_osascript("en0", Path::new("/tmp/it's/capture.pcap"), 30).is_err());
-    assert!(mac::build_osascript("en0", Path::new("/tmp/a\"b/capture.pcap"), 30).is_err());
+    assert!(!ok.contains("virtual machines"));
+    assert!(mac::build_osascript(&one("en0; rm -rf ~", "/tmp/x/capture.pcap"), 30).is_err());
+    assert!(mac::build_osascript(&one("en0", "/tmp/it's/capture.pcap"), 30).is_err());
+    assert!(mac::build_osascript(&one("en0", "/tmp/a\"b/capture.pcap"), 30).is_err());
+    assert!(mac::build_osascript(&[], 30).is_err());
+}
+
+#[test]
+fn osascript_records_vm_bridges_in_parallel() {
+    let targets = vec![
+        ("en0".to_string(), std::path::PathBuf::from("/tmp/c/capture.pcap")),
+        ("bridge100".to_string(), std::path::PathBuf::from("/tmp/c/vm-bridge100.pcap")),
+    ];
+    let script = mac::build_osascript(&targets, 20).unwrap();
+    assert!(script.contains("-i en0 ") && script.contains("-i bridge100 "));
+    assert!(script.contains("& /usr/sbin/tcpdump"), "both run at once: {script}");
+    assert!(script.contains("wait; /bin/chmod 644 '/tmp/c/capture.pcap' '/tmp/c/vm-bridge100.pcap'"), "{script}");
+    assert!(script.contains("your connection and your virtual machines reveal for 20 seconds"));
+    let bad = vec![targets[0].clone(), ("bridge100 -w /etc/x".to_string(), std::path::PathBuf::from("/tmp/c/x.pcap"))];
+    assert!(mac::build_osascript(&bad, 20).is_err());
 }
 
 #[test]
@@ -396,4 +414,68 @@ fn linux_pkexec_refusal_is_explained() {
     assert!(linux::explain_failure(126, "").contains("declined"));
     assert!(linux::explain_failure(127, "Error executing command as another user").contains("declined"));
     assert!(linux::explain_failure(1, "tcpdump: eth9: No such device").contains("No such device"));
+}
+
+// ---------- Virtual machines and adult sites ----------
+
+const VM: [u8; 4] = [192, 168, 64, 3];
+const VM2: [u8; 4] = [192, 168, 64, 5];
+const BRIDGE: [u8; 4] = [192, 168, 64, 1];
+
+fn vm_query(from: [u8; 4], name: &str) -> Vec<u8> {
+    ethernet(&ipv4(from, BRIDGE, 17, &udp(50000, 53, &dns_query(name))))
+}
+
+fn vm_hello(from: [u8; 4], port: u16, sni: &str) -> Vec<u8> {
+    ethernet(&ipv4(from, SERVER, 6, &tcp(port, 443, &Tcp { seq: 1 }, &client_hello(Some(sni), false, 0))))
+}
+
+#[test]
+fn bridge_capture_is_split_by_vm() {
+    let frames = vec![
+        vm_query(VM, "www.pornhub.com"),
+        vm_hello(VM, 50100, "www.pornhub.com"),
+        vm_hello(VM, 50101, "news.example"),
+        vm_query(VM2, "docs.example"),
+        // The bridge's own chatter belongs to no VM.
+        ethernet(&ipv4(BRIDGE, [224, 0, 0, 251], 17, &udp(5353, 5353, &dns_query("x.local")))),
+    ];
+    let names = HashMap::from([(IpAddr::from(VM), "Windows".to_string())]);
+    let vms = vm_activities(&pcap(&frames), &names).unwrap();
+    assert_eq!(vms.len(), 2);
+    let windows = vms.iter().find(|v| v.name == "Windows").unwrap();
+    assert_eq!(windows.address, "192.168.64.3");
+    assert_eq!(windows.adult_domains, vec!["www.pornhub.com".to_string()]);
+    assert_eq!(windows.domains[0], DnsName { name: "www.pornhub.com".into(), count: 2, category: Some("adult") });
+    assert_eq!(windows.destinations[0].address, "151.101.1.69");
+    let other = vms.iter().find(|v| v.address == "192.168.64.5").unwrap();
+    assert_eq!(other.name, "Virtual machine 192.168.64.5");
+    assert!(other.adult_domains.is_empty());
+}
+
+#[test]
+fn adult_sites_are_flagged_and_attributed() {
+    // This computer's capture sees the VM's lookups too, after NAT, plus one of its own.
+    let frames = vec![query_frame(ISP_DNS, "www.pornhub.com"), query_frame(ISP_DNS, "xvideos.com"), hello_frame(Some("site.example"), false)];
+    let mut report = build_report(&analyze(&pcap(&frames)).unwrap(), "macos", Some("en0".into()), 30);
+    assert_eq!(report.adult_domains, vec!["www.pornhub.com".to_string(), "xvideos.com".to_string()]);
+    assert!(report.dns_queries.iter().any(|d| d.name == "xvideos.com" && d.category == Some("adult")));
+    assert!(report.tls_names.iter().all(|t| t.category.is_none()));
+    assert!(titles(&report).contains(&"2 adult sites were contacted from this computer".to_string()));
+
+    let vm_frames = vec![vm_query(VM, "www.pornhub.com")];
+    let names = HashMap::from([(IpAddr::from(VM), "Windows".to_string())]);
+    report.virtual_machines = vm_activities(&pcap(&vm_frames), &names).unwrap();
+    report.findings = findings(&report);
+    let t = titles(&report);
+    assert!(t.contains(&"Adult sites were visited in the virtual machine \"Windows\"".to_string()), "{t:?}");
+    // pornhub is attributed to the VM; only xvideos is left for this computer.
+    assert!(t.contains(&"1 adult site was contacted from this computer".to_string()), "{t:?}");
+}
+
+#[test]
+fn no_adult_finding_for_ordinary_sites() {
+    let report = build_report(&analyze(&pcap(&[query_frame(ISP_DNS, "news.example")])).unwrap(), "macos", None, 30);
+    assert!(report.adult_domains.is_empty());
+    assert!(!titles(&report).iter().any(|t| t.contains("dult")));
 }
