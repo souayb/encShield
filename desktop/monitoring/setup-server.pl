@@ -80,21 +80,123 @@ sub servers {
     return ref $list eq 'ARRAY' ? @$list : ();
 }
 
+sub write_file {
+    my ($path, $content, $mode) = @_;
+    my $temporary = "$path.$$.tmp";
+    open my $fh, '>:raw', $temporary or die "Could not write $temporary: $!\n";
+    print {$fh} $content;
+    close $fh or die "Could not write $temporary: $!\n";
+    chmod $mode, $temporary;
+    rename $temporary, $path or do { unlink $temporary; die "Could not write $path: $!\n" };
+}
+
+sub quiet {
+    my $pid = fork // return 0;
+    if (!$pid) {
+        open STDOUT, '>', '/dev/null';
+        open STDERR, '>', '/dev/null';
+        exec(@_) or POSIX::_exit(127);
+    }
+    waitpid($pid, 0);
+    return $? == 0;
+}
+
+sub xml { my ($text) = @_; $text =~ s/&/&amp;/g; $text =~ s/</&lt;/g; $text =~ s/>/&gt;/g; return $text }
+
+# Keeps the relay running as a per-user service: launchd on macOS, systemd --user on Linux. The
+# service restarts it if it exits and starts it again at login, so the server keeps reporting after
+# the app quits, the network drops, or the computer restarts. Returns false where neither exists.
+sub install_relay_service {
+    my ($suffix, $command) = @_;
+    my $out = File::Spec->catfile($directory, "$id-$suffix-relay.log");
+    my $err = File::Spec->catfile($directory, "$id-$suffix-relay-error.log");
+    if ($^O eq 'darwin') {
+        my $label = "com.encshield.relay.$id-$suffix";
+        my $agents = File::Spec->catdir($ENV{HOME} // die("HOME is not set.\n"), 'Library', 'LaunchAgents');
+        make_path($agents) unless -d $agents;
+        my $plist = File::Spec->catfile($agents, "$label.plist");
+        my $arguments = join '', map { '<string>' . xml($_) . "</string>\n" } @$command;
+        write_file($plist, <<"PLIST", 0644);
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<key>Label</key><string>$label</string>
+<key>ProgramArguments</key><array>
+$arguments</array>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+<key>ThrottleInterval</key><integer>10</integer>
+<key>StandardOutPath</key><string>${\ xml($out)}</string>
+<key>StandardErrorPath</key><string>${\ xml($err)}</string>
+</dict>
+</plist>
+PLIST
+        my $domain = "gui/$<";
+        quiet('launchctl', 'bootout', "$domain/$label");
+        return 1 if quiet('launchctl', 'bootstrap', $domain, $plist);
+        sleep 1; # bootout can still be finishing
+        quiet('launchctl', 'bootstrap', $domain, $plist) or die "Could not start the $suffix relay service ($label).\n";
+        return 1;
+    }
+    return 0 unless quiet('systemctl', '--user', 'show-environment');
+    my $config = File::Spec->catdir($ENV{XDG_CONFIG_HOME} || File::Spec->catdir($ENV{HOME} // '', '.config'), 'systemd', 'user');
+    make_path($config) unless -d $config;
+    my $unit = "encshield-relay-$id-$suffix.service";
+    my $exec = join ' ', map { (my $a = $_) =~ s/(["\\])/\\$1/g; "\"$a\"" } @$command;
+    write_file(File::Spec->catfile($config, $unit), <<"UNIT", 0644);
+[Unit]
+Description=encShield relay to $target ($suffix)
+After=network-online.target
+
+[Service]
+ExecStart=$exec
+Restart=always
+RestartSec=10
+StandardOutput=append:$out
+StandardError=append:$err
+
+[Install]
+WantedBy=default.target
+UNIT
+    quiet('systemctl', '--user', 'daemon-reload');
+    quiet('systemctl', '--user', 'enable', $unit);
+    quiet('systemctl', '--user', 'restart', $unit) or die "Could not start the $suffix relay service ($unit).\n";
+    return 1;
+}
+
 sub ensure_relay {
     my ($probe, $wazuh) = @_;
-    return if remote($probe)->{ok};
     my $suffix = $wazuh ? 'wazuh' : 'alloy';
     my @args = ($target);
     push @args, $wazuh ? ('--wazuh-only') : ('--prometheus-port', $metrics_port, '--loki-port', $logs_port);
+    # The service runs a copy kept beside the registrations, so it survives app updates and moves.
+    open my $source, '<:raw', File::Spec->catfile($root, 'start-relay.sh') or die "Could not read start-relay.sh: $!\n";
+    my $script = do { local $/; <$source> };
+    close $source;
+    my $relay = File::Spec->catfile($directory, 'start-relay.sh');
+    write_file($relay, $script, 0755);
+    my @command = ('/bin/sh', $relay, @args);
+
+    # A relay already forwarding (one setup started before relays became services) is replaced too,
+    # so every server ends up with a relay that restarts itself.
+    if (install_relay_service($suffix, \@command)) {
+        for (1 .. 8) {
+            return if remote($probe)->{ok};
+            sleep 2;
+        }
+        die "Could not establish the $suffix relay. Check the hub and SSH forwarding; the relay log is in $directory.\n";
+    }
+    return if remote($probe)->{ok};
     my $pid = fork;
     die "Could not start the $suffix relay: $!\n" unless defined $pid;
     if (!$pid) {
-        # Detach: the relay keeps running after setup (and the app) exit, like the Windows relay.
+        # No service manager: detach so the relay keeps running after setup (and the app) exit.
         setsid();
         open STDIN, '<', '/dev/null';
         open STDOUT, '>>', File::Spec->catfile($directory, "$id-$suffix-relay.log");
         open STDERR, '>>', File::Spec->catfile($directory, "$id-$suffix-relay-error.log");
-        exec('/bin/sh', File::Spec->catfile($root, 'start-relay.sh'), @args) or POSIX::_exit(127);
+        exec(@command) or POSIX::_exit(127);
     }
     for (1 .. 5) {
         return if remote($probe)->{ok};
