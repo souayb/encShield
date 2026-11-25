@@ -21,66 +21,76 @@ pub async fn fleet_setup_server(
     port: u16,
     request: ServerSetup,
 ) -> Result<Value, String> {
-    #[cfg(not(windows))]
-    {
-        let _ = (app, port, request);
-        Err("SSH setup is available on a Windows hub.".into())
+    use std::{
+        io::Write,
+        path::PathBuf,
+        process::{Command, Stdio},
+    };
+    use tauri::{path::BaseDirectory, Manager};
+    if port == 0 {
+        return Err("Enter a valid Fleet Monitor port.".into());
     }
+    // Windows runs the PowerShell setup; macOS and Linux run its Perl counterpart (core modules only).
     #[cfg(windows)]
-    {
-        use std::{
-            io::Write,
-            os::windows::process::CommandExt,
-            path::PathBuf,
-            process::{Command, Stdio},
-        };
-        use tauri::{path::BaseDirectory, Manager};
-        if port == 0 {
-            return Err("Enter a valid Fleet Monitor port.".into());
-        }
-        let source =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../monitoring/setup-server.ps1");
-        let script = if cfg!(debug_assertions) && source.is_file() {
-            source
-        } else {
-            app.path()
-                .resolve("monitoring/setup-server.ps1", BaseDirectory::Resource)
-                .map_err(|error| error.to_string())?
-        };
-        if !cfg!(debug_assertions) && std::env::var_os("FLEET_SETUP_DIR").is_none() {
-            return Err("Set FLEET_SETUP_DIR to the Windows directory mounted as the hub’s registered-server inventory.".into());
-        }
-        let input = serde_json::to_vec(&request).map_err(|error| error.to_string())?;
-        tauri::async_runtime::spawn_blocking(move || {
-            let mut child = Command::new("powershell.exe")
-                .args(["-NoProfile", "-NonInteractive", "-File"])
-                .arg(script)
-                .arg("-HubPort")
-                .arg(port.to_string())
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .creation_flags(0x0800_0000)
-                .spawn()
-                .map_err(|error| error.to_string())?;
-            child
-                .stdin
-                .take()
-                .ok_or("Could not open server setup input.")?
-                .write_all(&input)
-                .map_err(|error| error.to_string())?;
-            let result = child
-                .wait_with_output()
-                .map_err(|error| error.to_string())?;
-            if !result.status.success() {
-                return Err(String::from_utf8_lossy(&result.stderr).trim().to_owned());
-            }
-            serde_json::from_slice(&result.stdout)
-                .map_err(|_| "Server setup did not return a result.".into())
-        })
-        .await
-        .map_err(|error| error.to_string())?
+    let (file, port_flag) = ("setup-server.ps1", "-HubPort");
+    #[cfg(not(windows))]
+    let (file, port_flag) = ("setup-server.pl", "--hub-port");
+    let resource = format!("monitoring/{file}");
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join(&resource);
+    let script = if cfg!(debug_assertions) && source.is_file() {
+        source
+    } else {
+        app.path()
+            .resolve(&resource, BaseDirectory::Resource)
+            .map_err(|error| error.to_string())?
+    };
+    if !cfg!(debug_assertions) && std::env::var_os("FLEET_SETUP_DIR").is_none() {
+        return Err(
+            "Set FLEET_SETUP_DIR to the directory mounted as the hub’s registered-server inventory."
+                .into(),
+        );
     }
+    let input = serde_json::to_vec(&request).map_err(|error| error.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        let mut command = {
+            use std::os::windows::process::CommandExt;
+            let mut command = Command::new("powershell.exe");
+            command
+                .args(["-NoProfile", "-NonInteractive", "-File"])
+                .creation_flags(0x0800_0000);
+            command
+        };
+        #[cfg(not(windows))]
+        let mut command = Command::new("perl");
+        let mut child = command
+            .arg(script)
+            .arg(port_flag)
+            .arg(port.to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        child
+            .stdin
+            .take()
+            .ok_or("Could not open server setup input.")?
+            .write_all(&input)
+            .map_err(|error| error.to_string())?;
+        let result = child
+            .wait_with_output()
+            .map_err(|error| error.to_string())?;
+        if !result.status.success() {
+            return Err(String::from_utf8_lossy(&result.stderr).trim().to_owned());
+        }
+        serde_json::from_slice(&result.stdout)
+            .map_err(|_| "Server setup did not return a result.".into())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[derive(Deserialize)]
