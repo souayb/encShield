@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getPowerInfo, PowerInfo } from "../lib/tauri";
+import { getPowerInfo, PowerDraw, PowerInfo } from "../lib/tauri";
 import { errorMessage } from "../lib/format";
 import LineChart from "./LineChart";
 
@@ -7,6 +7,17 @@ const POLL_MS = 3000;
 const HISTORY = 60;
 
 const ghz = (mhz: number) => `${(mhz / 1000).toFixed(2)} GHz`;
+const watts = (w: number) => `${w.toFixed(w < 10 ? 2 : 1)} W`;
+
+type Sample = { mhz: number; celsius: number | null; watts: number | null };
+
+/** The whole computer when reported, else the sum of the parts measured separately. */
+function drawWatts(power: PowerDraw | null | undefined): number | null {
+  if (!power) return null;
+  if (power.systemWatts !== null) return power.systemWatts;
+  const parts = power.components.filter((c) => !c.partOf);
+  return parts.length ? parts.reduce((a, c) => a + c.watts, 0) : null;
+}
 const effectiveMhz = (p: PowerInfo, pct = p.performancePct) => (p.baseMhz * pct) / 100;
 
 /** The zone Windows names for the CPU, else the hottest one. */
@@ -17,7 +28,7 @@ function cpuZone(p: PowerInfo) {
 export default function PowerFreq({ active }: { active: boolean }) {
   const [info, setInfo] = useState<PowerInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [history, setHistory] = useState<{ mhz: number; celsius: number | null }[]>([]);
+  const [history, setHistory] = useState<Sample[]>([]);
 
   useEffect(() => {
     if (!active) return;
@@ -30,7 +41,7 @@ export default function PowerFreq({ active }: { active: boolean }) {
         setError(null);
         const mhz = next.baseMhz === 0 ? (busyMhz(next) ?? 0) : effectiveMhz(next);
         const celsius = next.baseMhz === 0 ? (next.cpuCelsius ?? null) : (cpuZone(next)?.celsius ?? null);
-        setHistory((h) => [...h.slice(-(HISTORY - 1)), { mhz, celsius }]);
+        setHistory((h) => [...h.slice(-(HISTORY - 1)), { mhz, celsius, watts: drawWatts(next.power) }]);
       } catch (e) {
         if (!cancelled) setError(errorMessage(e));
       }
@@ -45,7 +56,8 @@ export default function PowerFreq({ active }: { active: boolean }) {
 
   if (!info) return <div className="flex flex-col gap-4">{error ? <div className="alert alert-error alert-soft">Failed to read power and frequency: {error}</div> : "Reading CPU sensors…"}</div>;
   // Apple silicon: no fixed base clock; live cluster clocks and sensors instead.
-  if (info.baseMhz === 0) return <AppleSiliconView info={info} error={error} history={history} />;
+  if (info.baseMhz === 0 && info.platform !== "linux") return <AppleSiliconView info={info} error={error} history={history} />;
+  const linux = info.platform === "linux";
 
   const zone = cpuZone(info);
   const temps = history.map((h) => h.celsius).filter((c): c is number => c !== null);
@@ -69,24 +81,27 @@ export default function PowerFreq({ active }: { active: boolean }) {
           <span className="stat-title">Effective speed</span>
           <span className="stat-value text-2xl">{ghz(effectiveMhz(info))}</span>
           <span className="stat-desc">
-            {info.performancePct}% of the {ghz(info.baseMhz)} base clock{info.performancePct > 100 ? " · boosting" : ""}
+            {info.performancePct}% of the {ghz(info.baseMhz)} {info.baseKind === "max" ? "top" : "base"} clock{info.performancePct > 100 ? " · boosting" : ""}
           </span>
         </div>
         <div className="stat">
           <span className="stat-title">CPU temperature</span>
           <span className="stat-value text-2xl">{zone ? `${zone.celsius.toFixed(0)} °C` : "–"}</span>
-          <span className="stat-desc">{zone ? `ACPI thermal zone ${zone.name}` : "no thermal zones reported"}</span>
+          <span className="stat-desc">{zone ? (linux ? `sensor ${zone.sensor ?? zone.name}` : `ACPI thermal zone ${zone.name}`) : "no thermal zones reported"}</span>
         </div>
         <div className="stat">
           <span className="stat-title">Power source</span>
           <span className="stat-value text-2xl">{info.onAc ? "Plugged in" : "Battery"}</span>
           <span className="stat-desc">{info.batteryPercent === null ? "no battery" : `battery ${info.batteryPercent}%`}</span>
         </div>
+        {info.power && <PowerStat power={info.power} />}
         <div className="stat">
-          <span className="stat-title">Power plan</span>
+          <span className="stat-title">{linux ? "Power profile" : "Power plan"}</span>
           <span className="stat-value text-2xl">{info.powerPlan ?? "–"}</span>
         </div>
       </div>
+
+      {info.note && <div className="alert alert-info alert-soft">{info.note}</div>}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="card card-border bg-base-100 p-4 gap-3">
@@ -104,6 +119,8 @@ export default function PowerFreq({ active }: { active: boolean }) {
           <LineChart label="CPU temperature" values={temps} max={100} capacity={HISTORY} intervalMs={POLL_MS} format={(c) => `${c.toFixed(1)} °C`} color="var(--color-warning)" />
         </section>
       </div>
+
+      {info.power && <PowerSection power={info.power} history={history} />}
 
       <section className="card card-border bg-base-100 p-4 gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -130,7 +147,7 @@ export default function PowerFreq({ active }: { active: boolean }) {
       <section className="card card-border bg-base-100 p-4 gap-3">
         <h2>Thermal zones</h2>
         {info.thermalZones.length === 0 ? (
-          <p className="text-base-content/60">This PC's firmware doesn't report any ACPI thermal zones.</p>
+          <p className="text-base-content/60">{linux ? "This system reports no thermal zones or CPU temperature sensors." : "This PC's firmware doesn't report any ACPI thermal zones."}</p>
         ) : (
           <table className="table table-sm">
             <thead>
@@ -143,8 +160,8 @@ export default function PowerFreq({ active }: { active: boolean }) {
               {[...info.thermalZones]
                 .sort((a, b) => b.celsius - a.celsius)
                 .map((z) => (
-                  <tr key={z.name}>
-                    <td>{z.name}</td>
+                  <tr key={z.sensor ?? z.name}>
+                    <td title={z.sensor}>{z.name}</td>
                     <td>{z.celsius.toFixed(1)} °C</td>
                   </tr>
                 ))}
@@ -152,8 +169,9 @@ export default function PowerFreq({ active }: { active: boolean }) {
           </table>
         )}
         <p className="text-base-content/60 text-xs">
-          Zone names come from the PC's firmware (CPUZ is usually the processor, BATZ the battery, CHGZ the charger). CPU package power isn't exposed by
-          Windows without a hardware-sensor driver, so it isn't shown.
+          {linux
+            ? "Read from /sys: ACPI thermal zones and the CPU's own sensor (coretemp, k10temp), cpufreq clocks, and RAPL, battery and hwmon power readings."
+            : "Zone names come from the PC's firmware (CPUZ is usually the processor, BATZ the battery, CHGZ the charger). CPU package power isn't exposed by Windows without a hardware-sensor driver, so it isn't shown."}
         </p>
       </section>
     </div>
@@ -168,7 +186,7 @@ function busyMhz(info: PowerInfo): number | null {
 }
 
 /** Apple silicon: live cluster and core clocks (IOReport) and the chip's own sensors, read without admin rights. */
-function AppleSiliconView({ info, error, history }: { info: PowerInfo; error: string | null; history: { mhz: number; celsius: number | null }[] }) {
+function AppleSiliconView({ info, error, history }: { info: PowerInfo; error: string | null; history: Sample[] }) {
   const layout =
     info.performanceCores && info.efficiencyCores
       ? `${info.performanceCores} performance + ${info.efficiencyCores} efficiency cores`
@@ -222,6 +240,7 @@ function AppleSiliconView({ info, error, history }: { info: PowerInfo; error: st
             {info.powerPlan ? ` · ${info.powerPlan}` : ""}
           </span>
         </div>
+        {info.power && <PowerStat power={info.power} />}
       </div>
 
       {info.note && <div className="alert alert-info alert-soft">{info.note}</div>}
@@ -244,6 +263,8 @@ function AppleSiliconView({ info, error, history }: { info: PowerInfo; error: st
           </section>
         </div>
       )}
+
+      {info.power && <PowerSection power={info.power} history={history} />}
 
       {clusters.length > 0 && (
         <section className="card card-border bg-base-100 p-4 gap-3">
@@ -316,8 +337,73 @@ function AppleSiliconView({ info, error, history }: { info: PowerInfo; error: st
         </details>
       )}
       <p className="text-base-content/60 text-xs">
-        Read straight from the chip (IOReport and its thermal sensors), the same sources powermetrics uses, without administrator rights.
+        Read straight from the chip (IOReport, its thermal sensors and the battery gauge), the same sources powermetrics uses, without administrator rights.
       </p>
     </div>
+  );
+}
+
+function PowerStat({ power }: { power: PowerDraw }) {
+  const total = drawWatts(power);
+  return (
+    <div className="stat">
+      <span className="stat-title">Power draw</span>
+      <span className="stat-value text-2xl">{total === null ? "–" : watts(total)}</span>
+      <span className="stat-desc">{power.systemWatts !== null ? "whole computer" : total !== null ? "measured parts only" : "not reported"}</span>
+    </div>
+  );
+}
+
+/** What the computer and its parts are drawing, with the recent history. */
+function PowerSection({ power, history }: { power: PowerDraw; history: Sample[] }) {
+  const values = history.map((h) => h.watts).filter((w): w is number => w !== null);
+  const scale = Math.max(5, Math.ceil((Math.max(0, ...values) * 1.25) / 5) * 5);
+  const total = drawWatts(power);
+  const widest = Math.max(1, total ?? 0, ...power.components.map((c) => c.watts));
+  const battery = power.batteryWatts;
+  return (
+    <section className="card card-border bg-base-100 p-4 gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2>Power consumption</h2>
+        <span className="text-base-content/60 text-xs">
+          {power.systemWatts !== null ? "whole computer" : "measured parts"}, last {(HISTORY * POLL_MS) / 60000} min · 0–{scale} W
+        </span>
+      </div>
+      {values.length > 0 && (
+        <LineChart label="Power draw" values={values} max={scale} capacity={HISTORY} intervalMs={POLL_MS} format={watts} color="var(--color-accent)" />
+      )}
+      <div className="grid gap-4 md:grid-cols-2">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm content-start">
+          <dt className="text-base-content/60">Whole computer</dt>
+          <dd>{power.systemWatts !== null ? `${watts(power.systemWatts)} · ${power.systemSource ?? ""}` : "not reported"}</dd>
+          {power.adapterWatts !== null && (
+            <>
+              <dt className="text-base-content/60">From the charger</dt>
+              <dd>{watts(power.adapterWatts)}</dd>
+            </>
+          )}
+          {battery !== null && (
+            <>
+              <dt className="text-base-content/60">Battery</dt>
+              <dd>{battery > 0 ? `discharging ${watts(battery)}` : `charging ${watts(-battery)}`}</dd>
+            </>
+          )}
+        </dl>
+        {power.components.length > 0 && (
+          <div className="flex flex-col gap-2">
+            {power.components.map((c) => (
+              <div key={c.name} className={`flex flex-col gap-1 ${c.partOf ? "pl-4" : ""}`} title={c.partOf ? `Included in ${c.partOf}` : undefined}>
+                <div className="flex justify-between text-xs">
+                  <span>{c.name}</span>
+                  <span className="text-base-content/60">{watts(c.watts)}</span>
+                </div>
+                <progress className={`progress h-1.5 ${c.partOf ? "progress-secondary" : "progress-accent"}`} value={(c.watts / widest) * 100} max={100} />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      {power.note && <p className="text-base-content/60 text-xs">{power.note}</p>}
+    </section>
   );
 }

@@ -1,5 +1,5 @@
 //! Extra system pages: installed programs (with uninstall), device drivers, and
-//! CPU frequency / thermal / power-plan readings (macOS: `crate::macos::advanced`). The read probes return the
+//! CPU frequency / thermal / power-plan readings (macOS: `crate::macos::advanced`, Linux: `crate::linux::power`). The read probes return the
 //! script's JSON as-is; the frontend normalizes PowerShell's one-or-many arrays.
 
 use std::time::Duration;
@@ -42,6 +42,9 @@ pub fn list_drivers() -> Result<Value, String> {
 pub fn get_power_info() -> Result<Value, String> {
     if std::env::consts::OS == "macos" {
         return crate::macos::advanced::get_power_info();
+    }
+    if std::env::consts::OS == "linux" {
+        return crate::linux::power::get_power_info();
     }
     probe(POWER_SCRIPT)
 }
