@@ -15,6 +15,7 @@ pub mod sensors;
 pub mod provenance;
 pub mod security;
 pub mod startup;
+pub mod vms;
 
 use std::io::Read;
 use std::path::Path;

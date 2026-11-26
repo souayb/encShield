@@ -114,6 +114,18 @@ pub struct ListenerView {
     pub exe_path: Option<String>,
 }
 
+/// A virtual machine on a shared or bridged network (macOS vmnet). Its traffic has no socket on
+/// this computer, so it isn't in `connections`; only its volume can be measured without capturing.
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct VmTraffic {
+    #[serde(flatten)]
+    pub vm: crate::macos::vms::VirtualMachine,
+    /// Download / upload rate since the previous snapshot (bytes per second); `None` on the first.
+    pub rx_per_sec: Option<f64>,
+    pub tx_per_sec: Option<f64>,
+}
+
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkSnapshot {
@@ -122,6 +134,8 @@ pub struct NetworkSnapshot {
     pub connections: Vec<ConnectionView>,
     pub listeners: Vec<ListenerView>,
     pub dns_names_known: usize,
+    /// macOS: VMs whose traffic the kernel forwards for them (see `VmTraffic`).
+    pub virtual_machines: Vec<VmTraffic>,
     pub error: Option<String>,
 }
 
@@ -139,6 +153,8 @@ pub struct NetworkMonitor {
     /// apps), so checks run on a background thread and land here.
     pending_signatures: Arc<Mutex<Vec<(String, SignatureInfo)>>>,
     signatures_checking: Arc<AtomicBool>,
+    /// VM interface → (received, sent, when), for rates between snapshots.
+    vm_counters: HashMap<String, (u64, u64, Instant)>,
 }
 
 const DNS_REFRESH_INTERVAL: Duration = Duration::from_secs(15);
@@ -162,6 +178,7 @@ impl NetworkMonitor {
             signatures: HashMap::new(),
             pending_signatures: Arc::default(),
             signatures_checking: Arc::default(),
+            vm_counters: HashMap::new(),
         }
     }
 
@@ -191,6 +208,7 @@ impl NetworkMonitor {
                 connections: vec![],
                 listeners: vec![],
                 dns_names_known: 0,
+                virtual_machines: vec![],
                 error: Some("Network monitoring is currently available on Windows and macOS".into()),
             };
         }
@@ -210,6 +228,7 @@ impl NetworkMonitor {
                     connections: vec![],
                     listeners: vec![],
                     dns_names_known: 0,
+                    virtual_machines: vec![],
                     error: Some(error),
                 }
             }
@@ -311,14 +330,39 @@ impl NetworkMonitor {
         listeners.sort_by(|a, b| (a.port, &a.protocol, &a.address).cmp(&(b.port, &b.protocol, &b.address)));
         listeners.dedup_by(|a, b| a.port == b.port && a.protocol == b.protocol && a.address == b.address && a.pid == b.pid);
 
+        let dns_names_known = dns.values().map(BTreeSet::len).sum();
+        drop(dns);
         NetworkSnapshot {
             supported: true,
             captured_at_ms,
             connections,
             listeners,
-            dns_names_known: dns.values().map(BTreeSet::len).sum(),
+            dns_names_known,
+            virtual_machines: if os == "macos" { self.vm_traffic(crate::macos::vms::list()) } else { vec![] },
             error: None,
         }
+    }
+
+    /// Adds rates to the VM list from the byte counters of the previous snapshot.
+    fn vm_traffic(&mut self, vms: Vec<crate::macos::vms::VirtualMachine>) -> Vec<VmTraffic> {
+        let now = Instant::now();
+        let mut seen = HashMap::new();
+        let out = vms
+            .into_iter()
+            .map(|vm| {
+                let key = format!("{}|{}", vm.interface, vm.mac);
+                let rates = self.vm_counters.get(&key).and_then(|(rx, tx, at)| {
+                    let seconds = now.duration_since(*at).as_secs_f64();
+                    // A counter that went backwards means the interface was recreated (VM restarted).
+                    (seconds > 0.0 && vm.rx_bytes >= *rx && vm.tx_bytes >= *tx)
+                        .then(|| ((vm.rx_bytes - rx) as f64 / seconds, (vm.tx_bytes - tx) as f64 / seconds))
+                });
+                seen.insert(key, (vm.rx_bytes, vm.tx_bytes, now));
+                VmTraffic { rx_per_sec: rates.map(|r| r.0), tx_per_sec: rates.map(|r| r.1), vm }
+            })
+            .collect();
+        self.vm_counters = seen;
+        out
     }
 }
 

@@ -114,8 +114,12 @@ export default function Privacy({ active }: { active: boolean }) {
   );
 }
 
+const AdultBadge = () => <span className="badge badge-sm badge-soft badge-error">Adult</span>;
+
 function Results({ report }: { report: PrivacyReport }) {
   const maxBytes = Math.max(1, ...report.destinations.map((d) => d.bytes));
+  const vms = report.virtualMachines ?? [];
+  const adult = new Set([...(report.adultDomains ?? []), ...vms.flatMap((v) => v.adultDomains)]);
   return (
     <>
       <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
@@ -139,6 +143,13 @@ function Results({ report }: { report: PrivacyReport }) {
           <span className="stat-value text-2xl">{report.quicPackets.toLocaleString()}</span>
           <span className="stat-desc">names not decoded</span>
         </div>
+        {adult.size > 0 && (
+          <div className="stat bg-error/10">
+            <span className="stat-title">Adult sites</span>
+            <span className="stat-value text-2xl">{adult.size}</span>
+            <span className="stat-desc">{vms.some((v) => v.adultDomains.length) ? "including virtual machines" : "contacted from this computer"}</span>
+          </div>
+        )}
       </div>
 
       <section className="card card-border bg-base-100 p-4 gap-3">
@@ -168,6 +179,28 @@ function Results({ report }: { report: PrivacyReport }) {
           ))}
         </ul>
       </section>
+
+      {vms.length > 0 && (
+        <section className="card card-border bg-base-100 p-4 gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2>Virtual machines</h2>
+            <span className="text-base-content/60 text-xs">recorded on the VM network before this Mac forwards it, so it is also counted above</span>
+          </div>
+          <div className="grid gap-4 lg:grid-cols-2">
+            {vms.map((vm) => (
+              <div key={vm.address} className={`rounded-box border p-3 flex flex-col gap-2 ${vm.adultDomains.length ? "border-error/40" : "border-base-300"}`}>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <strong>{vm.name}</strong>
+                  <span className="text-base-content/60 text-xs">
+                    <span className="font-mono">{vm.address}</span> · {formatBytes(vm.bytes)} · {vm.domains.length} names
+                  </span>
+                </div>
+                <NameTable rows={vm.domains.map((d) => ({ name: d.name, count: d.count, adult: d.category === "adult" }))} empty="No names seen." />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="card card-border bg-base-100 p-4 gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -204,13 +237,16 @@ function Results({ report }: { report: PrivacyReport }) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2>DNS lookups an observer can read</h2>
           </div>
-          <NameTable rows={report.dnsQueries.map((d) => ({ name: d.name, count: d.count }))} empty="None seen." />
+          <NameTable rows={report.dnsQueries.map((d) => ({ name: d.name, count: d.count, adult: d.category === "adult" }))} empty="None seen." />
         </section>
         <section className="card card-border bg-base-100 p-4 gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2>Site names in HTTPS handshakes</h2>
           </div>
-          <NameTable rows={report.tlsNames.map((t) => ({ name: t.name, count: t.count, note: t.ech ? "ECH" : undefined }))} empty="None decoded." />
+          <NameTable
+            rows={report.tlsNames.map((t) => ({ name: t.name, count: t.count, note: t.ech ? "ECH" : undefined, adult: t.category === "adult" }))}
+            empty="None decoded."
+          />
         </section>
       </div>
 
@@ -234,6 +270,7 @@ function Results({ report }: { report: PrivacyReport }) {
                   <td className="truncate">
                     {d.name ?? <span className="text-base-content/60">unknown</span>}
                     {d.quic && <span className="badge badge-sm badge-soft badge-info">QUIC</span>}
+                    {d.category === "adult" && <AdultBadge />}
                   </td>
                   <td className="font-mono whitespace-nowrap">{d.address}</td>
                   <td>
@@ -260,7 +297,7 @@ function Results({ report }: { report: PrivacyReport }) {
   );
 }
 
-function NameTable({ rows, empty }: { rows: { name: string; count: number; note?: string }[]; empty: string }) {
+function NameTable({ rows, empty }: { rows: { name: string; count: number; note?: string; adult?: boolean }[]; empty: string }) {
   if (rows.length === 0) return <p className="text-base-content/60">{empty}</p>;
   return (
     <div className="overflow-x-auto max-h-72 overflow-y-auto">
@@ -271,6 +308,7 @@ function NameTable({ rows, empty }: { rows: { name: string; count: number; note?
               <td className="truncate">
                 {r.name}
                 {r.note && <span className="badge badge-sm badge-soft badge-success">{r.note}</span>}
+                {r.adult && <AdultBadge />}
               </td>
               <td className="text-base-content/60 whitespace-nowrap">{r.count}×</td>
             </tr>

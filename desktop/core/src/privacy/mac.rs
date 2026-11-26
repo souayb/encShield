@@ -1,5 +1,10 @@
 //! macOS capture: `tcpdump` run through the standard "enter your password"
 //! administrator prompt (`osascript … with administrator privileges`).
+//!
+//! Virtual machines on vmnet's shared network (UTM and others) reach the internet through a
+//! `bridge1xx` switch and the kernel's NAT. On the default interface their traffic is mixed into
+//! the Mac's own after NAT, so each bridge is recorded too (same prompt, in parallel), where every
+//! packet still carries the VM's own address.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -7,10 +12,16 @@ use std::time::{Duration, Instant};
 
 use super::CAPTURE_PORTS;
 
-pub fn capture(dir: &Path, seconds: u32) -> Result<(PathBuf, Option<String>), String> {
+/// Returns the default interface's capture and its name, and one capture per VM bridge.
+pub fn capture(dir: &Path, seconds: u32) -> Result<(PathBuf, Option<String>, Vec<PathBuf>), String> {
     let interface = default_interface().unwrap_or_else(|| "en0".to_string());
     let file = dir.join("capture.pcap");
-    let script = build_osascript(&interface, &file, seconds)?;
+    let mut targets = vec![(interface.clone(), file.clone())];
+    for bridge in crate::macos::vms::bridge_names() {
+        let path = dir.join(format!("vm-{bridge}.pcap"));
+        targets.push((bridge, path));
+    }
+    let script = build_osascript(&targets, seconds)?;
 
     let mut child = Command::new("/usr/bin/osascript")
         .arg("-e")
@@ -46,7 +57,8 @@ pub fn capture(dir: &Path, seconds: u32) -> Result<(PathBuf, Option<String>), St
     if !file.exists() {
         return Err("tcpdump produced no capture file. Check that the network interface is up.".into());
     }
-    Ok((file, Some(interface)))
+    let vm_files = targets.into_iter().skip(1).map(|(_, path)| path).filter(|path| path.exists()).collect();
+    Ok((file, Some(interface), vm_files))
 }
 
 fn explain_failure(stderr: &str) -> String {
@@ -57,25 +69,35 @@ fn explain_failure(stderr: &str) -> String {
     }
 }
 
-/// Builds the AppleScript. Everything interpolated into the shell command is
-/// validated first, since it runs as root.
-pub fn build_osascript(interface: &str, file: &Path, seconds: u32) -> Result<String, String> {
-    if interface.is_empty() || !interface.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-') {
-        return Err(format!("Unexpected network interface name: {interface}"));
-    }
-    let path = file.to_str().ok_or("The temporary folder path isn't valid text")?;
-    if !path.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c)) {
-        return Err("The temporary folder path has unusual characters; refusing to run a privileged command with it".into());
+/// Builds the AppleScript for one `tcpdump` per (interface, file), run in parallel. Everything
+/// interpolated into the shell command is validated first, since it runs as root.
+pub fn build_osascript(targets: &[(String, PathBuf)], seconds: u32) -> Result<String, String> {
+    if targets.is_empty() {
+        return Err("No network interface to record".into());
     }
     let filter = CAPTURE_PORTS.iter().map(|p| format!("port {p}")).collect::<Vec<_>>().join(" or ");
-    // -G/-W 1 makes tcpdump stop by itself after `seconds`; no `timeout` binary on macOS.
-    let shell = format!(
-        "/usr/sbin/tcpdump -i {interface} -n -s {snap} -G {seconds} -W 1 -w '{path}' '{filter}' >/dev/null 2>&1; /bin/chmod 644 '{path}'",
-        snap = super::SNAP_LEN
-    );
+    let mut commands = Vec::new();
+    let mut paths = Vec::new();
+    for (interface, file) in targets {
+        if interface.is_empty() || !interface.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-') {
+            return Err(format!("Unexpected network interface name: {interface}"));
+        }
+        let path = file.to_str().ok_or("The temporary folder path isn't valid text")?;
+        if !path.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c)) {
+            return Err("The temporary folder path has unusual characters; refusing to run a privileged command with it".into());
+        }
+        // -G/-W 1 makes tcpdump stop by itself after `seconds`; no `timeout` binary on macOS.
+        commands.push(format!(
+            "/usr/sbin/tcpdump -i {interface} -n -s {snap} -G {seconds} -W 1 -w '{path}' '{filter}' >/dev/null 2>&1 &",
+            snap = super::SNAP_LEN
+        ));
+        paths.push(format!("'{path}'"));
+    }
+    let shell = format!("{} wait; /bin/chmod 644 {}", commands.join(" "), paths.join(" "));
+    let (vms, verb) = if targets.len() > 1 { (" and your virtual machines", "reveal") } else { ("", "reveals") };
     Ok(format!(
         "with timeout of {limit} seconds\n\
-         do shell script \"{shell}\" with prompt \"Desktop Analyser wants to record which servers and domain names your connection reveals for {seconds} seconds. Nothing is kept except a summary.\" with administrator privileges\n\
+         do shell script \"{shell}\" with prompt \"Desktop Analyser wants to record which servers and domain names your connection{vms} {verb} for {seconds} seconds. Nothing is kept except a summary.\" with administrator privileges\n\
          end timeout",
         limit = seconds + 240,
     ))
