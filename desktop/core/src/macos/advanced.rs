@@ -256,6 +256,7 @@ pub fn get_power_info() -> Result<Value, String> {
     let sensors = hw.as_ref().map(|h| h.sensors.clone()).unwrap_or_default();
     let zones: Vec<Value> = sensors.iter().map(|s| json!({ "name": crate::macos::hw_sensors::sensor_label(&s.name), "sensor": s.name, "celsius": s.celsius })).collect();
     let has_clocks = hw.as_ref().is_some_and(|h| !h.clusters.is_empty());
+    let power = mac_power(on_ac, hw.as_ref().map(|h| h.power.clone()).unwrap_or_default(), base_mhz > 0);
     Ok(json!({
         "cpuName": sysctl("machdep.cpu.brand_string").unwrap_or_default(),
         "baseMhz": base_mhz,
@@ -271,6 +272,7 @@ pub fn get_power_info() -> Result<Value, String> {
         "onAc": on_ac,
         "powerPlan": parse_power_mode(&pmset(&["-g"])),
         "platform": "macos",
+        "power": power,
         "thermalState": therm.state,
         "performanceCores": num("hw.perflevel0.physicalcpu"),
         "efficiencyCores": num("hw.perflevel1.physicalcpu"),
@@ -286,6 +288,20 @@ pub fn get_power_info() -> Result<Value, String> {
             None
         },
     }))
+}
+
+/// Whole-computer draw from the battery gauge plus the chip's components (Apple silicon).
+fn mac_power(on_ac: bool, components: Vec<crate::power_draw::PowerComponent>, intel: bool) -> Option<crate::power_draw::PowerDraw> {
+    let mut power = crate::macos::hw_sensors::battery_telemetry(on_ac);
+    power.components = components;
+    if power.system_watts.is_none() {
+        power.note = Some(if intel {
+            "This Mac's battery gauge doesn't report live power, and Intel Macs don't expose per-component power without administrator access (powermetrics).".into()
+        } else {
+            "Only the chip's parts are measured: the whole-computer figure comes from the battery gauge, which desktop Macs don't have.".into()
+        });
+    }
+    (!power.is_empty()).then_some(power)
 }
 
 pub struct Therm {
@@ -410,6 +426,7 @@ mod tests {
         let apps = list_installed_apps().unwrap();
         assert!(apps["apps"].as_array().is_some_and(|a| !a.is_empty()), "{apps}");
         let power = get_power_info().unwrap();
+        eprintln!("{}", power["power"]);
         assert!(power["cpuName"].as_str().is_some_and(|n| !n.is_empty()) && power["logical"].as_u64() > Some(0), "{power}");
         assert!(list_drivers().unwrap()["drivers"].as_array().is_some_and(|d| !d.is_empty()));
     }

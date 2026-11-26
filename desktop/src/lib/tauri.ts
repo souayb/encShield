@@ -529,6 +529,35 @@ export interface PowerInfo {
   /** Apple silicon: live clock per CPU cluster (IOReport), sampled over 250 ms. */
   clusters?: ClusterSpeed[];
   coreSpeeds?: CoreSpeed[];
+  /** macOS and Linux; Windows reports none. */
+  platform?: "macos" | "linux";
+  /** Linux: `base` is the rated clock (above 100% is boosting), `max` the top clock. */
+  baseKind?: "base" | "max";
+  /** Power consumption (macOS, Linux); absent where the system exposes none. */
+  power?: PowerDraw | null;
+}
+
+export interface PowerComponent {
+  /** `CPU`, `GPU`, `Neural Engine`, `Memory`, `CPU package`... */
+  name: string;
+  watts: number;
+  /** Measured inside another component (Linux: CPU cores within the CPU package); not added to the total. */
+  partOf?: string;
+}
+
+export interface PowerDraw {
+  /** What the whole computer is using right now. */
+  systemWatts: number | null;
+  /** Where `systemWatts` comes from, in plain words. */
+  systemSource: string | null;
+  /** Coming in from the charger. */
+  adapterWatts: number | null;
+  /** Battery flow: positive while discharging, negative while charging. */
+  batteryWatts: number | null;
+  /** Parts measured separately; they don't add up to the system total. */
+  components: PowerComponent[];
+  /** What couldn't be read, and how to enable it. */
+  note: string | null;
 }
 
 export interface ClusterSpeed {

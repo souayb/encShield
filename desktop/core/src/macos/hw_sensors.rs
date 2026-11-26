@@ -9,7 +9,11 @@
 //! - Temperature: the HID event system exposes the chip's thermal sensors (usage page 0xff00,
 //!   usage 5) as temperature events.
 //!
-//! Both are private but long-stable Apple interfaces. Every call is defensive: anything missing
+//! - Power: IOReport's "Energy Model" group counts the energy used by the CPU, GPU, Neural Engine
+//!   and memory (sampled in the same window as the clocks), and the battery gauge
+//!   (`AppleSmartBattery`, `PowerTelemetryData`) reports what the whole computer draws.
+//!
+//! All are private but long-stable Apple interfaces. Every call is defensive: anything missing
 //! (a newer chip with different names, an Intel Mac) yields `None` and the page says so.
 
 use serde::Serialize;
@@ -50,6 +54,8 @@ pub struct HwReading {
     pub clusters: Vec<ClusterSpeed>,
     pub cores: Vec<CoreSpeed>,
     pub sensors: Vec<Sensor>,
+    /// Apple silicon: watts per component over the sampling window (IOReport "Energy Model").
+    pub power: Vec<crate::power_draw::PowerComponent>,
 }
 
 /// Residencies of one IOReport channel: (state name, time in state).
@@ -146,6 +152,17 @@ pub fn read(_window: std::time::Duration) -> Option<HwReading> {
     None
 }
 
+/// What the whole computer draws, from the battery gauge's power telemetry (laptops).
+#[cfg(target_os = "macos")]
+pub fn battery_telemetry(on_ac: bool) -> crate::power_draw::PowerDraw {
+    ffi::battery_telemetry(on_ac)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn battery_telemetry(_on_ac: bool) -> crate::power_draw::PowerDraw {
+    crate::power_draw::PowerDraw::default()
+}
+
 #[cfg(target_os = "macos")]
 mod ffi {
     #![allow(non_upper_case_globals, non_camel_case_types)]
@@ -165,6 +182,7 @@ mod ffi {
 
     const kCFStringEncodingUTF8: u32 = 0x0800_0100;
     const kCFNumberSInt32Type: CFIndex = 3;
+    const kCFNumberSInt64Type: CFIndex = 4;
     const kIOHIDEventTypeTemperature: i64 = 15;
 
     #[repr(C)]
@@ -184,6 +202,9 @@ mod ffi {
         fn CFArrayGetCount(a: CFArrayRef) -> CFIndex;
         fn CFArrayGetValueAtIndex(a: CFArrayRef, i: CFIndex) -> CFTypeRef;
         fn CFNumberCreate(alloc: CFAllocatorRef, kind: CFIndex, value: *const c_void) -> CFTypeRef;
+        fn CFNumberGetValue(n: CFTypeRef, kind: CFIndex, value: *mut c_void) -> u8;
+        fn CFNumberGetTypeID() -> usize;
+        fn CFDictionaryGetTypeID() -> usize;
         fn CFGetTypeID(cf: CFTypeRef) -> usize;
         fn CFDataGetTypeID() -> usize;
         fn CFDataGetLength(d: CFTypeRef) -> CFIndex;
@@ -194,6 +215,7 @@ mod ffi {
     extern "C" {
         fn IOServiceMatching(name: *const c_char) -> CFMutableDictionaryRef;
         fn IOServiceGetMatchingServices(port: u32, matching: CFDictionaryRef, it: *mut io_object_t) -> kern_return_t;
+        fn IOServiceGetMatchingService(port: u32, matching: CFDictionaryRef) -> io_object_t;
         fn IOIteratorNext(it: io_object_t) -> io_object_t;
         fn IORegistryEntryGetName(entry: io_object_t, name: *mut c_char) -> kern_return_t;
         fn IORegistryEntryCreateCFProperty(entry: io_object_t, key: CFStringRef, alloc: CFAllocatorRef, options: u32) -> CFTypeRef;
@@ -214,7 +236,10 @@ mod ffi {
         fn IOReportCreateSubscription(a: *const c_void, desired: CFMutableDictionaryRef, subbed: *mut CFMutableDictionaryRef, id: u64, b: CFTypeRef) -> CFTypeRef;
         fn IOReportCreateSamples(sub: CFTypeRef, channels: CFMutableDictionaryRef, a: CFTypeRef) -> CFDictionaryRef;
         fn IOReportCreateSamplesDelta(a: CFDictionaryRef, b: CFDictionaryRef, c: CFTypeRef) -> CFDictionaryRef;
+        fn IOReportChannelGetGroup(ch: CFDictionaryRef) -> CFStringRef;
         fn IOReportChannelGetSubGroup(ch: CFDictionaryRef) -> CFStringRef;
+        fn IOReportChannelGetUnitLabel(ch: CFDictionaryRef) -> CFStringRef;
+        fn IOReportSimpleGetIntegerValue(ch: CFDictionaryRef, index: *mut i32) -> i64;
         fn IOReportChannelGetChannelName(ch: CFDictionaryRef) -> CFStringRef;
         fn IOReportStateGetCount(ch: CFDictionaryRef) -> i32;
         fn IOReportStateGetNameForIndex(ch: CFDictionaryRef, i: i32) -> CFStringRef;
@@ -288,9 +313,19 @@ mod ffi {
         out
     }
 
-    /// One IOReport sample pair over `window`: residencies per channel, keyed by (subgroup, channel).
-    fn cpu_residencies(window: std::time::Duration) -> Vec<(String, String, Residencies)> {
-        let mut out = Vec::new();
+    /// One IOReport sample over `window`.
+    #[derive(Default)]
+    struct Sample {
+        /// CPU residencies per channel: (subgroup, channel, residencies).
+        residencies: Vec<(String, String, Residencies)>,
+        /// "Energy Model" channels: (channel, unit, energy used during the window).
+        energies: Vec<(String, String, i64)>,
+        /// The measured window, which can run longer than requested.
+        seconds: f64,
+    }
+
+    fn sample(window: std::time::Duration) -> Sample {
+        let mut out = Sample::default();
         // SAFETY: IOReport calls as used by macmon; every Create/Copy result is wrapped in Owned.
         unsafe {
             let group = cfstr("CPU Stats");
@@ -300,6 +335,11 @@ mod ffi {
                 return out;
             }
             IOReportMergeChannels(cores.0, complexes.0, null());
+            // Energy per component; absent on Intel Macs and in some VMs, which only lose power.
+            let energy = Owned(IOReportCopyChannelsInGroup(cfstr("Energy Model").0, null(), 0, 0, 0));
+            if !energy.0.is_null() {
+                IOReportMergeChannels(cores.0, energy.0, null());
+            }
             let channels = Owned(CFDictionaryCreateMutableCopy(null(), CFDictionaryGetCount(cores.0), cores.0));
             let mut subbed: CFMutableDictionaryRef = std::ptr::null_mut();
             let sub = Owned(IOReportCreateSubscription(null(), channels.0 as CFMutableDictionaryRef, &mut subbed, 0, null()));
@@ -308,8 +348,10 @@ mod ffi {
                 return out;
             }
             let a = Owned(IOReportCreateSamples(sub.0, channels.0 as CFMutableDictionaryRef, null()));
+            let started = std::time::Instant::now();
             std::thread::sleep(window);
             let b = Owned(IOReportCreateSamples(sub.0, channels.0 as CFMutableDictionaryRef, null()));
+            out.seconds = started.elapsed().as_secs_f64();
             if a.0.is_null() || b.0.is_null() {
                 return out;
             }
@@ -324,10 +366,15 @@ mod ffi {
             }
             for i in 0..CFArrayGetCount(items) {
                 let ch = CFArrayGetValueAtIndex(items, i);
-                let subgroup = to_string(IOReportChannelGetSubGroup(ch));
                 let name = to_string(IOReportChannelGetChannelName(ch));
+                if to_string(IOReportChannelGetGroup(ch)) == "Energy Model" {
+                    let unit = to_string(IOReportChannelGetUnitLabel(ch));
+                    out.energies.push((name, unit, IOReportSimpleGetIntegerValue(ch, std::ptr::null_mut())));
+                    continue;
+                }
+                let subgroup = to_string(IOReportChannelGetSubGroup(ch));
                 let res: Residencies = (0..IOReportStateGetCount(ch)).map(|s| (to_string(IOReportStateGetNameForIndex(ch, s)), IOReportStateGetResidency(ch, s))).collect();
-                out.push((subgroup, name, res));
+                out.residencies.push((subgroup, name, res));
             }
         }
         out
@@ -375,12 +422,47 @@ mod ffi {
         out
     }
 
+    /// A number from a CF dictionary, as i64 (the battery gauge keeps signed values in unsigned fields).
+    unsafe fn dict_i64(dict: CFDictionaryRef, key: &str) -> Option<i64> {
+        let k = cfstr(key);
+        let value = CFDictionaryGetValue(dict, k.0);
+        if value.is_null() || CFGetTypeID(value) != CFNumberGetTypeID() {
+            return None;
+        }
+        let mut out: i64 = 0;
+        (CFNumberGetValue(value, kCFNumberSInt64Type, &mut out as *mut i64 as *mut c_void) != 0).then_some(out)
+    }
+
+    pub fn battery_telemetry(on_ac: bool) -> crate::power_draw::PowerDraw {
+        // SAFETY: one matching service, released; the property is an owned copy.
+        unsafe {
+            let service = IOServiceGetMatchingService(0, IOServiceMatching(c"AppleSmartBattery".as_ptr()));
+            if service == 0 {
+                return Default::default();
+            }
+            let key = cfstr("PowerTelemetryData");
+            let data = Owned(IORegistryEntryCreateCFProperty(service, key.0, null(), 0));
+            IOObjectRelease(service);
+            if data.0.is_null() || CFGetTypeID(data.0) != CFDictionaryGetTypeID() {
+                return Default::default();
+            }
+            crate::power_draw::apple_telemetry(
+                dict_i64(data.0, "SystemLoad"),
+                dict_i64(data.0, "SystemPowerIn"),
+                dict_i64(data.0, "BatteryPower"),
+                on_ac,
+            )
+        }
+    }
+
     pub fn read(window: std::time::Duration) -> Option<HwReading> {
         let (e_freqs, p_freqs) = freq_tables();
         let mut reading = HwReading { sensors: temperatures(), ..Default::default() };
+        let sample = sample(window);
+        reading.power = crate::power_draw::apple_components(&sample.energies, sample.seconds);
         if !e_freqs.is_empty() && !p_freqs.is_empty() {
             let (mut e_clusters, mut p_clusters) = (0, 0);
-            for (subgroup, name, res) in cpu_residencies(window) {
+            for (subgroup, name, res) in sample.residencies {
                 let Some(kind) = channel_kind(&name) else { continue };
                 let freqs = if kind == "efficiency" { &e_freqs } else { &p_freqs };
                 let (mhz, active_pct) = weighted_speed(&res, freqs);
@@ -413,7 +495,7 @@ mod ffi {
                 }
             }
         }
-        (!reading.clusters.is_empty() || !reading.sensors.is_empty()).then_some(reading)
+        (!reading.clusters.is_empty() || !reading.sensors.is_empty() || !reading.power.is_empty()).then_some(reading)
     }
 }
 
@@ -471,6 +553,8 @@ mod tests {
             assert!(!r.clusters.is_empty(), "no clusters");
             assert!(!r.sensors.is_empty(), "no sensors");
             eprintln!("CPU {:?} °C", cpu_celsius(&r.sensors));
+            assert!(r.power.iter().any(|c| c.name == "CPU"), "no CPU power: {:?}", r.power);
         }
+        eprintln!("{:#?}", battery_telemetry(true));
     }
 }

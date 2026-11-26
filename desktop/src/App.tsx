@@ -46,7 +46,11 @@ const TABS: { id: Tab; label: string; icon: string; group?: string }[] = [
 ];
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>(() => new URLSearchParams(window.location.search).get("view") === "servers" ? "servers" : "monitor");
+  // `?view=<tab id>` opens a page directly (e.g. `?view=servers`, `?view=power`).
+  const [tab, setTab] = useState<Tab>(() => {
+    const view = new URLSearchParams(window.location.search).get("view");
+    return TABS.find((t) => t.id === view)?.id ?? "monitor";
+  });
   // Tabs stay mounted once opened so switching back doesn't redo a slow scan
   // (security probe, cleaner scan) or lose a disk tree the user was browsing.
   const [visited, setVisited] = useState<Set<Tab>>(() => new Set([tab]));
