@@ -40,7 +40,7 @@ export default function FleetSetup({ source, existing, wazuhEnabled, onRegistere
       <h2>{existing ? `Set up ${existing.name}` : "Add a server"}</h2>
       <button onClick={onClose} disabled={busy}>Close</button>
     </div>
-    <p className="muted">Use an existing Debian or Ubuntu server reachable from this Windows hub. Setup uses your Windows SSH key and requires non-interactive sudo.</p>
+    <p className="muted">Use an existing Debian or Ubuntu server reachable from this hub over SSH. Setup uses this computer’s SSH key and an already trusted host key, and requires non-interactive sudo.</p>
     <form className="fleet-toolbar" onSubmit={submit}>
       <label>Name <input required maxLength={80} value={name} readOnly={!!existing || busy} onChange={(event) => setName(event.target.value)} /></label>
       <label>Server ID <input pattern="[a-z0-9][a-z0-9\-]{0,62}" maxLength={63} placeholder={effectiveId || "Generated from name"}

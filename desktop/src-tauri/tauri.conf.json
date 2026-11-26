@@ -31,6 +31,8 @@
     "resources": {
       "../monitoring/setup-server.ps1": "monitoring/setup-server.ps1",
       "../monitoring/start-relay.ps1": "monitoring/start-relay.ps1",
+      "../monitoring/setup-server.pl": "monitoring/setup-server.pl",
+      "../monitoring/start-relay.sh": "monitoring/start-relay.sh",
       "../monitoring/install-alloy-agent.sh": "monitoring/install-alloy-agent.sh",
       "../monitoring/install-wazuh-agent.sh": "monitoring/install-wazuh-agent.sh"
     },
