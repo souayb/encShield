@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
-import { setupServer } from "./fleetSetup";
+import { runFleetSetup } from "./fleetSetup";
 
 const prefix = "/__fleet/";
 const routes = /^(servers|config|alerts|servers\/[a-zA-Z0-9_.:-]{1,64}\/(dashboard|logs|security(?:\/detail)?)|traces\/[a-fA-F0-9]{32})$/;
@@ -21,10 +21,12 @@ export function fleetMiddleware(port: number, root?: string) {
     if (!hosts.has(host) || (req.headers.origin && req.headers.origin !== `http://${host}`) || req.headers["x-fleet-request"] !== "1") {
       return send(403, "Fleet monitoring requires a local app request.");
     }
-    if (req.url === `${prefix}setup`) {
+    const hubSetup = req.url === `${prefix}hub/setup`;
+    if (hubSetup || req.url === `${prefix}setup`) {
       if (!root) return send(404, "Setup is unavailable.");
       if (req.method !== "POST") return send(405, "POST only.");
       if (req.headers.origin !== `http://${host}`) return send(403, "Setup requires a same-origin app request.");
+      if (!Number.isInteger(upstreamPort) || upstreamPort < 1 || upstreamPort > 65535) return send(503, "Invalid Fleet Monitor API port.");
       const chunks: Buffer[] = [];
       let bytes = 0;
       try {
@@ -36,10 +38,10 @@ export function fleetMiddleware(port: number, root?: string) {
         let request: unknown;
         try { request = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
         catch { return send(400, "Invalid setup request."); }
-        const result = await setupServer(root, upstreamPort, request);
+        const result = await runFleetSetup(root, upstreamPort, hubSetup ? "hub" : "server", request);
         return res.end(JSON.stringify(result));
       } catch (failure) {
-        return send(502, failure instanceof Error ? failure.message : "Could not run server setup.");
+        return send(502, failure instanceof Error ? failure.message : "Could not run Fleet setup.");
       }
     }
     if (req.method !== "GET") return send(405, "GET only.");

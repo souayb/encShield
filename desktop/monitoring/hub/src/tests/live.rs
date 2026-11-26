@@ -8,6 +8,7 @@ use super::*;
 #[derive(Default)]
 struct Upstream {
     last_sample: AtomicU64,
+    metrics_unavailable: AtomicBool,
     journal_unavailable: AtomicBool,
 }
 
@@ -48,7 +49,7 @@ impl Fixture {
                 wazuh_agent_name: None,
                 ssh_host: None,
             }])),
-            enrollment_enabled: false,
+            enrollment_directory: None,
             wazuh: None,
         }))
         .await;
@@ -92,16 +93,34 @@ async fn serve(router: Router) -> (String, JoinHandle<()>) {
 async fn instant(
     State(upstream): State<Arc<Upstream>>,
     Query(params): Query<HashMap<String, String>>,
-) -> Json<Value> {
+) -> Result<Json<Value>, StatusCode> {
+    if upstream.metrics_unavailable.load(Ordering::Relaxed) {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
     let now = unix_now();
     let value = if params["query"] == "max by(instance)(timestamp(node_uname_info))" {
         upstream.last_sample.load(Ordering::Relaxed).to_string()
     } else {
         "23.5".into()
     };
-    Json(json!({"status":"success", "data":{"result":[{
+    Ok(Json(json!({"status":"success", "data":{"result":[{
         "metric":{"instance":"node"}, "value":[now, value]
-    }]}}))
+    }]}})))
+}
+
+#[tokio::test]
+async fn keeps_servers_editable_when_metrics_are_unavailable() {
+    let fixture = Fixture::start().await;
+    fixture
+        .upstream
+        .metrics_unavailable
+        .store(true, Ordering::Relaxed);
+    let servers = fixture.get("/api/servers").await;
+    assert_eq!(servers[0]["id"], "node");
+    assert_eq!(servers[0]["telemetry_available"], false);
+    assert!(servers[0]["last_sample"].is_null());
+    let config = fixture.get("/api/config?server_id=node").await;
+    assert_eq!(config["registeredServer"]["id"], "node");
 }
 
 async fn range(

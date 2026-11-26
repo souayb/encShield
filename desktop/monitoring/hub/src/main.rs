@@ -39,7 +39,7 @@ struct AppState {
     loki: String,
     tempo: Option<String>,
     servers: Arc<RwLock<Vec<Server>>>,
-    enrollment_enabled: bool,
+    enrollment_directory: Option<std::path::PathBuf>,
     wazuh: Option<Arc<wazuh::Wazuh>>,
 }
 
@@ -48,6 +48,7 @@ struct ServerOverview {
     #[serde(flatten)]
     server: Server,
     online: bool,
+    telemetry_available: bool,
     last_sample: Option<f64>,
     cpu: Option<f64>,
     memory: Option<f64>,
@@ -263,10 +264,30 @@ async fn health() -> Json<Value> {
     Json(json!({"status": "ok"}))
 }
 
-async fn config(State(state): State<AppState>) -> Json<Value> {
-    Json(
-        json!({"tracingEnabled": state.tempo.is_some(), "enrollmentEnabled": state.enrollment_enabled, "wazuhEnabled": state.wazuh.is_some()}),
-    )
+#[derive(Deserialize)]
+struct ConfigParams {
+    registration_probe: Option<String>,
+    server_id: Option<String>,
+}
+
+async fn config(State(state): State<AppState>, Query(params): Query<ConfigParams>) -> Json<Value> {
+    let mut config = json!({
+        "tracingEnabled": state.tempo.is_some(),
+        "enrollmentEnabled": state.enrollment_directory.is_some(),
+        "wazuhEnabled": state.wazuh.is_some()
+    });
+    if let Some(probe) = params.registration_probe {
+        let visible = match state.enrollment_directory.as_ref() {
+            Some(directory) => inventory::probe_visible(directory, &probe).await,
+            None => false,
+        };
+        config["registrationVisible"] = json!(visible);
+    }
+    if let Some(id) = params.server_id {
+        let servers = state.servers.read().expect("inventory lock");
+        config["registeredServer"] = json!(servers.iter().find(|server| server.id == id));
+    }
+    Json(config)
 }
 
 async fn overview(State(state): State<AppState>) -> ApiResult<Vec<ServerOverview>> {
@@ -279,13 +300,15 @@ async fn overview(State(state): State<AppState>) -> ApiResult<Vec<ServerOverview
         state.prom("max by(instance)(timestamp(node_uname_info))"),
         state.prom("time() - node_boot_time_seconds"),
     );
-    let cpu = series_map(cpu)?;
-    let mem = series_map(mem)?;
-    let disk = series_map(disk)?;
-    let rx = series_map(rx)?;
-    let tx = series_map(tx)?;
-    let up = series_map(up)?;
-    let uptime = series_map(uptime)?;
+    let cpu = series_map(cpu).unwrap_or_default();
+    let mem = series_map(mem).unwrap_or_default();
+    let disk = series_map(disk).unwrap_or_default();
+    let rx = series_map(rx).unwrap_or_default();
+    let tx = series_map(tx).unwrap_or_default();
+    let up = series_map(up);
+    let telemetry_available = up.is_ok();
+    let up = up.unwrap_or_default();
+    let uptime = series_map(uptime).unwrap_or_default();
     let now = unix_now();
     let servers = state
         .servers
@@ -299,6 +322,7 @@ async fn overview(State(state): State<AppState>) -> ApiResult<Vec<ServerOverview
             let online = last_sample.is_some_and(|sample| now - sample <= 60.0);
             ServerOverview {
                 online,
+                telemetry_available,
                 last_sample,
                 cpu: online.then(|| cpu.get(key).copied()).flatten(),
                 memory: online.then(|| mem.get(key).copied()).flatten(),
@@ -468,8 +492,7 @@ async fn main() -> anyhow::Result<()> {
     let servers: Vec<Server> = serde_json::from_slice(&tokio::fs::read(path).await?)?;
     validate_inventory(&servers)?;
     let managed = std::env::var_os("FLEET_SERVER_DIRECTORY").map(std::path::PathBuf::from);
-    let enrollment_enabled = managed.is_some();
-    let servers = inventory::start(servers, managed).await?;
+    let servers = inventory::start(servers, managed.clone()).await?;
     let state = AppState {
         http: reqwest::Client::builder()
             .timeout(Duration::from_secs(8))
@@ -487,7 +510,7 @@ async fn main() -> anyhow::Result<()> {
             .filter(|x| !x.is_empty())
             .map(|x| x.trim_end_matches('/').into()),
         servers,
-        enrollment_enabled,
+        enrollment_directory: managed,
         wazuh: match wazuh::Wazuh::from_env() {
             Ok(wazuh) => wazuh.map(Arc::new),
             Err(error) => {

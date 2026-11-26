@@ -10,7 +10,7 @@ services:
       FLEET_SERVER_DIRECTORY: /app/registered-servers
     volumes:
       - type: bind
-        source: ./servers.json
+        source: ${FLEET_SERVERS_FILE:-./servers.json}
         target: /app/servers.json
         read_only: true
         bind:
@@ -29,7 +29,12 @@ services:
       - --web.enable-remote-write-receiver
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+      - type: bind
+        source: ${FLEET_ALERTS_FILE:-./alerts.yml}
+        target: /etc/prometheus/alerts.yml
+        read_only: true
+        bind:
+          create_host_path: false
       - prometheus_data:/prometheus
     ports:
       - "${FLEET_INGEST_BIND_IP:-127.0.0.1}:${FLEET_PROMETHEUS_PORT:-19090}:9090"

@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useMemo, useState } from "react";
-import { FleetServer, FleetSource, queryFleet } from "../lib/fleet";
-import { formatBytes, formatDuration } from "../lib/format";
+import { FleetHubSetupResult, FleetServer, FleetSource, queryFleet, setupFleetHub } from "../lib/fleet";
+import { formatBytes, formatDuration, hostOs } from "../lib/format";
 import { isTauri } from "../lib/tauri";
 import { useFleetReading } from "../lib/useFleetReading";
 import FleetExplain from "./FleetExplain";
@@ -80,9 +80,12 @@ function Dashboard({ source, active, onAiSettings }: { source: FleetSource; acti
   const [interval, setInterval] = useState(15_000);
   const [refresh, setRefresh] = useState(0);
   const [setup, setSetup] = useState<{ existing?: FleetServer }>();
+  const [hubSetupBusy, setHubSetupBusy] = useState(false);
+  const [hubSetupResult, setHubSetupResult] = useState<FleetHubSetupResult>();
   const inventory = useFleetReading(useCallback(() => queryFleet(source, { kind: "servers" }), [source]), active, refresh, interval);
   const alerts = useFleetReading(useCallback(() => queryFleet(source, { kind: "alerts" }), [source]), active, refresh, interval);
-  const config = useFleetReading(useCallback(() => queryFleet(source, { kind: "config" }), [source]), active, refresh, 0);
+  const config = useFleetReading(useCallback(() => queryFleet(source, { kind: "config" }), [source]), active, refresh, 15_000);
+  const hubNeedsSetup = hostOs === "windows" && (!!config.error || (!!config.data && config.data.enrollmentEnabled !== true));
   const servers = inventory.data ?? [];
   const server = servers.find((item) => item.id === selected) ?? servers[0];
   const serverAlerts = alerts.data?.alerts.filter((alert) => alert.labels.instance === server?.id);
@@ -96,17 +99,43 @@ function Dashboard({ source, active, onAiSettings }: { source: FleetSource; acti
     if (Number.isFinite(at)) setEnd(Math.floor(Math.min(at, Date.now()) / 1000));
   }
 
+  async function startHub() {
+    if (hubSetupBusy) return;
+    setHubSetupBusy(true);
+    setHubSetupResult(undefined);
+    try {
+      const result = await setupFleetHub(source);
+      setHubSetupResult(result);
+      if (result.ready) setRefresh((current) => current + 1);
+    } catch (failure) {
+      setHubSetupResult({ ready: false, message: failure instanceof Error ? failure.message : String(failure) });
+    } finally {
+      setHubSetupBusy(false);
+    }
+  }
+
   return <>
-    {config.data?.enrollmentEnabled && !source.demo && <div className="fleet-toolbar" aria-label="Server setup actions">
+    {!source.demo && <div className="fleet-toolbar" aria-label="Server setup actions">
       <button onClick={() => setSetup({})} disabled={!!setup}>Add server</button>
-      {server && <button onClick={() => setSetup({ existing: server })} disabled={!!setup}>Set up selected server</button>}
+      {server && <button onClick={() => setSetup({ existing: server })} disabled={!!setup}>
+        {hostOs === "windows" ? "Edit selected server" : "Set up selected server"}
+      </button>}
+      {(hubNeedsSetup || hubSetupBusy) && <button className="fleet-primary" onClick={() => void startHub()} disabled={hubSetupBusy}>
+        {hubSetupBusy ? "Setting up local hub…" : "Set up local hub"}
+      </button>}
+      {hubNeedsSetup && !hubSetupBusy && !hubSetupResult && <span className="muted small">Fleet Monitor needs a local hub to save servers and receive agent data.</span>}
+    </div>}
+    {hubSetupBusy && <div role="status" className="muted small">Starting the Fleet API, metrics, and logs in Docker Desktop. First-time setup can take several minutes.</div>}
+    {hubSetupResult && <div className="fleet-server-report">
+      <p role={hubSetupResult.ready ? "status" : "alert"} className={hubSetupResult.ready ? "fleet-good" : "fleet-warn"}>{hubSetupResult.message}</p>
+      {hubSetupResult.detail && <details><summary>Technical details</summary><pre>{hubSetupResult.detail}</pre></details>}
     </div>}
     {setup && <FleetSetup source={source} existing={setup.existing} wazuhEnabled={!!config.data?.wazuhEnabled}
       onClose={() => setSetup(undefined)} onRegistered={(id) => { setSelected(id); setRefresh((current) => current + 1); }} />}
       <div className="fleet-controls">
         <label>Server <select value={server?.id ?? ""} onChange={(event) => setSelected(event.target.value)} disabled={!servers.length}>
           {!servers.length && <option value="">No servers</option>}
-          {servers.map((item) => <option value={item.id} key={item.id}>{item.name}{item.online ? "" : " · Not reporting"}</option>)}
+          {servers.map((item) => <option value={item.id} key={item.id}>{item.name}{item.telemetry_available === false ? " · Metrics unavailable" : item.online ? "" : " · Not reporting"}</option>)}
         </select></label>
         <div className="fleet-toolbar">
           <label>Window <select value={minutes} onChange={(event) => setMinutes(Number(event.target.value))}>
@@ -139,7 +168,7 @@ function Dashboard({ source, active, onAiSettings }: { source: FleetSource; acti
         </button>)}
       </div>
       <span className="muted small">{end === undefined ? interval ? "Rolling window" : "Refresh paused" : `Window ends ${new Date(end * 1000).toLocaleString()}`}
-        {servers.length > 0 && ` · ${online}/${servers.length} reporting`}</span>
+        {servers.length > 0 && (servers[0].telemetry_available === false ? " · Metrics unavailable" : ` · ${online}/${servers.length} reporting`)}</span>
     </div>
     {server && view === "Charts" && <FleetMetrics
       key={server.id}
@@ -178,7 +207,7 @@ function StatusStrip({ server, firing, stale }: { server: FleetServer; firing?: 
   const sample = timestamp == null ? null : new Date(timestamp * 1000);
   return <dl className="fleet-status">
     <div><dt>Agent</dt><dd className={server.online && !stale ? "fleet-good" : "fleet-warn"}>
-      {stale ? "Last known" : server.online ? "Reporting" : "Not reporting"}
+      {server.telemetry_available === false ? "Metrics unavailable" : stale ? "Last known" : server.online ? "Reporting" : "Not reporting"}
     </dd></div>
     <div><dt>Last sample</dt><dd>{sample ? <time dateTime={sample.toISOString()} title={sample.toLocaleString()}>{sample.toLocaleTimeString()}</time> : "—"}</dd></div>
     <div><dt>Uptime</dt><dd>{server.uptime_seconds == null ? "—" : formatDuration(server.uptime_seconds)}</dd></div>

@@ -14,6 +14,39 @@
 .fleet-page .small { font-size: 12px; }
 .fleet-page .error { color: var(--color-error); }
 
+.fleet-server-setup form,
+.fleet-server-report {
+  display: grid;
+  gap: 10px;
+}
+
+.fleet-server-report { margin-top: 12px; }
+.fleet-server-report p { margin: 0; }
+.fleet-server-setup input[aria-label="Windows registration folder"] { width: min(100%, 540px); }
+.fleet-server-report ul {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fleet-server-report li {
+  padding: 8px 10px;
+  border: 1px solid var(--fleet-border);
+  border-radius: 6px;
+}
+.fleet-server-report li > span { margin-left: 6px; }
+.fleet-server-report pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 5px 0 0; }
+.fleet-server-report textarea {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  padding: 8px;
+  background: var(--color-base-200);
+  border: 1px solid var(--fleet-border);
+  border-radius: 6px;
+}
+
 .fleet-top,
 .fleet-controls,
 .fleet-heading-row,

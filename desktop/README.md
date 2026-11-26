@@ -72,7 +72,9 @@ Open **Infrastructure → Server Monitoring** in the desktop app or the local Vi
 
 Select **Explain** on a chart to expand it, read a plain-language description, ask the configured AI Analyst provider about its visible series, or export that graph's data as JSON. Use the series selector to switch devices and interfaces. Hover the chart or use its arrow-key controls to read a timestamp. **Logs** and **Alerts** provide journal search and the current alert list. Optional **Traces** uses Tempo and OpenTelemetry. **Connection → Demo** enables explicitly simulated readings.
 
-For a new hub, run these commands from `desktop/monitoring` after updating the sample inventory:
+On Windows, install Docker Desktop with Linux containers enabled. If the hub is unavailable, open **Infrastructure → Server Monitoring → Set up local hub**. The app starts the Fleet API, Prometheus, and Loki in its own Compose project and refreshes the server list when ready. Open **Technical details** if setup fails. The first build needs access to the Docker and Rust package registries. On networks that inspect TLS, set `FLEET_BUILD_CA_FILE` to an approved PEM CA certificate before launching the app. The certificate is used during the Docker build.
+
+To configure a hub manually, run these commands from `desktop/monitoring` after updating the sample inventory:
 
 ```sh
 cp servers.example.json servers.json
@@ -85,9 +87,13 @@ Install Alloy on each Linux host and adapt `alloy.example.alloy` with its invent
 
 Use `FLEET_API_PORT` to change the hub’s published port and the browser preview’s API target. The native app also accepts the port in **Connection**. For a remote hub with a loopback listener, forward it with `ssh -N -L 127.0.0.1:18080:127.0.0.1:18080 user@monitoring-hub`. Run `npm run build` and `npm run preview` from `desktop` to serve the browser app on loopback port 1421 with the live bridge.
 
-Use **Add server** to register an existing Debian or Ubuntu machine and install Alloy through SSH. Use **Set up selected server** to verify or retry an existing registration. Setup runs `setup-server.ps1` on Windows and `setup-server.pl` on macOS and Linux (the system `perl`, core modules only). It uses this computer’s OpenSSH key (or SSH agent) and an already trusted host key, so connect once with `ssh user@server` first, and requires `sudo -n` on the server. It starts the reverse relays as needed and checks for accepted metric samples. Select **Also install Wazuh** when a Wazuh Manager is configured. [Alloy packages for Linux](https://grafana.com/docs/alloy/latest/set-up/install/linux/)
+Use **Add server** to register an existing Debian or Ubuntu machine. Agent setup uses this computer’s OpenSSH key or SSH agent and an already trusted host key. It requires `sudo -n` on the server, starts reverse relays as needed, and checks for accepted metric samples. Synchronize the guest clock with the hub before enrolling. Select **Also install Wazuh** when a Wazuh Manager is configured. [Alloy packages for Linux](https://grafana.com/docs/alloy/latest/set-up/install/linux/)
 
-Docker reads registrations from the `FLEET_SETUP_DIR` host directory. The Compose and development default is `desktop/monitoring/.fleet-servers`. For a packaged app, set `FLEET_SETUP_DIR` to the same absolute host directory before launching it: on Windows as a user environment variable, on macOS with `launchctl setenv FLEET_SETUP_DIR /absolute/path` (apps opened from Finder don’t read shell profiles), and start the hub with the same `FLEET_SETUP_DIR`. The reverse relays run in the background after setup and log to `<id>-alloy-relay.log` in that directory. On macOS each relay is a launchd agent (`~/Library/LaunchAgents/com.encshield.relay.<id>-alloy.plist`) and on Linux a systemd user service (`encshield-relay-<id>-alloy.service`), so it restarts after a dropped connection, a quit app, or a reboot. To stop one on macOS, run `launchctl bootout gui/$(id -u)/com.encshield.relay.<id>-alloy` and delete the plist. Running **Set up selected server** again moves a relay started by an older version onto the service. Synchronize the guest clock with the hub before enrolling. Existing manually configured server entries remain part of the inventory.
+On Windows, **Save server** adds an inventory entry and **Edit selected server** updates its name or SSH destination. **Test connection** checks the hub, SSH, sudo, server clock, receivers, relay, agent service, and live samples. Open the technical details or copy the diagnostic report to investigate a failure. **Save and install agents** saves the entry before attempting installation. The server ID stays attached to its metrics. Enroll a different machine with a different ID.
+
+Docker reads registrations from the `FLEET_SETUP_DIR` host directory. The manual Compose default is `desktop/monitoring/.fleet-servers`. On Windows, setup reuses the app-managed container’s inventory mounts when available. It uses an existing source registration directory or defaults to `%LOCALAPPDATA%\encShield\Fleet\registrations` on first setup. For a custom installation, choose the Windows directory under **Registration folder** or set `FLEET_SETUP_DIR` before launching the app. The app verifies that the hub can see the folder before saving. Existing manually configured entries remain part of the inventory.
+
+On macOS and Linux, **Register and install Alloy** runs `setup-server.pl` using the system Perl. For an existing registration, open **Set up selected server** to run agent setup again. Before launching a packaged app, set `FLEET_SETUP_DIR` to the absolute registration directory mounted by Compose. On macOS, use `launchctl setenv FLEET_SETUP_DIR /absolute/path` for apps started from Finder. The relay logs to `<id>-alloy-relay.log` in that directory and runs as a launchd agent on macOS or a systemd user service on Linux. To stop a relay on macOS, run `launchctl bootout gui/$(id -u)/com.encshield.relay.<id>-alloy` and delete its plist from `~/Library/LaunchAgents/`.
 
 ### Wazuh security monitoring
 
@@ -252,7 +258,7 @@ Prerequisites: [Rust](https://rustup.rs) (MSVC toolchain), Node.js 20+, and the
 ```bash
 cd desktop
 npm install
-npm run tauri dev              # launches the app with hot reload
+npm start                      # launches the desktop app with hot reload
 cargo test -p desktop-core     # core unit tests
 npm run tauri build            # MSI + NSIS installers in target/release/bundle/
 npm run dev                    # frontend only, in a browser: live data from this PC (read-only), or mock data
@@ -265,7 +271,7 @@ Prerequisites: Xcode Command Line Tools (`xcode-select --install`), [Rust](https
 ```bash
 cd desktop
 npm install
-npm run tauri dev
+npm start
 npm run tauri build                                            # .app + .dmg for this Mac's architecture
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 npm run tauri build -- --target universal-apple-darwin         # universal .dmg, as CI builds it
@@ -281,7 +287,7 @@ sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
   build-essential curl wget file patchelf tcpdump
 cd desktop
 npm install
-npm run tauri dev
+npm start
 npm run tauri build            # .deb, .rpm and .AppImage in target/release/bundle/
 ```
 
@@ -296,8 +302,8 @@ plus `@development-tools`.
 - **Local only.** It exists only under `vite` (never in a build), answers only `localhost` requests carrying a custom header, and checks Host/Origin, so other websites can't read your data through it.
 - **Same logic.** Grading, flags and the netstat parser are ported to TypeScript in `live/ports.ts`. The Rust versions are authoritative and unit-tested; keep the two in step.
 - The sidebar badge shows the source (live or mock) and switches between them.
-- **Windows only.** The bridge runs PowerShell, so on macOS and Linux the browser falls back to mock data. Use
-  `npm run tauri dev` there for real data.
+- **Windows only.** The bridge runs PowerShell, so on macOS and Linux the browser falls back to mock data. Run
+  `npm start` to launch the desktop app for real data.
 
 Run the app as administrator to unlock the BitLocker/SMB cmdlets, all-users startup entries and system temp folders.
 

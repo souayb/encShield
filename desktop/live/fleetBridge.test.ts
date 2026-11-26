@@ -110,15 +110,17 @@ test("reports upstream failure to the dashboard", async () => {
   assert.deepEqual(await response.json(), { error: "Fleet Monitor returned HTTP 503." });
 });
 
-test("server setup accepts only same-origin POST requests with a valid JSON body", async () => {
-  const path = `${bridgeUrl}/__fleet/setup`;
-  const missingOrigin = await fetch(path, { method: "POST", headers: localHeaders, body: "{}" });
-  assert.equal(missingOrigin.status, 403);
-  await missingOrigin.json();
-  const get = await fetch(path, { headers: localHeaders });
-  assert.equal(get.status, 405);
-  await get.json();
-  const invalid = await fetch(path, { method: "POST", headers: { ...localHeaders, Origin: bridgeUrl }, body: "{" });
-  assert.equal(invalid.status, 400);
-  await invalid.json();
+test("Fleet setup routes require same-origin POST requests with a valid JSON body", async () => {
+  for (const route of ["setup", "hub/setup"]) {
+    const path = `${bridgeUrl}/__fleet/${route}`;
+    const missingOrigin = await fetch(path, { method: "POST", headers: localHeaders, body: "{}" });
+    assert.equal(missingOrigin.status, 403);
+    await missingOrigin.json();
+    const get = await fetch(path, { headers: localHeaders });
+    assert.equal(get.status, 405);
+    await get.json();
+    const invalid = await fetch(path, { method: "POST", headers: { ...localHeaders, Origin: bridgeUrl }, body: "{" });
+    assert.equal(invalid.status, 400);
+    await invalid.json();
+  }
 });

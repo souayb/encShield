@@ -8,11 +8,13 @@ static CLIENT: OnceLock<Result<reqwest::Client, reqwest::Error>> = OnceLock::new
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerSetup {
+    action: Option<String>,
     id: String,
     name: String,
     ssh_host: String,
     install_wazuh: bool,
     existing_server: bool,
+    registration_directory: Option<String>,
 }
 
 #[tauri::command]
@@ -21,21 +23,39 @@ pub async fn fleet_setup_server(
     port: u16,
     request: ServerSetup,
 ) -> Result<Value, String> {
+    let script_name = if cfg!(windows) {
+        "setup-server.ps1"
+    } else {
+        "setup-server.pl"
+    };
+    run_fleet_script(app, port, script_name, request).await
+}
+
+#[tauri::command]
+pub async fn fleet_setup_hub(app: tauri::AppHandle, port: u16) -> Result<Value, String> {
+    if !cfg!(windows) {
+        return Err("Local Fleet hub setup is available on Windows.".into());
+    }
+    run_fleet_script(app, port, "setup-hub.ps1", ()).await
+}
+
+async fn run_fleet_script(
+    app: tauri::AppHandle,
+    port: u16,
+    script_name: &'static str,
+    request: impl Serialize,
+) -> Result<Value, String> {
     use std::{
         io::Write,
         path::PathBuf,
         process::{Command, Stdio},
     };
     use tauri::{path::BaseDirectory, Manager};
+
     if port == 0 {
         return Err("Enter a valid Fleet Monitor port.".into());
     }
-    // Windows runs the PowerShell setup; macOS and Linux run its Perl counterpart (core modules only).
-    #[cfg(windows)]
-    let (file, port_flag) = ("setup-server.ps1", "-HubPort");
-    #[cfg(not(windows))]
-    let (file, port_flag) = ("setup-server.pl", "--hub-port");
-    let resource = format!("monitoring/{file}");
+    let resource = format!("monitoring/{script_name}");
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join(&resource);
@@ -46,7 +66,7 @@ pub async fn fleet_setup_server(
             .resolve(&resource, BaseDirectory::Resource)
             .map_err(|error| error.to_string())?
     };
-    if !cfg!(debug_assertions) && std::env::var_os("FLEET_SETUP_DIR").is_none() {
+    if !cfg!(windows) && !cfg!(debug_assertions) && std::env::var_os("FLEET_SETUP_DIR").is_none() {
         return Err(
             "Set FLEET_SETUP_DIR to the directory mounted as the hub’s registered-server inventory."
                 .into(),
@@ -55,16 +75,16 @@ pub async fn fleet_setup_server(
     let input = serde_json::to_vec(&request).map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(windows)]
-        let mut command = {
+        let (mut command, port_flag) = {
             use std::os::windows::process::CommandExt;
             let mut command = Command::new("powershell.exe");
             command
                 .args(["-NoProfile", "-NonInteractive", "-File"])
                 .creation_flags(0x0800_0000);
-            command
+            (command, "-HubPort")
         };
         #[cfg(not(windows))]
-        let mut command = Command::new("perl");
+        let (mut command, port_flag) = (Command::new("perl"), "--hub-port");
         let mut child = command
             .arg(script)
             .arg(port_flag)
@@ -77,7 +97,7 @@ pub async fn fleet_setup_server(
         child
             .stdin
             .take()
-            .ok_or("Could not open server setup input.")?
+            .ok_or("Could not open Fleet setup input.")?
             .write_all(&input)
             .map_err(|error| error.to_string())?;
         let result = child
@@ -87,7 +107,7 @@ pub async fn fleet_setup_server(
             return Err(String::from_utf8_lossy(&result.stderr).trim().to_owned());
         }
         serde_json::from_slice(&result.stdout)
-            .map_err(|_| "Server setup did not return a result.".into())
+            .map_err(|_| "Fleet setup did not return a result.".into())
     })
     .await
     .map_err(|error| error.to_string())?

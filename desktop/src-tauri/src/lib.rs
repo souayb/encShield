@@ -14,6 +14,7 @@ pub fn run() {
             commands::system_monitor::kill_process,
             commands::server_monitoring::fleet_query,
             commands::server_monitoring::fleet_setup_server,
+            commands::server_monitoring::fleet_setup_hub,
             commands::disk_analyzer::scan_directory,
             commands::disk_analyzer::reveal_in_file_manager,
             commands::network::get_network_snapshot,
