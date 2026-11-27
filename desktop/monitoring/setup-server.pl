@@ -226,6 +226,8 @@ sub run {
 
     my $request = eval { $json->decode(do { local $/; <STDIN> } // '') };
     die "Server setup received an invalid request.\n" unless ref $request eq 'HASH';
+    die "Choose the agent installation action on macOS or Linux.\n"
+        unless ($request->{action} // 'install') eq 'install';
     $id = $request->{id} // '';
     my $name = $request->{name} // '';
     $target = $request->{sshHost} // '';

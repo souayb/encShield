@@ -8,6 +8,7 @@ export interface FleetServer {
   region: string;
   kind: string;
   online: boolean;
+  telemetry_available?: boolean;
   last_sample?: number | null;
   ssh_host?: string;
   cpu: number | null;
@@ -31,12 +32,23 @@ export interface FleetLog { timestamp_ns: string; message: string; labels: Recor
 export interface FleetAlert { state: string; labels: Record<string, string>; annotations?: Record<string, string>; activeAt?: string }
 export interface FleetConfig { tracingEnabled: boolean; enrollmentEnabled?: boolean; wazuhEnabled?: boolean }
 
+export type ServerSetupAction = "save" | "diagnose" | "install";
+
 export interface ServerSetupRequest {
+  action: ServerSetupAction;
   id: string;
   name: string;
   sshHost: string;
   installWazuh: boolean;
   existingServer: boolean;
+  registrationDirectory?: string;
+}
+
+export interface ServerSetupCheck {
+  step: string;
+  status: "passed" | "warning" | "failed";
+  message: string;
+  detail?: string;
 }
 
 export interface ServerSetupResult {
@@ -46,6 +58,7 @@ export interface ServerSetupResult {
   wazuh: "skipped" | "active" | "failed";
   reporting: boolean;
   message: string;
+  checks?: ServerSetupCheck[];
 }
 export interface SecurityList<T> { total: number; items: T[] }
 export type SecuritySeverity = "critical" | "high" | "medium" | "low";
@@ -182,17 +195,33 @@ export interface FleetSource {
   port: number;
 }
 
+export interface FleetHubSetupResult {
+  ready: boolean;
+  message: string;
+  detail?: string;
+}
+
+export async function setupFleetHub(source: FleetSource): Promise<FleetHubSetupResult> {
+  if (source.demo) throw new Error("Switch to live data to set up the local hub.");
+  if (isTauri) return invoke("fleet_setup_hub", { port: source.port });
+  return postFleetSetup("hub/setup", {}, 1_810_000);
+}
+
 export async function setupFleetServer(source: FleetSource, request: ServerSetupRequest): Promise<ServerSetupResult> {
   if (source.demo) throw new Error("Switch to live data to set up a server.");
   if (isTauri) return invoke("fleet_setup_server", { port: source.port, request });
-  const response = await fetch("/__fleet/setup", {
+  return postFleetSetup("setup", request, 450_000);
+}
+
+async function postFleetSetup<T>(path: "hub/setup" | "setup", request: unknown, timeout: number): Promise<T> {
+  const response = await fetch(`/__fleet/${path}`, {
     method: "POST", headers: { "x-fleet-request": "1", "content-type": "application/json" },
-    body: JSON.stringify(request), signal: AbortSignal.timeout(450_000),
+    body: JSON.stringify(request), signal: AbortSignal.timeout(timeout),
   });
-  if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("Server setup requires the local encShield preview.");
+  if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("Fleet setup requires the local encShield preview.");
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error ?? `Setup returned HTTP ${response.status}.`);
-  return payload as ServerSetupResult;
+  return payload as T;
 }
 
 export async function queryFleet<K extends keyof Queries>(source: FleetSource, query: Queries[K] & { kind: K }): Promise<Results[K]> {

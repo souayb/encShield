@@ -2,7 +2,12 @@ FROM rust:1-bookworm AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src src
-RUN cargo build --release --locked
+RUN --mount=type=secret,id=fleet-build-ca \
+    if [ -f /run/secrets/fleet-build-ca ]; then \
+      cat /etc/ssl/certs/ca-certificates.crt /run/secrets/fleet-build-ca > /tmp/fleet-build-ca.pem; \
+      export CARGO_HTTP_CAINFO=/tmp/fleet-build-ca.pem; \
+    fi; \
+    cargo build --release --locked
 
 FROM debian:bookworm-slim
 COPY --from=builder /src/target/release/fleet-monitor-api /usr/local/bin/
