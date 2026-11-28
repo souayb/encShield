@@ -25,6 +25,7 @@ struct State {
     system: OnceLock<Mutex<SystemMonitor>>,
     network: Mutex<NetworkMonitor>,
     sensors: Mutex<desktop_core::sensors::SensorMonitor>,
+    admin: Mutex<desktop_core::admin_access::AdminAccessMonitor>,
 }
 
 fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
@@ -50,6 +51,10 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
             let hours = args.get("hours").and_then(Value::as_u64).unwrap_or(24) as u32;
             to_json(state.sensors.lock().unwrap_or_else(|p| p.into_inner()).report(hours))
         }
+        "get_admin_access" => {
+            let hours = args.get("hours").and_then(Value::as_u64).unwrap_or(24) as u32;
+            to_json(state.admin.lock().unwrap_or_else(|p| p.into_inner()).report(hours))
+        }
         // Opens System Settings; changes nothing.
         "open_privacy_pane" => desktop_core::sensors::open_privacy_pane(&text("pane")).map(|_| Value::Null),
         "list_installed_apps" => advanced::list_installed_apps(),
@@ -62,7 +67,7 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
 }
 
 fn main() {
-    let state = Arc::new(State { system: OnceLock::new(), network: Mutex::new(NetworkMonitor::new()), sensors: Mutex::default() });
+    let state = Arc::new(State { system: OnceLock::new(), network: Mutex::new(NetworkMonitor::new()), sensors: Mutex::default(), admin: Mutex::default() });
     let stdout = Arc::new(Mutex::new(std::io::stdout()));
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };

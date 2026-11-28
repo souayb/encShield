@@ -874,3 +874,43 @@ export type PrivacyPane = "full-disk-access" | "camera" | "microphone" | "screen
 export function openPrivacyPane(pane: PrivacyPane): Promise<void> {
   return call("open_privacy_pane", { pane });
 }
+
+// ---------- Administrator access history (core/src/admin_access.rs) ----------
+
+export type AdminEventKind = "prompt" | "no-prompt" | "sudo" | "su" | "pkexec" | "remote-login" | "sign-in" | "explicit-credentials" | "group-change";
+
+export interface AdminEvent {
+  atMs: number;
+  kind: AdminEventKind;
+  success: boolean;
+  severity: Severity;
+  title: string;
+  /** What it was for: the right in plain words, the command, the group. */
+  detail: string;
+  /** Account whose credentials were used. */
+  user: string | null;
+  /** Account the action ran as (root, or a Windows group). */
+  targetUser: string | null;
+  /** Program that asked for the access. */
+  app: string | null;
+  appPath: string | null;
+  command: string | null;
+  remoteAddress: string | null;
+  /** macOS authorization right, Windows event id, or sudo's failure reason. */
+  raw: string | null;
+}
+
+export interface AdminAccessReport {
+  supported: boolean;
+  platform: string;
+  /** Newest first. */
+  events: AdminEvent[];
+  historySinceMs: number;
+  /** "needs-admin" (Windows), "needs-journal-group" (Linux), or a message. */
+  error: string | null;
+}
+
+/** When administrator access was used, by whom and for what, over the last `hours`. */
+export function getAdminAccess(hours: number): Promise<AdminAccessReport> {
+  return call("get_admin_access", { hours });
+}

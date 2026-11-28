@@ -1,3 +1,4 @@
+pub mod admin_access;
 pub mod advanced;
 pub mod ai_proxy;
 pub mod claude_code;

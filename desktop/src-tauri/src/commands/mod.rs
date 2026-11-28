@@ -1,3 +1,4 @@
+pub mod admin_access;
 pub mod advanced;
 pub mod ai;
 pub mod cleaner;

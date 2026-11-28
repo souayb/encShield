@@ -8,6 +8,7 @@ pub fn run() {
         .manage(commands::system_monitor::MonitorState::default())
         .manage(commands::network::NetworkState::default())
         .manage(commands::sensors::SensorState::default())
+        .manage(commands::admin_access::AdminAccessState::default())
         .manage(commands::cleaner::ProjectCleanerState::default())
         .invoke_handler(tauri::generate_handler![
             commands::system_monitor::get_system_snapshot,
@@ -24,6 +25,7 @@ pub fn run() {
             commands::processes::audit_processes,
             commands::sensors::reset_sensor_access,
             commands::sensors::open_privacy_pane,
+            commands::admin_access::get_admin_access,
             commands::cleaner::scan_cleaner_candidates,
             commands::cleaner::clean_items,
             commands::cleaner::scan_project_artifacts,
