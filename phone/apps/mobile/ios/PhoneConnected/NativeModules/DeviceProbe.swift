@@ -24,6 +24,35 @@ class DeviceProbe: NSObject {
     resolve(findings)
   }
 
+  /// Facts for the Device page: model, system, storage, memory, time since restart.
+  @objc
+  func info(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    let home = URL(fileURLWithPath: NSHomeDirectory())
+    let values = try? home.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
+    resolve([
+      "manufacturer": "Apple",
+      "model": "\(UIDevice.current.model) (\(Self.modelIdentifier()))",
+      "osName": UIDevice.current.systemName,
+      "osVersion": UIDevice.current.systemVersion,
+      "storageTotal": Double(values?.volumeTotalCapacity ?? 0),
+      "storageFree": Double(values?.volumeAvailableCapacityForImportantUsage ?? 0),
+      "memoryTotal": Double(ProcessInfo.processInfo.physicalMemory),
+      "uptimeMs": ProcessInfo.processInfo.systemUptime * 1000,
+    ])
+  }
+
+  /// "iPhone17,1"; the simulator reports the model it simulates.
+  private static func modelIdentifier() -> String {
+    if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] {
+      return simulated
+    }
+    var system = utsname()
+    uname(&system)
+    return withUnsafeBytes(of: &system.machine) { raw in
+      String(decoding: raw.prefix(while: { $0 != 0 }), as: UTF8.self)
+    }
+  }
+
   private func osVersionFinding() -> [String: Any] {
     let version = UIDevice.current.systemVersion
     return finding(
@@ -38,26 +67,8 @@ class DeviceProbe: NSObject {
   }
 
   private func jailbreakIndicatorFinding() -> [String: Any] {
-    let suspiciousPaths = [
-      "/Applications/Cydia.app", "/Library/MobileSubstrate/MobileSubstrate.dylib",
-      "/bin/bash", "/usr/sbin/sshd", "/etc/apt", "/private/var/lib/apt",
-      "/Applications/Sileo.app", "/Applications/Zebra.app",
-    ]
-    let hasSuspiciousFile = suspiciousPaths.contains { FileManager.default.fileExists(atPath: $0) }
-
-    // A jailbroken device typically permits writes outside the app sandbox.
-    let canWriteOutsideSandbox: Bool = {
-      let testPath = "/private/jailbreak_test_\(UUID().uuidString).txt"
-      do {
-        try "test".write(toFile: testPath, atomically: true, encoding: .utf8)
-        try FileManager.default.removeItem(atPath: testPath)
-        return true
-      } catch {
-        return false
-      }
-    }()
-
-    let jailbroken = hasSuspiciousFile || canWriteOutsideSandbox
+    // Same check as AdminProbe (JailbreakCheck), so the score and the timeline agree.
+    let jailbroken = !JailbreakCheck.indicators().isEmpty
     return finding(
       id: "device.jailbreak_indicators",
       category: "device",
@@ -66,7 +77,7 @@ class DeviceProbe: NSObject {
       title: "Jailbreak indicators",
       detail: jailbroken
         ? "Found indicators consistent with a jailbroken device"
-        : "No jailbreak indicators detected",
+        : (JailbreakCheck.isSimulator ? "Not checked on the simulator" : "No jailbreak indicators detected"),
       recommendation: jailbroken
         ? "A jailbroken device removes iOS's sandboxing and code-signing protections. Restore to a non-jailbroken state for sensitive use."
         : ""

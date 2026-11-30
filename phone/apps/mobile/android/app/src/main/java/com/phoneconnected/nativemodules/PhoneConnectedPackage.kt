@@ -13,6 +13,7 @@ class PhoneConnectedPackage : ReactPackage {
             NetworkProbeModule(reactContext),
             AppProbeModule(reactContext),
             PrivacyProbeModule(reactContext),
+            AdminProbeModule(reactContext),
             SecurityEngineModule(reactContext),
         )
 
