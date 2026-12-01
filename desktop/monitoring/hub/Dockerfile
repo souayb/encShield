@@ -11,6 +11,7 @@ RUN --mount=type=secret,id=fleet-build-ca \
 
 FROM debian:bookworm-slim
 COPY --from=builder /src/target/release/fleet-monitor-api /usr/local/bin/
+RUN install -d -o 65534 -g 65534 /app/fleet-alerts && touch /app/fleet-alerts/.keep
 ENV LISTEN_ADDR=0.0.0.0:8080 SERVERS_FILE=/app/servers.json
 USER 65534:65534
 CMD ["fleet-monitor-api"]

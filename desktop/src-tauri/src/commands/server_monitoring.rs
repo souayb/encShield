@@ -119,6 +119,10 @@ pub enum FleetQuery {
     Servers,
     Config,
     Alerts,
+    AlertConfiguration,
+    SaveAlertConfiguration {
+        configuration: Value,
+    },
     History {
         id: String,
         minutes: u32,
@@ -189,6 +193,12 @@ pub async fn fleet_query(port: u16, query: FleetQuery) -> Result<Value, String> 
         FleetQuery::Servers => client.get(format!("{api}/servers")),
         FleetQuery::Config => client.get(format!("{api}/config")),
         FleetQuery::Alerts => client.get(format!("{api}/alerts")),
+        FleetQuery::AlertConfiguration => client.get(format!("{api}/alert-configuration")),
+        FleetQuery::SaveAlertConfiguration { configuration } => client
+            .put(format!("{api}/alert-configuration"))
+            .header("x-fleet-request", "1")
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(configuration.to_string()),
         FleetQuery::History { id, minutes } => client
             .get(format!("{}/history", server_path(&api, &id)?))
             .query(&[("minutes", minutes.clamp(5, 1440))]),
@@ -289,10 +299,11 @@ pub async fn fleet_query(port: u16, query: FleetQuery) -> Result<Value, String> 
         .map_err(|_| {
             format!("Could not reach Fleet Monitor at {address}. Check the stack or SSH tunnel.")
         })?;
-    if !response.status().is_success() {
+    let status = response.status();
+    if !status.is_success() && !matches!(status.as_u16(), 400 | 403 | 409 | 422) {
         return Err(format!(
             "Fleet Monitor at {address} returned HTTP {}",
-            response.status().as_u16()
+            status.as_u16()
         ));
     }
     let mut body = Vec::new();
@@ -305,6 +316,18 @@ pub async fn fleet_query(port: u16, query: FleetQuery) -> Result<Value, String> 
             return Err("Fleet Monitor response exceeds 8 MiB".into());
         }
         body.extend_from_slice(&chunk);
+    }
+    if !status.is_success() {
+        let error = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
+        return Err(error.get("error").and_then(Value::as_str).map_or_else(
+            || {
+                format!(
+                    "Fleet Monitor at {address} returned HTTP {}",
+                    status.as_u16()
+                )
+            },
+            |message| message.chars().take(500).collect(),
+        ));
     }
     serde_json::from_slice(&body).map_err(|_| {
         format!("Expected Fleet Monitor JSON from {address}. Check the local API port.")

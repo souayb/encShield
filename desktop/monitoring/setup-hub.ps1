@@ -138,6 +138,10 @@ try {
 
     $manifest = Join-Path $PSScriptRoot 'compose.yaml'
     $composeArgs = @('compose', '--ansi', 'never', '--project-name', $project, '--file', $manifest)
+    $builtInAlerts = Join-Path $PSScriptRoot 'alerts.default.yml'
+    if ((Get-FileHash -LiteralPath $env:FLEET_ALERTS_FILE).Hash -eq (Get-FileHash -LiteralPath $builtInAlerts).Hash) {
+        $composeArgs += @('--file', (Join-Path $PSScriptRoot 'compose.alerts.yaml'))
+    }
     $buildMode = '--build'
     if ($env:FLEET_BUILD_CA_FILE) {
         $ca = Get-Item -LiteralPath $env:FLEET_BUILD_CA_FILE

@@ -59,7 +59,9 @@ $py = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
 - **Newcomers with a covered or turned face lock too slowly or too fast:** change `unclear_strikes_to_lock`.
 - **Faces count as unclear too often:** only faces looking roughly at the camera are scored (`max_yaw`, `pitch_range`). `test` shows `y` (yaw) and `p` (pitch) for each face.
 
-The running monitor reads the config at start. After changing it, restart with `Stop-ScheduledTask FaceLock; Start-ScheduledTask FaceLock`.
+In EncShield, open **Advanced → FaceLock → Detection rules**. Set the consecutive checks for a clearly unknown face and for a face that remains unrecognized. The second rule also catches faces that are turned or partly covered. You can turn either rule off. With both off, FaceLock can keep watching without locking. Match cutoff applies to the recognition model in use. Minimum face width and check interval apply to both rules.
+
+The running monitor reloads saved rules automatically. Use **Update FaceLock** from EncShield when your installed monitor predates the rule editor.
 
 ## Limits
 This is a convenience safeguard, not a security boundary. It also works well alongside Windows'
@@ -81,9 +83,9 @@ python facelock.py resume
 ```
 Licence: the weights carry the terms of the WebFace12M training data (non-commercial research). Check with IT/legal before using them for anything beyond testing.
 
-## Desktop Analyser (version 2)
+## EncShield (version 2)
 
-Desktop Analyser's **FaceLock** page (Advanced) drives this program: reviewing locks, allowed people, your own models and settings.
+EncShield's **FaceLock** page (Advanced) drives this program: reviewing locks, allowed people, your own models and settings.
 Version 2 keeps one folder per allowed person under `people/` (version 1's `owner.npy` is adopted as the person `Owner`),
 one record per lock under `events/` (with a face photo for `photo_days`, 7 by default, if `keep_lock_photos` is on),
 and the embeddings of faces you marked as strangers under `strangers/`. Run `python facelock.py -h` for the commands,

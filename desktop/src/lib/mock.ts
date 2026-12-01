@@ -321,7 +321,7 @@ export async function mockInvoke<T>(command: string, args: Record<string, unknow
       await delay(2500);
       return { threatFound: String(args.path).toLowerCase().includes("downloads"), message: String(args.path).toLowerCase().includes("downloads") ? "Microsoft Defender found a threat and is removing it. Check Windows Security > Protection history for details." : "Microsoft Defender found no threats in this file." } as T;
     case "block_program_network":
-      throw new Error("Windows denied the change. Restart Desktop Analyser with \"Run as administrator\" and try again.");
+      throw new Error("Windows denied the change. Restart EncShield with \"Run as administrator\" and try again.");
     case "disable_program_task":
       return undefined as T;
     case "quarantine_program": {
@@ -461,6 +461,10 @@ const faceLockDemo = {
     { id: "20261117-120344-015", time: Date.now() / 1000 - 47 * 3600, kind: "clear", score: 0.08, model: "sface", signin_after: 1800, label: "stranger" as string | null, has_photo: false, can_teach: true },
   ],
   settings: { threshold: 0.3, keep_lock_photos: true, photo_days: 7, camera: 0 } as Record<string, number | boolean>,
+  detectionRules: {
+    threshold: 0.3, min_face_width: 90, check_interval_sec: 0.3, strikes_to_lock: 2, unclear_strikes_to_lock: 10,
+    lock_on_clear_face: true, lock_on_unverified_face: true,
+  },
 };
 
 function faceLockMock([command, target, value, extra]: string[]) {
@@ -469,8 +473,9 @@ function faceLockMock([command, target, value, extra]: string[]) {
   switch (command) {
     case "status":
       return {
-        ok: true, version: 3, home: "C:\\Users\\demo\\FaceLock", running: true, state: d.paused ? "paused" : "watching", paused: d.paused,
-        model: "sface", threshold: d.settings.threshold, camera: d.settings.camera, keep_lock_photos: d.settings.keep_lock_photos, photo_days: d.settings.photo_days, strikes_to_lock: 2,
+        ok: true, version: 4, home: "C:\\Users\\demo\\FaceLock", running: true, state: d.paused ? "paused" : "watching", paused: d.paused,
+        model: "sface", threshold: d.settings.threshold, camera: d.settings.camera, keep_lock_photos: d.settings.keep_lock_photos, photo_days: d.settings.photo_days,
+        strikes_to_lock: d.detectionRules.strikes_to_lock, detection_rules: { ...d.detectionRules, threshold: d.settings.threshold },
         people: d.people,
         models: [
           { id: "sface", builtin: true, path: "", exists: true, threshold: d.settings.threshold, dim: null, active: true, samples: d.people.reduce((n, p) => n + (p.samples.sface ?? 0), 0) },
@@ -507,6 +512,12 @@ function faceLockMock([command, target, value, extra]: string[]) {
     case "set":
       d.settings[target] = target === "keep_lock_photos" ? value === "true" : Number(value);
       return { ok: true };
+    case "save-rules": {
+      const { rules } = JSON.parse(target);
+      d.detectionRules = rules;
+      d.settings.threshold = rules.threshold;
+      return { ok: true, detection_rules: rules };
+    }
     case "pause":
     case "resume":
       d.paused = command === "pause";

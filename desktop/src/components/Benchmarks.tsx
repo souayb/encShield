@@ -189,7 +189,7 @@ export default function Benchmarks() {
           </table>
         )}
         <p className="text-base-content/60 text-xs">
-          The tests run inside Desktop Analyser's JavaScript engine, so scores compare this PC over time, or against other PCs running Desktop Analyser.
+          The tests run inside EncShield's JavaScript engine, so scores compare this PC over time, or against other PCs running EncShield.
           They aren't comparable with native benchmarks.
         </p>
       </section>

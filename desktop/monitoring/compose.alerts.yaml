@@ -1,0 +1,19 @@
+services:
+  ui:
+    environment:
+      FLEET_MANAGED_RULES_FILE: /app/fleet-alerts/rules.yml
+    volumes:
+      - alert_configuration:/app/fleet-alerts
+  prometheus:
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-remote-write-receiver
+      - --enable-feature=auto-reload-config
+      - --config.auto-reload-interval=5s
+    volumes:
+      - ./prometheus.managed.yml:/etc/prometheus/prometheus.yml:ro
+      - alert_configuration:/app/fleet-alerts:ro
+volumes:
+  alert_configuration:

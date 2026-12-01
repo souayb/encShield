@@ -1,6 +1,6 @@
 name: Desktop
 
-# Builds Desktop Analyser installers for Windows, macOS and Linux on every change
+# Builds EncShield installers for Windows, macOS and Linux on every change
 # under desktop/. Pushing a tag like v0.2.0 also publishes them as a GitHub Release.
 #
 # Runners (see desktop/README.md, "Self-hosted CI runners"):

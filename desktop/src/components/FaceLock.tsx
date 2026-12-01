@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { confirmAction, faceLock, FaceLockEvent, FaceLockQuality, FaceLockStatus, faceLockUpdate, openPrivacyPane, pickFile, pickFolder } from "../lib/tauri";
 import { errorMessage, hostOs } from "../lib/format";
+import FaceLockRulesEditor from "./FaceLockRulesEditor";
 
 const MAC = hostOs === "macos";
 const DEVICE = MAC ? "Mac" : "PC";
@@ -10,7 +11,7 @@ import LineChart from "./LineChart";
 const POLL_MS = 20_000;
 const FOLDER_KEY = "facelock.folder";
 /** The facelock.py VERSION this page was written for; an older install lacks commands the page uses. */
-const NEEDS_VERSION = 3;
+const NEEDS_VERSION = 4;
 
 const STATE: Record<FaceLockStatus["state"], { label: string; badge: string }> = {
   watching: { label: "Watching", badge: "badge-success" },
@@ -43,7 +44,6 @@ export default function FaceLock({ active }: { active: boolean }) {
   const [newPerson, setNewPerson] = useState("");
   const [modelPath, setModelPath] = useState("");
   const [modelName, setModelName] = useState("");
-  const [threshold, setThreshold] = useState("");
   const [renaming, setRenaming] = useState<{ from: string; to: string } | null>(null);
   const [cameras, setCameras] = useState<{ index: number; size: string | null }[] | null>(null);
 
@@ -85,6 +85,7 @@ export default function FaceLock({ active }: { active: boolean }) {
     // After the refresh, which clears the error when it succeeds.
     if (failure) setError(failure);
     setBusy(null);
+    return failure === null;
   }
 
   function useFolder(next: string) {
@@ -259,7 +260,7 @@ export default function FaceLock({ active }: { active: boolean }) {
       )}
       {status.version < NEEDS_VERSION && !busy && (
         <div className="alert alert-error alert-soft">
-          The FaceLock in this folder is older than this page, so some buttons (cameras, rename) won't work.{" "}
+          Update FaceLock to edit detection rules.{" "}
           <button className="link link-primary" onClick={() => install(true)}>
             Update FaceLock
           </button>
@@ -311,6 +312,16 @@ export default function FaceLock({ active }: { active: boolean }) {
           )}
         </section>
       )}
+      {status.detection_rules && (
+        <FaceLockRulesEditor
+          key={`${folder}:${status.model}`}
+          current={status.detection_rules}
+          model={status.model}
+          suggested={activeQuality?.suggested}
+          busy={!!busy}
+          onSave={(changes) => act("Saving detection rules…", ["save-rules", JSON.stringify({ model: status.model, ...changes })], "Detection rules saved.")}
+        />
+      )}
 
       <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
         <div className={`stat ${status.locks.false_week > 0 ? "bg-error/10" : ""}`}>
@@ -330,7 +341,7 @@ export default function FaceLock({ active }: { active: boolean }) {
           <span className="stat-value text-2xl">{status.score.typical?.toFixed(2) ?? "–"}</span>
           <span className="stat-desc">
             {status.score.checks ? `lowest ${status.score.lowest?.toFixed(2)} in ${status.score.checks.toLocaleString()} checks · ` : "no checks recorded yet · "}
-            locks below {status.threshold.toFixed(2)}
+            match cutoff {status.threshold.toFixed(3)}
           </span>
         </div>
         <div className="stat">
@@ -346,7 +357,7 @@ export default function FaceLock({ active }: { active: boolean }) {
         <section className="card card-border bg-base-100 p-4 gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2>Match score of the person in view, per hour</h2>
-            <span className="text-base-content/60 text-xs">a face is treated as a stranger below {status.threshold.toFixed(2)}</span>
+            <span className="text-base-content/60 text-xs">Match cutoff {status.threshold.toFixed(3)}</span>
           </div>
           <LineChart values={status.hours.map((h) => h.average)} max={1} capacity={48} intervalMs={3_600_000} format={(v) => v.toFixed(2)} label="Average match score" />
         </section>
@@ -537,24 +548,6 @@ export default function FaceLock({ active }: { active: boolean }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>Settings</h2>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-2 text-sm text-base-content/60">
-            Lock when the match is below
-            <input className="input input-sm w-24" type="number" min="0.05" max="0.95" step="0.01" value={threshold || status.threshold} onChange={(e) => setThreshold(e.target.value)} />
-          </label>
-          <button className="btn btn-sm" disabled={!!busy || !threshold || Number(threshold) === status.threshold} onClick={() => act("Saving…", ["set", "threshold", threshold]).then(() => setThreshold(""))}>
-            Save
-          </button>
-          {activeQuality?.suggested != null && activeQuality.suggested !== status.threshold && (
-            <button className="link link-primary" disabled={!!busy} onClick={() => act("Saving…", ["set", "threshold", String(activeQuality.suggested)])}>
-              Use the suggested {activeQuality.suggested.toFixed(2)}
-            </button>
-          )}
-        </div>
-        <p className="text-base-content/60 text-xs">
-          Lower locks you out less but lets look-alikes through more.{" "}
-          {activeQuality?.suggested == null ? "A suggestion appears once 5 locks are marked as strangers." : "The suggestion balances both on your own reviewed locks."}
-        </p>
         <div className="flex flex-wrap items-center gap-2">
           <label className="label cursor-pointer gap-2 text-sm text-base-content">
             <input className="checkbox checkbox-sm" type="checkbox" checked={status.keep_lock_photos} disabled={!!busy} onChange={(e) => act("Saving…", ["set", "keep_lock_photos", String(e.target.checked)])} />

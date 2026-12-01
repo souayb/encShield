@@ -1,7 +1,7 @@
 policy:
   id: encshield_linux_baseline
   file: wazuh-linux-baseline.yml
-  name: encShield Linux baseline
+  name: EncShield Linux baseline
   description: Read-only checks of kernel settings on Linux endpoints.
   regex_type: pcre2
 

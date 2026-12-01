@@ -9,13 +9,14 @@ Commands:
   python facelock.py run    [--camera N]          background monitor (pythonw.exe on Windows, the LaunchAgent on macOS)
   python facelock.py pause | resume               temporarily disable / re-enable locking
 
-Commands used by the Desktop Analyser app (each prints one JSON object):
+Commands used by the EncShield app (each prints one JSON object):
   status | events | evaluate                      state, recent locks, per-model quality
   photo ID                                        a lock's face photo as base64 JPEG
   label ID --person NAME | --stranger             say who a lock was: teaches FaceLock
   person-remove NAME | person-rename OLD NEW
   model-add PATH --name NAME | model-use NAME | model-remove NAME
   set KEY VALUE                                   threshold, keep_lock_photos, photo_days, strikes_to_lock, camera
+  save-rules JSON                                 save the detection rules together
   restart                                         restart the login task's monitor
 
 Everything stays local, under the folder holding this file (or FACELOCK_HOME):
@@ -33,13 +34,14 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import time
 
 import cv2
 import numpy as np
 
 # Raise with every change the app's page depends on, together with NEEDS_VERSION in src/components/FaceLock.tsx.
-VERSION = 3
+VERSION = 4
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Data folder. Tests point FACELOCK_HOME at a temporary folder.
 HOME = os.environ.get("FACELOCK_HOME") or HERE
@@ -70,6 +72,7 @@ DEFAULTS = {
     "min_face_width": 90,
     # Consecutive checks with a stranger before locking (2 x 0.3 s = locks in about 1 s).
     "strikes_to_lock": 2,
+    "lock_on_clear_face": True,
     "check_interval_sec": 0.3,
     "detector_score": 0.8,
     # Only judge faces looking roughly at the camera: turned or downward faces give bad
@@ -82,6 +85,7 @@ DEFAULTS = {
     "track_timeout_sec": 2,
     # Any OTHER face that cannot be checked (covered, turned) locks after this many checks (~3 s).
     "unclear_strikes_to_lock": 10,
+    "lock_on_unverified_face": True,
     # --- Emergency path ---
     # Short pause after you sign back in, so the lock screen fading out is not misread.
     "unlock_grace_sec": 3,
@@ -103,6 +107,16 @@ DEFAULTS = {
     "photo_days": 7,
 }
 
+RULE_LIMITS = {
+    "threshold": ("Match cutoff", 0.05, 0.95, (int, float)),
+    "min_face_width": ("Minimum face width", 1, 1920, (int,)),
+    "check_interval_sec": ("Check interval", 0.1, 5, (int, float)),
+    "strikes_to_lock": ("Clear face checks", 1, 60, (int,)),
+    "unclear_strikes_to_lock": ("Unverified face checks", 1, 60, (int,)),
+}
+RULE_SWITCHES = ("lock_on_clear_face", "lock_on_unverified_face")
+RULE_KEYS = (*RULE_LIMITS, *RULE_SWITCHES)
+
 
 def load_config():
     cfg = dict(DEFAULTS)
@@ -116,8 +130,15 @@ def load_config():
 
 def save_config(cfg):
     os.makedirs(HOME, exist_ok=True)
-    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=HOME, delete=False) as f:
+            temporary = f.name
+            json.dump(cfg, f, indent=2)
+        os.replace(temporary, CONFIG_FILE)
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.remove(temporary)
 
 
 def model_specs(cfg):
@@ -135,6 +156,18 @@ def active_model(cfg):
 def runtime_config(cfg):
     """The config the matching code sees: match_threshold is the active model's threshold."""
     return dict(cfg, match_threshold=model_specs(cfg)[active_model(cfg)]["threshold"])
+
+
+def detection_rules(cfg, threshold):
+    """The rule settings with the active model's own match cutoff."""
+    return {key: threshold if key == "threshold" else cfg[key] for key in RULE_KEYS}
+
+
+def set_threshold(cfg, model, value):
+    if model == BUILTIN_MODEL:
+        cfg["match_threshold"] = value
+    else:
+        cfg["models"][model]["threshold"] = value
 
 
 # ---------- Platform helpers ----------
@@ -434,7 +467,7 @@ def camera_error(index, kind="open"):
     problem = f"Can't open camera {index}." if kind == "open" else f"Camera {index} gives no picture."
     if IS_MAC:
         return (f"{problem} macOS may not have allowed the app that started FaceLock to use the camera: turn it on in "
-                "System Settings > Privacy & Security > Camera (Desktop Analyser, or for the browser preview the terminal or "
+                "System Settings > Privacy & Security > Camera (EncShield, or for the browser preview the terminal or "
                 "editor running it), then try again. Another app may also be using the camera, or pick another camera in Settings.")
     if kind == "open":
         return f"{problem} Check that no other app is using it, or pick another camera in Settings."
@@ -841,6 +874,8 @@ def cmd_run(cfg, args):
                         camera = new_cfg["camera"]
                         if cap is not None:
                             cap.release(); cap = None
+                    if detection_rules(new_cfg, new_cfg["match_threshold"]) != detection_rules(cfg, cfg["match_threshold"]):
+                        strikes = unclear = 0
                     cfg, owner, eng.cfg = new_cfg, new_owner, new_cfg
                     trust_window = cfg["trust_window_min"] * 60
                     logging.info("Reloaded (model %s, threshold %.3f, %d samples)", eng.model, cfg["match_threshold"], len(owner))
@@ -872,7 +907,7 @@ def cmd_run(cfg, args):
                                  cfg["trust_minutes"], cfg["trust_after_signins"])
                     notify(f"You signed in {cfg['trust_after_signins']} times after FaceLock locked the PC.\n\n"
                            f"FaceLock will not lock for the next {cfg['trust_minutes']} minutes, then resumes "
-                           "automatically.\n\nIf it keeps misrecognising you, open Desktop Analyser > FaceLock and "
+                           "automatically.\n\nIf it keeps misrecognising you, open EncShield > FaceLock and "
                            "mark those locks as you.")
 
             if trust_until and now >= trust_until:
@@ -920,7 +955,9 @@ def cmd_run(cfg, args):
             clear = [s for s in others if s is not None]
             strikes = strikes + 1 if clear else 0
             unclear = unclear + 1 if others else 0
-            if strikes >= cfg["strikes_to_lock"] or unclear >= cfg["unclear_strikes_to_lock"]:
+            clear_rule = cfg["lock_on_clear_face"] and strikes >= cfg["strikes_to_lock"]
+            unverified_rule = cfg["lock_on_unverified_face"] and unclear >= cfg["unclear_strikes_to_lock"]
+            if clear_rule or unverified_rule:
                 who = offender(scores, me, cfg)
                 crop = eng.align(frame, near[who]) if who is not None else None
                 if clear:
@@ -972,6 +1009,7 @@ def cmd_status(cfg, args):
         "keep_lock_photos": cfg["keep_lock_photos"],
         "photo_days": cfg["photo_days"],
         "strikes_to_lock": cfg["strikes_to_lock"],
+        "detection_rules": detection_rules(cfg, specs[model]["threshold"]),
         "people": [{"name": n, "samples": {m: int(len(person_samples(n, m))) for m in specs}, "crops": len(person_crops(n))}
                    for n in people()],
         "models": [{"id": m, "builtin": s["builtin"], "path": s["path"], "exists": os.path.exists(s["path"]),
@@ -1128,11 +1166,7 @@ def cmd_set(cfg, args):
     except ValueError:
         fail(f"Not a valid value for {key}.")
     if key == "threshold":
-        model = active_model(cfg)
-        if model == BUILTIN_MODEL:
-            cfg["match_threshold"] = value
-        else:
-            cfg["models"][model]["threshold"] = value
+        set_threshold(cfg, active_model(cfg), value)
     else:
         cfg[key] = value
     save_config(cfg)
@@ -1141,6 +1175,37 @@ def cmd_set(cfg, args):
             cfg = dict(cfg, photo_days=0)  # turning photos off deletes the ones kept so far
         purge_events(cfg)
     out({"ok": True, key: value})
+
+
+def cmd_save_rules(cfg, args):
+    try:
+        if not args.target or len(args.target) > 4096:
+            raise ValueError
+        request = json.loads(args.target)
+        rules = request["rules"]
+        if not isinstance(rules, dict) or rules.keys() != set(RULE_KEYS):
+            raise ValueError
+        model, previous = request["model"], request["previous"]
+    except (ValueError, KeyError, TypeError):
+        fail("Send a complete set of FaceLock detection rules.")
+    for key, (label, low, high, types) in RULE_LIMITS.items():
+        value = rules[key]
+        if type(value) not in types or not low <= value <= high:
+            fail(f"{label} must be {'a whole number' if types == (int,) else 'a number'} from {low} to {high}.")
+    if any(type(rules[key]) is not bool for key in RULE_SWITCHES):
+        fail("Each locking rule must be either enabled or disabled.")
+
+    active = active_model(cfg)
+    current = detection_rules(cfg, model_specs(cfg)[active]["threshold"])
+    if model != active or previous != current:
+        fail("The active model or detection rules changed. Reload the current rules and try again.")
+    set_threshold(cfg, model, rules["threshold"])
+    cfg.update({key: value for key, value in rules.items() if key != "threshold"})
+    try:
+        save_config(cfg)
+    except OSError:
+        fail("FaceLock could not save the rules. Check that the FaceLock folder is writable.")
+    out({"ok": True, "detection_rules": rules})
 
 
 def best_threshold(me, others):
@@ -1205,7 +1270,7 @@ COMMANDS = {
     "cameras": cmd_cameras, "enroll": cmd_enroll, "test": cmd_test, "run": cmd_run,
     "status": cmd_status, "events": cmd_events, "photo": cmd_photo, "label": cmd_label,
     "person-remove": cmd_person_remove, "person-rename": cmd_person_rename, "model-add": cmd_model_add, "model-use": cmd_model_use,
-    "model-remove": cmd_model_remove, "set": cmd_set, "evaluate": cmd_evaluate, "restart": cmd_restart,
+    "model-remove": cmd_model_remove, "set": cmd_set, "save-rules": cmd_save_rules, "evaluate": cmd_evaluate, "restart": cmd_restart,
 }
 
 

@@ -23,7 +23,7 @@ foreach ($name in $models.Keys) {
 }
 
 if (-not (Test-Path "$root\owner.npy") -and -not (Test-Path "$root\people\*\*.npy")) {
-  Write-Warning 'Nobody is enrolled yet. Add yourself in Desktop Analyser > FaceLock (Allowed people), then press Start there.'
+  Write-Warning 'Nobody is enrolled yet. Add yourself in EncShield > FaceLock (Allowed people), then press Start there.'
   return
 }
 

@@ -1,4 +1,4 @@
-// Desktop Analyser MCP server: lets your own Claude client (Claude Code, Claude Desktop)
+// EncShield MCP server: lets your own Claude client (Claude Code, Claude Desktop)
 // review this PC's network activity and security state with your Claude plan. Read-only:
 // it reuses the app's probes (live/handlers.ts), which refuse every command that changes
 // the machine, and exposes no tool that ends, blocks, deletes or uninstalls anything.

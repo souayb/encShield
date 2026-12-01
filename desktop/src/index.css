@@ -3,7 +3,7 @@
   themes: false;
 }
 
-/* Desktop Analyser's own themes, from the original palette. Dark is the default and follows the system. */
+/* EncShield's own themes, from the original palette. Dark is the default and follows the system. */
 @plugin "daisyui/theme" {
   name: "analyser-dark";
   default: true;

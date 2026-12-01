@@ -56,6 +56,7 @@ impl Monitor {
         };
         SensorReport {
             supported: true,
+            available_kinds: None,
             active,
             sessions,
             history_since_ms: self.loaded_since_ms.max(window_start),

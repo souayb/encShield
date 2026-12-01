@@ -20,7 +20,7 @@ export type Provider = "claude-code" | "codex" | "api" | "openai";
 
 export interface AiSettings {
   provider: Provider;
-  /** An Anthropic API key, or a token from a company gateway; the SDK sends either as Authorization: Bearer. */
+  /** Credential for the selected provider. Codex tokens are held in memory for this window. */
   secret: string;
   /** An Anthropic OAuth access token (API account login), which the API accepts only with the oauth beta. */
   oauth: boolean;
@@ -55,14 +55,16 @@ export const OPENAI_PRESETS = [
 const SETTINGS_KEY = "desktop-analyser:ai-settings";
 const REPORTS_KEY = "desktop-analyser:ai-reports";
 const MAX_REPORTS = 10;
+let codexSessionToken = "";
 
 // shortcut: the credential is kept in this app's local storage; move it to the OS keychain (a Rust keyring command) before shipping widely.
 export function loadSettings(): AiSettings {
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "null") as Partial<AiSettings> | null;
+    const provider = saved?.provider ?? "claude-code";
     return {
-      provider: saved?.provider ?? "claude-code",
-      secret: saved?.secret ?? "",
+      provider,
+      secret: provider === "codex" ? codexSessionToken : saved?.secret ?? "",
       oauth: saved?.oauth ?? false,
       baseURL: saved?.baseURL ?? DEFAULT_BASE_URL,
       model: saved?.model ?? MODELS[0].id,
@@ -73,7 +75,9 @@ export function loadSettings(): AiSettings {
 }
 
 export function saveSettings(s: AiSettings) {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+  const usesCodex = s.provider === "codex";
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(usesCodex ? { ...s, secret: "" } : s));
+  codexSessionToken = usesCodex ? s.secret.trim() : "";
 }
 
 function client(s: AiSettings): Anthropic {
@@ -125,7 +129,12 @@ export async function testConnection(s: AiSettings): Promise<string> {
     return `Claude Code is signed in and ${r.model || s.model} answered`;
   }
   if (s.provider === "codex") {
-    const r = await aiCodex({ model: s.model, prompt: "Reply with ok set to true. Don't run commands or read files.", jsonSchema: JSON.stringify(OK_SCHEMA) });
+    const r = await aiCodex({
+      accessToken: s.secret || undefined,
+      model: s.model,
+      prompt: "Reply with ok set to true. Don't run commands or read files.",
+      jsonSchema: JSON.stringify(OK_SCHEMA),
+    });
     if (r.isError) throw new Error(r.result || "Codex reported an error");
     return `Codex is signed in and ${r.model} answered`;
   }
@@ -219,7 +228,7 @@ async function analyseWithClaudeCode(s: AiSettings, snapshot: object, scope: Run
 async function analyseWithCodex(s: AiSettings, snapshot: object, scope: RunScope, signal?: AbortSignal): Promise<SavedReport> {
   // Codex has no system prompt option, and is an agent: tell it plainly to answer from the data only.
   const prompt = `${SYSTEM}\n\nDon't run commands, read files or browse: everything you need is in the message below.\n\n${userMessage(snapshot, scope.focus)}`;
-  const run = aiCodex({ model: s.model, prompt, jsonSchema: JSON.stringify(reportJsonSchema()) });
+  const run = aiCodex({ accessToken: s.secret || undefined, model: s.model, prompt, jsonSchema: JSON.stringify(reportJsonSchema()) });
   return cliReport("Codex", await untilAborted(run, signal), s, scope);
 }
 
@@ -389,7 +398,7 @@ export async function explainMonitoring(s: AiSettings, context: object, question
   if (s.provider === "claude-code" || s.provider === "codex") {
     const jsonSchema = JSON.stringify(schema);
     const pending = s.provider === "codex"
-      ? aiCodex({ model: s.model, jsonSchema, prompt: `${system}\n\n${prompt}` })
+      ? aiCodex({ accessToken: s.secret || undefined, model: s.model, jsonSchema, prompt: `${system}\n\n${prompt}` })
       : aiClaudeCode({ model: s.model, jsonSchema, systemPrompt: system, prompt,
         oauthToken: credentialKind(s.secret) === "subscription" ? s.secret : null });
     const response = await untilAborted(pending, signal);

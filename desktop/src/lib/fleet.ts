@@ -195,6 +195,57 @@ export interface FleetSource {
   port: number;
 }
 
+export const fleetPortKey = "desktop-analyser:fleet-port";
+
+export function savedFleetPort(): number {
+  try {
+    const port = Number(localStorage.getItem(fleetPortKey));
+    if (Number.isInteger(port) && port >= 1 && port <= 65535) return port;
+  } catch {
+    // Storage can be unavailable in browser previews.
+  }
+  return 18080;
+}
+
+export interface FleetThreshold {
+  enabled: boolean;
+  thresholdPercent: number;
+  forMinutes: number;
+  severity: "info" | "warning" | "critical";
+}
+
+export interface FleetAlertRules {
+  revision: number;
+  cpu: FleetThreshold;
+  memory: FleetThreshold;
+  disk: FleetThreshold;
+}
+
+export type FleetAlertConfiguration = { editable: false } | { editable: true; configuration: FleetAlertRules };
+
+export function loadFleetAlertConfiguration(port: number): Promise<FleetAlertConfiguration> {
+  if (isTauri) return invoke("fleet_query", { port, query: { kind: "alertConfiguration" } });
+  return requestAlertConfiguration();
+}
+
+export function saveFleetAlertConfiguration(port: number, configuration: FleetAlertRules): Promise<FleetAlertRules> {
+  if (isTauri) return invoke("fleet_query", { port, query: { kind: "saveAlertConfiguration", configuration } });
+  return requestAlertConfiguration(configuration);
+}
+
+async function requestAlertConfiguration<T>(configuration?: FleetAlertRules): Promise<T> {
+  const response = await fetch("/__fleet/alert-configuration", {
+    method: configuration ? "PUT" : "GET",
+    headers: { "x-fleet-request": "1", Accept: "application/json", ...(configuration && { "content-type": "application/json" }) },
+    body: configuration && JSON.stringify(configuration),
+    signal: AbortSignal.timeout(13_000),
+  });
+  if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("Alert configuration requires the local Fleet bridge.");
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error ?? `Fleet Monitor returned HTTP ${response.status}.`);
+  return data as T;
+}
+
 export interface FleetHubSetupResult {
   ready: boolean;
   message: string;
@@ -218,7 +269,7 @@ async function postFleetSetup<T>(path: "hub/setup" | "setup", request: unknown, 
     method: "POST", headers: { "x-fleet-request": "1", "content-type": "application/json" },
     body: JSON.stringify(request), signal: AbortSignal.timeout(timeout),
   });
-  if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("Fleet setup requires the local encShield preview.");
+  if (!response.headers.get("content-type")?.includes("application/json")) throw new Error("Fleet setup requires the local EncShield preview.");
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error ?? `Setup returned HTTP ${response.status}.`);
   return payload as T;

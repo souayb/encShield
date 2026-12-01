@@ -43,7 +43,7 @@ fi
 temporary=$(mktemp -d /etc/alloy/.encshield.XXXXXXXX)
 trap 'rm -f -- "$temporary/config.alloy"; rmdir -- "$temporary"' EXIT
 cat > "$temporary/config.alloy" <<EOF
-// Managed by encShield
+// Managed by EncShield
 prometheus.exporter.unix "host" {}
 discovery.relabel "host" {
   targets = prometheus.exporter.unix.host.targets

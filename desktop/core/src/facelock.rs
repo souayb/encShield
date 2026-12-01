@@ -11,7 +11,7 @@ use serde_json::Value;
 /// The FaceLock commands the page may run; anything else (run, test, cameras) is refused.
 const COMMANDS: &[&str] = &[
     "status", "events", "evaluate", "photo", "label", "enroll", "cameras", "person-remove", "person-rename",
-    "model-add", "model-use", "model-remove", "set", "pause", "resume", "restart",
+    "model-add", "model-use", "model-remove", "set", "save-rules", "pause", "resume", "restart",
 ];
 
 /// The files "Update FaceLock" installs; the same list as live/facelock.ts.

@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::claude_code::ClaudeCodeResult as CliResult;
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexRequest {
     /// Empty: Codex's configured default model.
@@ -22,9 +22,21 @@ pub struct CodexRequest {
     pub prompt: String,
     /// JSON Schema for the final answer.
     pub json_schema: String,
+    /// Optional ChatGPT workspace credential for this invocation.
+    pub access_token: Option<String>,
 }
 
 const TIMEOUT: Duration = Duration::from_secs(600);
+
+fn configure_access_token(command: &mut std::process::Command, token: &str) {
+    command
+        .args(["-c", "shell_environment_policy.inherit=none"])
+        .env("CODEX_ACCESS_TOKEN", token)
+        .env_remove("CODEX_API_KEY")
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("OPENAI_FEDERATION_RULE_ID")
+        .env_remove("OPENAI_IDENTITY_TOKEN_FILE");
+}
 
 pub fn args(model: &str, schema_file: &Path, out_file: &Path, work_dir: &Path) -> Result<Vec<String>, String> {
     if !model.chars().all(|c| c.is_ascii_alphanumeric() || "._:-".contains(c)) {
@@ -87,12 +99,27 @@ pub fn run(req: CodexRequest) -> Result<CliResult, String> {
 }
 
 fn run_in(req: &CodexRequest, dir: &Path, work_dir: &Path) -> Result<CliResult, String> {
+    let token = req
+        .access_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|token| !token.is_empty());
+    if token.is_some_and(|token| token.chars().any(|c| c.is_whitespace() || c.is_control())) {
+        return Err("Enter a single Codex access token.".into());
+    }
+    let redact = |value: String| match token {
+        Some(token) => value.replace(token, "[redacted]"),
+        None => value,
+    };
     let schema_file = dir.join("schema.json");
     let out_file = dir.join("answer.json");
     std::fs::write(&schema_file, &req.json_schema).map_err(|e| format!("Couldn't write the schema: {e}"))?;
     let args = args(&req.model, &schema_file, &out_file, work_dir)?;
 
     let mut command = crate::cli::command("codex");
+    if let Some(token) = token {
+        configure_access_token(&mut command, token);
+    }
     command.args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
@@ -138,13 +165,20 @@ fn run_in(req: &CodexRequest, dir: &Path, work_dir: &Path) -> Result<CliResult, 
     let (input_tokens, output_tokens, error) = parse_events(&stdout);
     let model = if req.model.is_empty() { "codex default".to_string() } else { req.model.clone() };
 
-    let answer = std::fs::read_to_string(&out_file).unwrap_or_default();
+    let answer = redact(std::fs::read_to_string(&out_file).unwrap_or_default());
     if answer.trim().is_empty() {
         let why = error.unwrap_or_else(|| {
             let tail: Vec<&str> = stderr.trim().lines().rev().take(3).collect();
             if tail.is_empty() { format!("Codex exited with {status} without an answer") } else { tail.into_iter().rev().collect::<Vec<_>>().join(" ") }
         });
-        return Ok(CliResult { structured_output: Value::Null, is_error: true, result: why, input_tokens, output_tokens, model });
+        return Ok(CliResult {
+            structured_output: Value::Null,
+            is_error: true,
+            result: redact(why),
+            input_tokens,
+            output_tokens,
+            model,
+        });
     }
     match serde_json::from_str::<Value>(answer.trim()) {
         Ok(v) => Ok(CliResult { structured_output: v, is_error: false, result: String::new(), input_tokens, output_tokens, model }),
@@ -162,6 +196,22 @@ fn run_in(req: &CodexRequest, dir: &Path, work_dir: &Path) -> Result<CliResult, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_access_token_stays_in_the_child_environment() {
+        use std::ffi::OsStr;
+
+        let token = "example-test-token";
+        let mut command = std::process::Command::new("codex");
+        configure_access_token(&mut command, token);
+        let arguments = command.get_args().collect::<Vec<_>>();
+        assert_eq!(arguments, ["-c", "shell_environment_policy.inherit=none"]);
+        let variables: std::collections::HashMap<_, _> = command.get_envs().collect();
+        assert_eq!(variables[OsStr::new("CODEX_ACCESS_TOKEN")], Some(OsStr::new(token)));
+        for key in ["CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_FEDERATION_RULE_ID", "OPENAI_IDENTITY_TOKEN_FILE"] {
+            assert_eq!(variables[OsStr::new(key)], None);
+        }
+    }
 
     #[test]
     fn read_only_ephemeral_and_checks_the_model() {

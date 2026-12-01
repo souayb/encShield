@@ -1,3 +1,4 @@
+mod alert_config;
 mod dashboard;
 mod inventory;
 mod wazuh;
@@ -40,6 +41,7 @@ struct AppState {
     tempo: Option<String>,
     servers: Arc<RwLock<Vec<Server>>>,
     enrollment_directory: Option<std::path::PathBuf>,
+    alert_configuration: Option<alert_config::ManagedAlerts>,
     wazuh: Option<Arc<wazuh::Wazuh>>,
 }
 
@@ -493,6 +495,16 @@ async fn main() -> anyhow::Result<()> {
     validate_inventory(&servers)?;
     let managed = std::env::var_os("FLEET_SERVER_DIRECTORY").map(std::path::PathBuf::from);
     let servers = inventory::start(servers, managed.clone()).await?;
+    let alert_configuration = match std::env::var_os("FLEET_MANAGED_RULES_FILE") {
+        Some(path) => match alert_config::ManagedAlerts::open(path.into()).await {
+            Ok(rules) => Some(rules),
+            Err(error) => {
+                tracing::error!(%error, "Could not open managed alert configuration");
+                None
+            }
+        },
+        None => None,
+    };
     let state = AppState {
         http: reqwest::Client::builder()
             .timeout(Duration::from_secs(8))
@@ -511,6 +523,7 @@ async fn main() -> anyhow::Result<()> {
             .map(|x| x.trim_end_matches('/').into()),
         servers,
         enrollment_directory: managed,
+        alert_configuration,
         wazuh: match wazuh::Wazuh::from_env() {
             Ok(wazuh) => wazuh.map(Arc::new),
             Err(error) => {
@@ -542,6 +555,12 @@ fn router(state: AppState) -> Router {
             get(wazuh::security_detail),
         )
         .route("/api/alerts", get(alerts))
+        .route(
+            "/api/alert-configuration",
+            get(alert_config::read)
+                .put(alert_config::save)
+                .layer(axum::extract::DefaultBodyLimit::max(8192)),
+        )
         .route("/api/traces/{id}", get(trace_by_id))
         .with_state(state)
         .layer(TraceLayer::new_for_http())

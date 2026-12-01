@@ -165,7 +165,7 @@ pub fn set_enabled(id: &str, enabled: bool) -> Result<(), String> {
     if entry.source == "daemon" {
         let shell = format!("/bin/launchctl {verb} 'system/{}'", entry.name);
         let script = format!(
-            "do shell script \"{shell}\" with prompt \"Desktop Analyser wants to {verb} the startup item {}.\" with administrator privileges",
+            "do shell script \"{shell}\" with prompt \"EncShield wants to {verb} the startup item {}.\" with administrator privileges",
             entry.name
         );
         let out = run("/usr/bin/osascript", &["-e", &script], std::time::Duration::from_secs(300))?;
