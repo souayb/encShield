@@ -97,7 +97,7 @@ pub fn build_osascript(targets: &[(String, PathBuf)], seconds: u32) -> Result<St
     let (vms, verb) = if targets.len() > 1 { (" and your virtual machines", "reveal") } else { ("", "reveals") };
     Ok(format!(
         "with timeout of {limit} seconds\n\
-         do shell script \"{shell}\" with prompt \"Desktop Analyser wants to record which servers and domain names your connection{vms} {verb} for {seconds} seconds. Nothing is kept except a summary.\" with administrator privileges\n\
+         do shell script \"{shell}\" with prompt \"EncShield wants to record which servers and domain names your connection{vms} {verb} for {seconds} seconds. Nothing is kept except a summary.\" with administrator privileges\n\
          end timeout",
         limit = seconds + 240,
     ))

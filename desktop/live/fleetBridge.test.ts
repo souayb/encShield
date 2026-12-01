@@ -29,6 +29,20 @@ const upstream = createServer((req, res) => {
     res.end(JSON.stringify([{ id: "node:01", online: true, last_sample: lastSample }]));
     return;
   }
+  if (url.pathname === "/api/alert-configuration" && req.method === "PUT") {
+    let body = "";
+    req.setEncoding("utf8").on("data", (chunk: string) => { body += chunk; }).on("end", () => {
+      assert.equal(req.headers.origin, undefined);
+      assert.equal(req.headers["x-fleet-request"], "1");
+      const settings = JSON.parse(body);
+      if (settings.revision === 0) {
+        res.writeHead(409).end(JSON.stringify({ error: "Reload the settings before saving." }));
+        return;
+      }
+      res.end(JSON.stringify({ ...settings, revision: 2 }));
+    });
+    return;
+  }
   res.end(JSON.stringify({ path: url.pathname, params: Object.fromEntries(url.searchParams) }));
 });
 const bridge = createServer((req, res) => middleware(req, res));
@@ -108,6 +122,28 @@ test("reports upstream failure to the dashboard", async () => {
   const response = await fetch(`${bridgeUrl}/__fleet/alerts`, { headers: localHeaders });
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "Fleet Monitor returned HTTP 503." });
+});
+
+test("forwards same-origin alert configuration saves and surfaces hub conflicts", async () => {
+  const url = `${bridgeUrl}/__fleet/alert-configuration`;
+  const save = (revision: number, origin?: string) => fetch(url, {
+    method: "PUT",
+    headers: { ...localHeaders, "content-type": "application/json", ...(origin && { Origin: origin }) },
+    body: JSON.stringify({ revision, cpu: { thresholdPercent: 94 } }),
+  });
+  const beforeRequests = requests;
+  for (const origin of [undefined, "https://example.com"]) {
+    const rejected = await save(1, origin);
+    assert.equal(rejected.status, 403);
+    await rejected.json();
+  }
+  assert.equal(requests, beforeRequests);
+  const saved = await save(1, bridgeUrl);
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await saved.json(), { revision: 2, cpu: { thresholdPercent: 94 } });
+  const conflict = await save(0, bridgeUrl);
+  assert.equal(conflict.status, 409);
+  assert.deepEqual(await conflict.json(), { error: "Reload the settings before saving." });
 });
 
 test("Fleet setup routes require same-origin POST requests with a valid JSON body", async () => {

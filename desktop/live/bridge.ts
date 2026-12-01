@@ -14,6 +14,7 @@ const previewCommands = new Set([
   "get_system_snapshot", "get_network_snapshot", "get_privacy_info", "list_startup_entries",
   "list_installed_apps", "list_drivers", "get_power_info", "scan_directory", "scan_cleaner_candidates",
   "run_security_checks", "list_quarantine", "investigate_program", "audit_processes",
+  "get_sensor_report",
 ]);
 
 function allowed(req: IncomingMessage, port: number): boolean {

@@ -146,7 +146,7 @@ PLIST
     my $exec = join ' ', map { (my $a = $_) =~ s/(["\\])/\\$1/g; "\"$a\"" } @$command;
     write_file(File::Spec->catfile($config, $unit), <<"UNIT", 0644);
 [Unit]
-Description=encShield relay to $target ($suffix)
+Description=EncShield relay to $target ($suffix)
 After=network-online.target
 
 [Service]

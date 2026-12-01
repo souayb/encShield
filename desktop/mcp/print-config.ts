@@ -11,7 +11,7 @@ const server = slash(path.resolve(here, "server.ts"));
 const entry = { command: "node", args: [tsx, server] };
 const json = (v: unknown) => JSON.stringify(v, null, 2);
 
-console.log(`Desktop Analyser MCP server: read-only tools for your own AI client.
+console.log(`EncShield MCP server: read-only tools for your own AI client.
 
 Claude Code (Claude subscription)
   In this repo it's already registered by .mcp.json: start \`claude\` at the repo root and approve "desktop-analyser".

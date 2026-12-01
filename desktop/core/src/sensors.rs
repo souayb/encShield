@@ -7,21 +7,22 @@
 //! - Permission: the privacy database (TCC.db) lists every app allowed or denied. macOS
 //!   protects it: reading it needs Full Disk Access, and the report says so when it's missing.
 //!
-//! Other platforms report `supported: false` for now.
+//! Windows reads the current user's recorded capability access from the ConsentStore.
+//! The store keeps the latest use of each capability by each app.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize, Clone, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SensorApp {
     pub bundle_id: String,
     pub name: String,
     pub path: Option<String>,
-    /// Part of macOS itself (loginwindow, SystemUIServer, ...).
+    /// Part of the operating system.
     pub system: bool,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SensorSession {
     /// `camera`, `microphone`, `screen` or `location`.
@@ -32,7 +33,7 @@ pub struct SensorSession {
     pub end_ms: Option<u64>,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SensorGrant {
     pub kind: String,
@@ -42,10 +43,13 @@ pub struct SensorGrant {
     pub changed_ms: Option<u64>,
 }
 
-#[derive(Debug, Serialize, Clone, Default)]
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SensorReport {
     pub supported: bool,
+    /// Restricts the UI to the capabilities exposed by the current Windows account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_kinds: Option<Vec<String>>,
     /// In use right now.
     pub active: Vec<SensorSession>,
     /// Sessions that overlap the requested window, newest first.
@@ -62,18 +66,35 @@ pub struct SensorReport {
 /// Keeps the usage history between polls so each refresh only reads new log entries.
 #[derive(Default)]
 pub struct SensorMonitor {
+    #[cfg(target_os = "macos")]
     inner: crate::macos::sensors::Monitor,
 }
 
 impl SensorMonitor {
     pub fn report(&mut self, hours: u32) -> SensorReport {
-        if std::env::consts::OS == "macos" {
-            return self.inner.report(hours);
+        #[cfg(target_os = "macos")]
+        return self.inner.report(hours);
+        #[cfg(windows)]
+        {
+            let hours = hours.clamp(1, 72).to_string();
+            let result = crate::powershell::run_script(
+                include_str!("../scripts/sensors.ps1"),
+                &[("ENCSHIELD_SENSOR_HOURS", &hours)],
+                std::time::Duration::from_secs(10),
+            )
+            .and_then(|report| serde_json::from_str(&report).map_err(|error| error.to_string()));
+            result.unwrap_or_else(|error| SensorReport {
+                error: Some(format!("Could not read Windows privacy activity. {error}")),
+                ..Default::default()
+            })
         }
-        SensorReport {
-            supported: false,
-            error: Some("Camera and microphone activity is currently available on macOS".into()),
-            ..Default::default()
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            let _ = hours;
+            SensorReport {
+                error: Some("Camera and microphone activity is available on Windows and macOS.".into()),
+                ..Default::default()
+            }
         }
     }
 }
@@ -89,8 +110,22 @@ pub fn reset_access(kind: &str, bundle_id: &str) -> Result<(), String> {
 
 /// Opens a System Settings privacy pane (fixed list, so nothing else can be opened).
 pub fn open_privacy_pane(pane: &str) -> Result<(), String> {
+    if cfg!(windows) {
+        let url = match pane {
+            "camera" => "ms-settings:privacy-webcam",
+            "microphone" => "ms-settings:privacy-microphone",
+            "screen" => "ms-settings:privacy-graphicscaptureprogrammatic",
+            "location" => "ms-settings:privacy-location",
+            _ => return Err("Unknown Windows privacy pane".into()),
+        };
+        return std::process::Command::new("explorer.exe")
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+    }
     if std::env::consts::OS != "macos" {
-        return Err("Opening privacy settings is currently available on macOS".into());
+        return Err("Opening privacy settings is available on Windows and macOS.".into());
     }
     let anchor = match pane {
         "full-disk-access" => "Privacy_AllFiles",

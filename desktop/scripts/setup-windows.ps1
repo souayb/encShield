@@ -1,4 +1,4 @@
-# One-shot setup for a Windows machine that BUILDS Desktop Analyser.
+# One-shot setup for a Windows machine that BUILDS EncShield.
 # End users never need this: they only run the installer this produces.
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\setup-windows.ps1          # install prerequisites

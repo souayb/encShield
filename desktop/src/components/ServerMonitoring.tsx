@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useMemo, useState } from "react";
-import { FleetHubSetupResult, FleetServer, FleetSource, queryFleet, setupFleetHub } from "../lib/fleet";
+import { fleetPortKey, FleetHubSetupResult, FleetServer, FleetSource, queryFleet, savedFleetPort, setupFleetHub } from "../lib/fleet";
 import { formatBytes, formatDuration, hostOs } from "../lib/format";
 import { isTauri } from "../lib/tauri";
 import { useFleetReading } from "../lib/useFleetReading";
@@ -11,7 +11,6 @@ import FleetSetup from "./FleetSetup";
 import { Logs, Traces } from "./FleetViews";
 import "./ServerMonitoring.css";
 
-const portKey = "desktop-analyser:fleet-port";
 const ranges = [[15, "15 min"], [60, "1 hour"], [360, "6 hours"], [1440, "24 hours"]] as const;
 const views = ["Charts", "Logs", "Alerts", "Security", "Traces"] as const;
 type View = (typeof views)[number];
@@ -20,19 +19,11 @@ function validPort(port: number) {
   return Number.isInteger(port) && port >= 1 && port <= 65535;
 }
 
-function savedPort() {
-  try {
-    const port = Number(localStorage.getItem(portKey));
-    if (validPort(port)) return port;
-  } catch {
-    // Some preview sessions disable storage.
-  }
-  return 18080;
-}
-
-export default function ServerMonitoring({ active, onAiSettings }: { active: boolean; onAiSettings: () => void }) {
+export default function ServerMonitoring({ active, onAiSettings, onAlertConfiguration }: {
+  active: boolean; onAiSettings: () => void; onAlertConfiguration: () => void;
+}) {
   const [demo, setDemo] = useState(false);
-  const [port, setPort] = useState(savedPort);
+  const [port, setPort] = useState(savedFleetPort);
   const [portDraft, setPortDraft] = useState(() => String(port));
   const source = useMemo(() => ({ demo, port }), [demo, port]);
 
@@ -42,7 +33,7 @@ export default function ServerMonitoring({ active, onAiSettings }: { active: boo
     if (!validPort(next)) return;
     setPort(next);
     setPortDraft(String(next));
-    try { localStorage.setItem(portKey, String(next)); } catch { /* Session-only setting. */ }
+    try { localStorage.setItem(fleetPortKey, String(next)); } catch { /* Session-only setting. */ }
   }
 
   return <div className="fleet-page">
@@ -63,11 +54,13 @@ export default function ServerMonitoring({ active, onAiSettings }: { active: boo
       </details>
     </header>
     {demo && <p className="fleet-demo-note">Demo data · Readings are simulated.</p>}
-    <Dashboard key={`${demo}:${port}`} source={source} active={active} onAiSettings={onAiSettings} />
+    <Dashboard key={`${demo}:${port}`} {...{source, active, onAiSettings, onAlertConfiguration}} />
   </div>;
 }
 
-function Dashboard({ source, active, onAiSettings }: { source: FleetSource; active: boolean; onAiSettings: () => void }) {
+function Dashboard({ source, active, onAiSettings, onAlertConfiguration }: {
+  source: FleetSource; active: boolean; onAiSettings: () => void; onAlertConfiguration: () => void;
+}) {
   const [selected, setSelected] = useState("");
   const [view, setView] = useState<View>(() => {
     const panel = new URLSearchParams(window.location.search).get("panel");
@@ -179,7 +172,10 @@ function Dashboard({ source, active, onAiSettings }: { source: FleetSource; acti
       {...{ source, active, refresh, interval: historyInterval, minutes, end, server, onAiSettings }}
     />}
     {view === "Alerts" && <section className="panel fleet-detail">
-      <h2>{server ? `Current alerts · ${server.name}` : "Current alerts"}</h2>
+      <div className="fleet-heading-row">
+        <h2>{server ? `Current alerts · ${server.name}` : "Current alerts"}</h2>
+        {!source.demo && <button onClick={onAlertConfiguration}>Configure alerts</button>}
+      </div>
       <FleetFeedback reading={alerts} />
       {serverAlerts?.length === 0 && <p className="muted">No active or pending alerts for this server.</p>}
       {serverAlerts?.map((alert) => <div className="fleet-alert" key={JSON.stringify(alert.labels)}>

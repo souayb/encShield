@@ -153,7 +153,7 @@ export default function InvestigatePanel({ path, onClose, onChanged }: { path: s
                             `Add Windows Firewall rules that block all network traffic for ${name}?`,
                             async () => {
                               await blockProgramNetwork(path);
-                              return `${name} can no longer reach the network. Remove the "Desktop Analyser block" rules in Windows Defender Firewall to undo.`;
+                              return `${name} can no longer reach the network. Remove the "EncShield block" rules in Windows Defender Firewall to undo.`;
                             },
                             false,
                           )
@@ -170,7 +170,7 @@ export default function InvestigatePanel({ path, onClose, onChanged }: { path: s
                     onClick={() =>
                       run(
                         "quarantine",
-                        `Quarantine ${name}?\n\nIt will be stopped and moved out of\n${path}\ninto Desktop Analyser's quarantine. You can restore or permanently delete it later from the Security tab.` +
+                        `Quarantine ${name}?\n\nIt will be stopped and moved out of\n${path}\ninto the EncShield quarantine. You can restore or permanently delete it later from the Security tab.` +
                           (autostarts(data) ? "\n\nTip: also disable its startup entries and scheduled tasks below so nothing tries to relaunch it." : ""),
                         async () => {
                           await quarantineProgram(path);

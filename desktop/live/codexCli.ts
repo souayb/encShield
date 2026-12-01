@@ -15,10 +15,15 @@ export interface CodexRequest {
   prompt: string;
   /** JSON Schema for the final answer (OpenAI structured outputs: every property required, no extras). */
   jsonSchema: string;
+  /** Optional ChatGPT workspace credential for this invocation. */
+  accessToken?: string;
 }
 
 const TIMEOUT_MS = 600_000;
 const MODEL = /^[A-Za-z0-9._:-]*$/;
+const AUTH_ENV = new Set([
+  "CODEX_ACCESS_TOKEN", "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_FEDERATION_RULE_ID", "OPENAI_IDENTITY_TOKEN_FILE",
+]);
 
 export function codexArgs(model: string, schemaFile: string, outFile: string, workDir: string): string[] {
   if (!MODEL.test(model)) throw new Error("Invalid model name");
@@ -59,6 +64,9 @@ export function parseCodexEvents(stdout: string): { inputTokens: number; outputT
 }
 
 export async function runCodex(r: CodexRequest): Promise<CliResult> {
+  const token = r.accessToken?.trim();
+  if (token && /[\s\u0000-\u001f\u007f-\u009f]/u.test(token)) throw new Error("Enter a single Codex access token.");
+  const redact = (value: string) => token ? value.replaceAll(token, "[redacted]") : value;
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "desktop-analyser-codex-"));
   const schemaFile = path.join(dir, "schema.json");
   const outFile = path.join(dir, "answer.json");
@@ -67,8 +75,14 @@ export async function runCodex(r: CodexRequest): Promise<CliResult> {
     await fs.mkdir(workDir);
     await fs.writeFile(schemaFile, r.jsonSchema);
     const args = codexArgs(r.model, schemaFile, outFile, workDir);
+    let env: NodeJS.ProcessEnv | undefined;
+    if (token) {
+      env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !AUTH_ENV.has(name.toUpperCase())));
+      env.CODEX_ACCESS_TOKEN = token;
+      args.unshift("-c", "shell_environment_policy.inherit=none");
+    }
     const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-      const child = spawn("codex", args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn("codex", args, { env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
       let stdout = "";
       let stderr = "";
       const timer = setTimeout(() => {
@@ -85,6 +99,8 @@ export async function runCodex(r: CodexRequest): Promise<CliResult> {
         clearTimeout(timer);
         resolve({ code, stdout, stderr });
       });
+      // An early exit can close stdin before the prompt is written. Report the CLI's error instead.
+      child.stdin.on("error", () => undefined);
       child.stdin.end(r.prompt);
     });
     const events = parseCodexEvents(stdout);
@@ -95,12 +111,12 @@ export async function runCodex(r: CodexRequest): Promise<CliResult> {
       // No final message: the run failed; report why below.
     }
     if (!answer?.trim()) {
-      const why = events.error ?? stderr.trim().split("\n").slice(-3).join(" ") ?? "";
+      const why = redact(events.error ?? stderr.trim().split("\n").slice(-3).join(" "));
       return { structuredOutput: null, isError: true, result: why || `Codex exited with code ${code} without an answer`, inputTokens: events.inputTokens, outputTokens: events.outputTokens, model: r.model };
     }
     let structuredOutput: unknown = null;
     try {
-      structuredOutput = JSON.parse(answer);
+      structuredOutput = JSON.parse(redact(answer));
     } catch {
       return { structuredOutput: null, isError: true, result: "Codex's answer wasn't valid JSON", inputTokens: events.inputTokens, outputTokens: events.outputTokens, model: r.model };
     }

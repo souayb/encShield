@@ -141,7 +141,7 @@ export default function IspHistory({ active }: { active: boolean }) {
       <p className="text-base-content/60">
         Even with HTTPS, your provider sees <strong>every server address you connect to, when, and how much data flows</strong>. Unless your DNS is
         encrypted, it also sees <strong>each site name you look up</strong>, and the name usually travels in the clear in the HTTPS handshake (SNI). This
-        list comes from the connections Desktop Analyser has recorded since {new Date(historyStart).toLocaleString()}, so it needs no admin rights.
+        list comes from the connections EncShield has recorded since {new Date(historyStart).toLocaleString()}, so it needs no admin rights.
         For proof of what actually crossed the wire, use the recording above. A VPN hides all of this from your ISP and shows it to the VPN provider
         instead.
       </p>
@@ -179,7 +179,7 @@ export default function IspHistory({ active }: { active: boolean }) {
       {searchExcludesEveryEntry(search, all.length, rows.length) ? (
         <SearchEmptyNotice onClear={() => setSearch("")} />
       ) : rows.length === 0 ? (
-        <p className="text-base-content/60">Nothing recorded in this period yet. Recording runs in the background while Desktop Analyser is open.</p>
+        <p className="text-base-content/60">Nothing recorded in this period yet. Recording runs in the background while EncShield is open.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="table table-sm">

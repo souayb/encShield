@@ -1,6 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Desktop Analyser",
+  "productName": "EncShield",
+  "mainBinaryName": "EncShield",
   "version": "0.1.0",
   "identifier": "com.desktopanalyser.app",
   "build": {
@@ -12,7 +13,7 @@
   "app": {
     "windows": [
       {
-        "title": "Desktop Analyser",
+        "title": "EncShield",
         "width": 1180,
         "height": 760,
         "minWidth": 860,
@@ -31,7 +32,9 @@
     "resources": {
       "../monitoring/setup-hub.ps1": "monitoring/setup-hub.ps1",
       "../monitoring/compose.yaml": "monitoring/compose.yaml",
+      "../monitoring/compose.alerts.yaml": "monitoring/compose.alerts.yaml",
       "../monitoring/prometheus.yml": "monitoring/prometheus.yml",
+      "../monitoring/prometheus.managed.yml": "monitoring/prometheus.managed.yml",
       "../monitoring/alerts.default.yml": "monitoring/alerts.default.yml",
       "../monitoring/loki.yaml": "monitoring/loki.yaml",
       "../monitoring/tempo.yaml": "monitoring/tempo.yaml",

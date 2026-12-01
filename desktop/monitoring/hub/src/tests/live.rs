@@ -50,6 +50,7 @@ impl Fixture {
                 ssh_host: None,
             }])),
             enrollment_directory: None,
+            alert_configuration: None,
             wazuh: None,
         }))
         .await;

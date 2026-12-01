@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import SystemMonitor from "./components/SystemMonitor";
 import ServerMonitoring from "./components/ServerMonitoring";
+import FleetAlertConfiguration from "./components/FleetAlertConfiguration";
 import SecurityCenter from "./components/SecurityCenter";
 import NetworkMonitor from "./components/NetworkMonitor";
 import ProcessAudit from "./components/ProcessAudit";
@@ -23,7 +24,7 @@ import { DataSource, dataSource, setBrowserDataSource } from "./lib/tauri";
 import { NetAlert, startRecorder, useRecorder } from "./lib/recorder";
 import { sevAlert } from "./lib/ui";
 
-type Tab = "monitor" | "security" | "processes" | "network" | "privacy" | "sensors" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai" | "servers";
+type Tab = "monitor" | "security" | "processes" | "network" | "privacy" | "sensors" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai" | "servers" | "alert-configuration";
 
 const TABS: { id: Tab; label: string; icon: string; group?: string }[] = [
   { id: "monitor", label: "System Monitor", icon: "◔" },
@@ -43,6 +44,7 @@ const TABS: { id: Tab; label: string; icon: string; group?: string }[] = [
   { id: "facelock", label: "FaceLock", icon: "☺", group: "Advanced" },
   { id: "ai", label: "AI Analyst", icon: "✦", group: "Advanced" },
   { id: "servers", label: "Server Monitoring", icon: "▥", group: "Infrastructure" },
+  { id: "alert-configuration", label: "Alert Configuration", icon: "⚙" },
 ];
 
 export default function App() {
@@ -86,7 +88,8 @@ export default function App() {
           {TABS.filter((t) => visited.has(t.id)).map((t) => (
             <section key={t.id} hidden={t.id !== tab} className={t.id === "servers" ? undefined : "mx-auto max-w-7xl"}>
               {t.id === "monitor" && <SystemMonitor active={tab === "monitor"} />}
-              {t.id === "servers" && <ServerMonitoring active={tab === "servers"} onAiSettings={() => go("ai")} />}
+              {t.id === "servers" && <ServerMonitoring active={tab === "servers"} onAiSettings={() => go("ai")} onAlertConfiguration={() => go("alert-configuration")} />}
+              {t.id === "alert-configuration" && <FleetAlertConfiguration active={tab === "alert-configuration"} />}
               {t.id === "security" && <SecurityCenter />}
               {t.id === "processes" && <ProcessAudit active={tab === "processes"} />}
               {t.id === "network" && <NetworkMonitor active={tab === "network"} onOpenAi={() => open("ai")} />}
@@ -123,7 +126,7 @@ export default function App() {
             <span className="text-xl text-primary" aria-hidden>
               ⛨
             </span>
-            Desktop Analyser
+            EncShield
           </div>
           <ul className="menu menu-sm w-full grow gap-0.5 px-3">
             {TABS.map((t, i) => [

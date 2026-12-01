@@ -165,7 +165,7 @@ pub fn uninstall_app(id: &str) -> Result<(), String> {
         return Err("This app is part of macOS and can't be removed.".into());
     }
     if std::env::current_exe().is_ok_and(|exe| exe.starts_with(&real)) {
-        return Err("This is Desktop Analyser itself".into());
+        return Err("This is EncShield itself".into());
     }
     trash::delete(&real).map_err(|e| format!("Couldn't move the app to the Trash: {e}"))
 }

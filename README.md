@@ -4,10 +4,22 @@ This repo hosts two independent products.
 
 ```
 phone/    Phone Connected — mobile security & device health app (React Native + Rust backend)
-desktop/  Desktop Analyser — Windows/macOS/Linux system + disk analyzer with a cleaner (Tauri + Rust + React)
+desktop/  EncShield — Windows/macOS/Linux system + disk analyzer with a cleaner (Tauri + Rust + React)
 ```
 
-[![Desktop Analyser promo video](desktop/docs/media/desktop-analyser-promo.jpg)](desktop/docs/media/desktop-analyser-promo.mp4)
+[![EncShield promo video](desktop/docs/media/desktop-analyser-promo.jpg)](desktop/docs/media/desktop-analyser-promo.mp4)
+
+## Run EncShield
+
+From the repository root, start the Tauri development app with these commands.
+
+```sh
+cd desktop
+npm install
+npm start
+```
+
+See the [desktop prerequisites](desktop/README.md#local-dev-windows) or the instructions to [run a prebuilt Windows copy](desktop/README.md#run-a-prebuilt-windows-copy).
 
 ## Builds
 

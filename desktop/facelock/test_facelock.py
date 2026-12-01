@@ -146,6 +146,27 @@ cfg = fl.load_config()
 assert cfg["match_threshold"] == 0.28 and cfg["photo_days"] == 30
 assert refused(fl.cmd_set, cfg, ns(target="model", value="x")) and refused(fl.cmd_set, cfg, ns(target="threshold", value="abc"))
 
+# Old settings inherit the default triggers, and a rules save validates the entire change.
+def rule_request(cfg, **changes):
+    model = fl.active_model(cfg)
+    previous = fl.detection_rules(cfg, fl.model_specs(cfg)[model]["threshold"])
+    return ns(target=fl.json.dumps({"model": model, "previous": previous, "rules": dict(previous, **changes)}))
+
+
+assert cfg["lock_on_clear_face"] and cfg["lock_on_unverified_face"]
+invalid = rule_request(cfg, min_face_width=0, lock_on_clear_face=False)
+assert refused(fl.cmd_save_rules, cfg, invalid) and fl.load_config()["lock_on_clear_face"]
+assert refused(fl.cmd_save_rules, cfg, rule_request(cfg, check_interval_sec=float("nan")))
+custom = dict(cfg, model="mine")
+save = rule_request(custom, threshold=0.44, min_face_width=110)
+fl.cmd_save_rules(custom, save)
+saved = fl.load_config()
+assert saved["models"]["mine"]["threshold"] == 0.44 and saved["match_threshold"] == 0.28
+assert saved["min_face_width"] == 110 and saved["photo_days"] == 30
+assert refused(fl.cmd_save_rules, saved, save)
+fl.save_config(dict(saved, model="sface", min_face_width=90))
+cfg = fl.load_config()
+
 # Removing the last recognisable person would lock everyone out.
 fl.cmd_person_remove(cfg, ns(target="Aminata"))
 assert fl.people() == ["Owner"] and refused(fl.cmd_person_remove, cfg, ns(target="Owner"))
@@ -261,8 +282,19 @@ def monitor_script():
         yield
     assert scene["locks"] == 0, "the enrolled person alone must not lock"
     scene["faces"] = [ME, STRANGER]
+    cfg = fl.load_config()
+    fl.cmd_save_rules(cfg, rule_request(cfg, lock_on_clear_face=False, lock_on_unverified_face=False))
+    for _ in range(14):
+        yield
+    assert scene["locks"] == 0, "monitoring with both rules off must never lock"
+    cfg = fl.load_config()
+    fl.cmd_save_rules(cfg, rule_request(cfg, lock_on_clear_face=True, strikes_to_lock=3))
+    for _ in range(2):
+        yield
+    assert scene["locks"] == 0, "a saved rule starts a fresh count and waits for three checks"
+    configured_at = clock["t"]
     while not scene["locked"]:
-        assert clock["t"] - start < 20, "a stranger must lock within seconds"
+        assert clock["t"] - configured_at < 5, "a stranger must lock under the newly enabled rule"
         yield
     event = fl.list_events()[0]
     assert len(fl.list_events()) == before + 1 and event["kind"] == "clear" and event["score"] == 0 and event["has_photo"]
@@ -278,9 +310,16 @@ def monitor_script():
     for _ in range(40):
         yield
     assert scene["cameras"][-1] == 1 and scene["locks"] == 1
-    scene["faces"] = [ME, STRANGER]
+    unclear_face = STRANGER.copy()
+    unclear_face[8] += 25
+    scene["faces"] = [ME, unclear_face]
+    cfg = fl.load_config()
+    fl.cmd_save_rules(cfg, rule_request(cfg, lock_on_clear_face=False, lock_on_unverified_face=True, unclear_strikes_to_lock=4))
+    configured_at = clock["t"]
     while scene["locks"] < 2:
+        assert clock["t"] - configured_at < 5, "the unverified rule must work on its own"
         yield
+    assert fl.list_events()[0]["kind"] == "unclear"
     for _ in range(2):
         yield
     scene.update(locked=False, faces=[ME, STRANGER])

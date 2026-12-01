@@ -40,7 +40,7 @@ download face_detection_yunet_2023mar.onnx https://github.com/opencv/opencv_zoo/
 download face_recognition_sface_2021dec.onnx https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx
 
 if [ ! -f "$root/owner.npy" ] && ! ls "$root"/people/*/*.npy >/dev/null 2>&1; then
-  echo "Warning: nobody is enrolled yet. Add yourself in Desktop Analyser > FaceLock (Allowed people), then press Start there." >&2
+  echo "Warning: nobody is enrolled yet. Add yourself in EncShield > FaceLock (Allowed people), then press Start there." >&2
   exit 0
 fi
 

@@ -41,15 +41,15 @@ const CATEGORY_LABEL: Record<AiFinding["category"], string> = {
 
 const PROVIDERS: { id: Provider; label: string; detail: string }[] = [
   { id: "claude-code", label: "Claude subscription", detail: "runs Claude Code on this PC with your Pro/Max/Team plan" },
-  { id: "codex", label: "ChatGPT subscription", detail: "runs OpenAI Codex on this PC with your ChatGPT plan" },
+  { id: "codex", label: "Codex (ChatGPT subscription)", detail: "uses Codex CLI sign-in or an optional workspace access token" },
   { id: "openai", label: "Local or OpenAI-compatible model", detail: "Ollama, LM Studio, llama.cpp, vLLM (GLM, Qwen…) or a cloud endpoint" },
   { id: "api", label: "Anthropic API", detail: "an API key or gateway token, billed per use" },
 ];
 const PROVIDER_LABEL: Record<Provider, string> = { "claude-code": "Claude subscription", codex: "ChatGPT subscription", openai: "OpenAI-compatible", api: "Anthropic API" };
-const SECRET_LABEL: Record<Provider, string> = { "claude-code": "Subscription token (optional)", codex: "", openai: "API key (optional)", api: "API key or token" };
+const SECRET_LABEL: Record<Provider, string> = { "claude-code": "Subscription token (optional)", codex: "Codex access token (optional)", openai: "API key (optional)", api: "API key or token" };
 const SECRET_PLACEHOLDER: Record<Provider, string> = {
   "claude-code": "sk-ant-oat… from claude setup-token",
-  codex: "",
+  codex: "Leave empty to use Codex CLI sign-in",
   openai: "only if the server needs one",
   api: "sk-ant-api… or a gateway token",
 };
@@ -57,7 +57,7 @@ const PROVIDER_NOTE: Record<Provider, string> = {
   "claude-code":
     "Runs the claude command installed on this PC, Anthropic's own client, so your plan's normal limits apply. Leave the token empty to use the account Claude Code is signed in with, or paste one from claude setup-token. Claude Code gets no tools: it only reads the traffic summary and writes the report.",
   codex:
-    "Runs the codex command installed on this PC, OpenAI's own client, signed in with your ChatGPT account (codex login). It runs in a read-only sandbox in an empty temporary folder, keeps no session, and is told to answer from the data only.",
+    "Uses the Codex CLI on this PC. Use an eligible ChatGPT Business or Enterprise workspace access token for this session, or leave it empty to use your existing Codex CLI sign-in (codex login).",
   openai:
     "Any server that speaks the OpenAI chat API: local ones keep everything on this PC. The model answers with structured output where the server supports it, otherwise in JSON mode with the schema in the prompt. Small local models may give weaker reports.",
   api: "The key stays on this PC and is sent only to the base URL above. Keep the default for Anthropic's API; change it for an Anthropic-compatible gateway or endpoint (GLM's is https://open.bigmodel.cn/api/anthropic).",
@@ -115,10 +115,12 @@ export default function AiAnalyst({ active }: { active: boolean }) {
   function chooseProvider(provider: Provider) {
     const d = PROVIDER_DEFAULTS[provider];
     // Keep a setup-token only for the subscription option and an API key only for the API options.
-    const keepSecret = (provider === "claude-code") === (credentialKind(draft.secret) === "subscription");
+    const keepSecret = provider !== "codex" && draft.provider !== "codex"
+      && (provider === "claude-code") === (credentialKind(draft.secret) === "subscription");
     setDraft({ ...draft, provider, model: d.model, baseURL: d.baseURL, secret: keepSecret ? draft.secret : "", oauth: provider === "api" && draft.oauth });
     setTesting(null);
     setModelsError(null);
+    setShowSecret(false);
   }
 
   async function loadModels() {
@@ -209,24 +211,22 @@ export default function AiAnalyst({ active }: { active: boolean }) {
               <input className="input input-sm" type="text" value={draft.baseURL} placeholder={PROVIDER_DEFAULTS[draft.provider].baseURL} spellCheck={false} onChange={(e) => setDraft({ ...draft, baseURL: e.target.value })} />
             </label>
           )}
-          {draft.provider !== "codex" && (
-            <label className="fieldset">
-              <span className="fieldset-legend">{SECRET_LABEL[draft.provider]}</span>
-              <span className="join w-full">
-                <input className="input input-sm join-item grow"
-                  type={showSecret ? "text" : "password"}
-                  value={draft.secret}
-                  placeholder={SECRET_PLACEHOLDER[draft.provider]}
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(e) => setDraft({ ...draft, secret: e.target.value })}
-                />
-                <button type="button" className="btn btn-sm join-item" onClick={() => setShowSecret((v) => !v)}>
-                  {showSecret ? "Hide" : "Show"}
-                </button>
-              </span>
-            </label>
-          )}
+          <label className="fieldset">
+            <span className="fieldset-legend">{SECRET_LABEL[draft.provider]}</span>
+            <span className="join w-full">
+              <input className="input input-sm join-item grow"
+                type={showSecret ? "text" : "password"}
+                value={draft.secret}
+                placeholder={SECRET_PLACEHOLDER[draft.provider]}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => setDraft({ ...draft, secret: e.target.value })}
+              />
+              <button type="button" className="btn btn-sm join-item" onClick={() => setShowSecret((v) => !v)}>
+                {showSecret ? "Hide" : "Show"}
+              </button>
+            </span>
+          </label>
           {draft.provider === "api" && (
             <label className="label cursor-pointer gap-2 self-end pb-3 text-sm text-base-content">
               <input className="checkbox checkbox-sm" type="checkbox" checked={draft.oauth} onChange={(e) => setDraft({ ...draft, oauth: e.target.checked })} />

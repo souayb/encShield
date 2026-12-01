@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 /** The FaceLock commands the page may run; anything else (run, test, cameras) is refused. */
 export const FACELOCK_COMMANDS = new Set([
   "status", "events", "evaluate", "photo", "label", "enroll", "cameras", "person-remove", "person-rename",
-  "model-add", "model-use", "model-remove", "set", "pause", "resume", "restart",
+  "model-add", "model-use", "model-remove", "set", "save-rules", "pause", "resume", "restart",
 ]);
 
 /** The files "Update FaceLock" installs; the same list as core/src/facelock.rs. */

@@ -150,7 +150,7 @@ export async function dataSource(): Promise<DataSource> {
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (isTauri) return invoke<T>(command, args);
   const source = await dataSource();
-  if (source === "unavailable") throw new Error("Open encShield through the local app preview to read this computer’s data.");
+  if (source === "unavailable") throw new Error("Open EncShield through the local app preview to read this computer’s data.");
   if (source === "live") {
     const res = await fetch(`/__live/${command}`, {
       method: "POST",
@@ -228,7 +228,7 @@ export function setStartupEntryEnabled(id: string, enabled: boolean): Promise<vo
 }
 
 /** Native confirmation dialog in the app; falls back to `window.confirm` in a browser. */
-export async function confirmAction(message: string, title = "Desktop Analyser"): Promise<boolean> {
+export async function confirmAction(message: string, title = "EncShield"): Promise<boolean> {
   if (isTauri) return tauriConfirm(message, { title, kind: "warning" });
   return window.confirm(message);
 }
@@ -687,6 +687,7 @@ export interface CodexRequest {
   model: string;
   prompt: string;
   jsonSchema: string;
+  accessToken?: string;
 }
 
 /** Runs one review with the OpenAI Codex CLI installed on this PC (the app or the dev server starts it). */
@@ -702,6 +703,16 @@ export async function pickFile(name: string, extensions: string[]): Promise<stri
 }
 
 // FaceLock prints snake_case JSON (desktop/facelock/facelock.py); kept as is.
+export interface FaceLockRules {
+  threshold: number;
+  min_face_width: number;
+  check_interval_sec: number;
+  strikes_to_lock: number;
+  unclear_strikes_to_lock: number;
+  lock_on_clear_face: boolean;
+  lock_on_unverified_face: boolean;
+}
+
 export interface FaceLockStatus {
   version: number;
   home: string;
@@ -714,6 +725,7 @@ export interface FaceLockStatus {
   keep_lock_photos: boolean;
   photo_days: number;
   strikes_to_lock: number;
+  detection_rules?: FaceLockRules;
   people: { name: string; samples: Record<string, number>; crops: number }[];
   models: { id: string; builtin: boolean; path: string; exists: boolean; threshold: number; dim: number | null; active: boolean; samples: number }[];
   locks: { day: number; week: number; false_week: number; to_review: number };
@@ -779,7 +791,7 @@ export interface SensorSession {
 }
 
 export interface SensorGrant {
-  kind: Exclude<SensorKind, "location">;
+  kind: SensorKind;
   app: SensorApp;
   access: "allowed" | "denied" | "limited";
   changedMs: number | null;
@@ -787,6 +799,7 @@ export interface SensorGrant {
 
 export interface SensorReport {
   supported: boolean;
+  availableKinds?: SensorKind[];
   active: SensorSession[];
   sessions: SensorSession[];
   historySinceMs: number;

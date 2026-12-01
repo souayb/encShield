@@ -26,7 +26,9 @@ function Get-HubConfig([string] $query = '') {
 }
 
 function Get-Overview {
-    Invoke-RestMethod -UseBasicParsing -TimeoutSec 12 -Uri "$hub/servers"
+    # Windows PowerShell can pass the REST array as one object to Where-Object.
+    $servers = Invoke-RestMethod -UseBasicParsing -TimeoutSec 12 -Uri "$hub/servers"
+    return $servers
 }
 
 function Get-Port([string] $value, [int] $fallback) {

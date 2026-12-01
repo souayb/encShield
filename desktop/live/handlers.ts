@@ -406,6 +406,9 @@ const HANDLERS: Record<string, Handler> = {
   run_security_checks: securityChecks,
   list_startup_entries: startupEntries,
   get_network_snapshot: networkSnapshot,
+  get_sensor_report: async ({ hours }) => JSON.parse(await runScript(
+    script("../core/scripts/sensors.ps1"), { ENCSHIELD_SENSOR_HOURS: String(hours ?? 24) }, 10_000,
+  )),
   get_privacy_info: async () => ({
     platform: process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "other",
     supported: process.platform === "win32" || process.platform === "darwin",

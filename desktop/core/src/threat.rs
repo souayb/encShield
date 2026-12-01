@@ -241,7 +241,7 @@ pub fn protected_reason(path: &Path) -> Result<(), String> {
     }
     if let Ok(own) = std::env::current_exe() {
         if normalize(&own) == lower {
-            return Err("This is Desktop Analyser itself".into());
+            return Err("This is EncShield itself".into());
         }
     }
     Ok(())
@@ -358,7 +358,7 @@ fn run_action(script: &str, env: &[(&str, &str)]) -> Result<(), String> {
     if output.trim() == "ok" {
         Ok(())
     } else if output.contains("Access is denied") || output.contains("0x80070005") {
-        Err("Windows denied the change. Restart Desktop Analyser with \"Run as administrator\" and try again.".into())
+        Err("Windows denied the change. Restart EncShield with \"Run as administrator\" and try again.".into())
     } else {
         Err(if output.is_empty() { "The action failed".into() } else { output })
     }
@@ -483,9 +483,9 @@ const INVESTIGATE_SCRIPT: &str = include_str!("../scripts/investigate.ps1");
 
 const BLOCK_SCRIPT: &str = r#"
 try {
-  $name = 'Desktop Analyser block: ' + [IO.Path]::GetFileName($env:ENC_PATH)
-  New-NetFirewallRule -DisplayName $name -Group 'Desktop Analyser' -Direction Outbound -Program $env:ENC_PATH -Action Block -Profile Any -ErrorAction Stop | Out-Null
-  New-NetFirewallRule -DisplayName $name -Group 'Desktop Analyser' -Direction Inbound -Program $env:ENC_PATH -Action Block -Profile Any -ErrorAction Stop | Out-Null
+  $name = 'EncShield block: ' + [IO.Path]::GetFileName($env:ENC_PATH)
+  New-NetFirewallRule -DisplayName $name -Group 'EncShield' -Direction Outbound -Program $env:ENC_PATH -Action Block -Profile Any -ErrorAction Stop | Out-Null
+  New-NetFirewallRule -DisplayName $name -Group 'EncShield' -Direction Inbound -Program $env:ENC_PATH -Action Block -Profile Any -ErrorAction Stop | Out-Null
   'ok'
 } catch { $_.Exception.Message }
 "#;
