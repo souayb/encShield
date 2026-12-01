@@ -548,7 +548,12 @@ mod tests {
     fn live_read() {
         let r = read(std::time::Duration::from_millis(300));
         eprintln!("{r:#?}");
-        if std::env::consts::ARCH == "aarch64" {
+        // CI's macOS runners are virtual machines: no sensors or energy counters to read.
+        let virtual_machine = std::process::Command::new("/usr/sbin/sysctl")
+            .args(["-n", "kern.hv_vmm_present"])
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "1");
+        if std::env::consts::ARCH == "aarch64" && !virtual_machine {
             let r = r.expect("Apple silicon should report something");
             assert!(!r.clusters.is_empty(), "no clusters");
             assert!(!r.sensors.is_empty(), "no sensors");
