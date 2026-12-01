@@ -15,6 +15,7 @@ pub mod network;
 pub mod sensors;
 pub mod provenance;
 pub mod security;
+pub mod site_watch;
 pub mod startup;
 pub mod vms;
 

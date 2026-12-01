@@ -221,6 +221,7 @@ function network(): NetworkSnapshot {
       { protocol: "TCP", address: "127.0.0.1", port: 5173, allInterfaces: false, service: null, pid: 7120, processName: "node.exe", exePath: null },
     ],
     dnsNamesKnown: 312,
+    siteNames: { source: "dnsCache", watcherAvailable: false, watcher: null },
     error: null,
   };
 }
@@ -400,6 +401,20 @@ export async function mockInvoke<T>(command: string, args: Record<string, unknow
       return sensorMock() as T;
     case "get_admin_access":
       return adminAccessMock(Number(args.hours ?? 24)) as T;
+    case "get_site_visits":
+      return {
+        visits: [
+          { atMs: Date.now() - 42 * 60_000, host: "www.pornhub.com", browser: "Chrome", adult: true },
+          { atMs: Date.now() - 50 * 60_000, host: "news.example.com", browser: "Chrome", adult: false },
+        ],
+        sources: [
+          { browser: "Chrome", status: "ok", detail: null },
+          { browser: "Safari", status: "needsAccess", detail: "macOS protects Safari's history: give EncShield Full Disk Access in System Settings › Privacy & Security to include it." },
+        ],
+      } as T;
+    case "start_site_watch":
+    case "stop_site_watch":
+      return undefined as T;
     case "audit_processes":
       return processAuditMock() as T;
     case "reset_sensor_access":

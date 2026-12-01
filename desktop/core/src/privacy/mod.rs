@@ -15,8 +15,10 @@
 
 mod capture_file;
 mod linux;
-mod mac;
+pub mod live;
+pub(crate) mod mac;
 mod protocols;
+mod quic;
 mod windows;
 
 use serde::Serialize;
@@ -222,6 +224,7 @@ pub fn analyze(bytes: &[u8]) -> Result<Aggregate, String> {
 pub fn analyze_grouped<K: std::hash::Hash + Eq>(bytes: &[u8], key: impl Fn(IpAddr, IpAddr) -> Option<K>) -> Result<HashMap<K, Aggregate>, String> {
     let mut groups: HashMap<K, Aggregate> = HashMap::new();
     let mut hellos: HashMap<FlowKey, HelloBuf> = HashMap::new();
+    let mut quic_hellos: HashMap<FlowKey, quic::HelloAssembler> = HashMap::new();
 
     for_each_frame(bytes, |frame| {
         let Some(pkt) = decode(&frame) else { return };
@@ -267,6 +270,24 @@ pub fn analyze_grouped<K: std::hash::Hash + Eq>(bytes: &[u8], key: impl Fn(IpAdd
                     agg.quic.insert(ip);
                 }
                 agg.quic_packets += 1;
+                // Client Initial packets carry the ClientHello, readable by anyone on the path.
+                if let Some(initial) = quic::decrypt_client_initial(pkt.payload) {
+                    if quic_hellos.len() > 50_000 {
+                        quic_hellos.retain(|_, a| !a.done);
+                    }
+                    let assembler = quic_hellos.entry((pkt.src, pkt.src_port, pkt.dst, pkt.dst_port)).or_default();
+                    if let Some(hello) = assembler.add(initial.crypto) {
+                        match hello.sni {
+                            Some(name) => {
+                                let entry = agg.tls.entry(name.clone()).or_insert((0, false));
+                                entry.0 += 1;
+                                entry.1 |= hello.ech;
+                                agg.tls_names_by_ip.entry(pkt.dst).or_insert(name);
+                            }
+                            None => agg.tls_without_name += 1,
+                        }
+                    }
+                }
             }
             (Transport::Tcp, 443, _) if !pkt.payload.is_empty() => {
                 let key = (pkt.src, pkt.src_port, pkt.dst, pkt.dst_port);
@@ -570,7 +591,7 @@ fn findings(r: &PrivacyReport) -> Vec<Finding> {
         out.push(Finding {
             level: Level::Info,
             title: "QUIC (HTTP/3) traffic was seen".into(),
-            detail: format!("{} QUIC packets went to {} servers. Their handshakes also expose the site name, but this tool does not decode QUIC, so the lists understate what's visible. Destinations and volume are still counted.", r.quic_packets, r.destinations.iter().filter(|d| d.quic).count()),
+            detail: format!("{} QUIC packets went to {} servers. A QUIC handshake exposes the site name just like HTTPS over TCP; those names are included in the lists above.", r.quic_packets, r.destinations.iter().filter(|d| d.quic).count()),
             remediation: None,
         });
     }

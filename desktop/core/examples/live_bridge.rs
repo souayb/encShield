@@ -26,6 +26,7 @@ struct State {
     network: Mutex<NetworkMonitor>,
     sensors: Mutex<desktop_core::sensors::SensorMonitor>,
     admin: Mutex<desktop_core::admin_access::AdminAccessMonitor>,
+    history: Mutex<desktop_core::browser_history::HistoryReader>,
 }
 
 fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
@@ -36,6 +37,11 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
             to_json(system.lock().unwrap_or_else(|p| p.into_inner()).snapshot())
         }
         "get_network_snapshot" => to_json(state.network.lock().unwrap_or_else(|p| p.into_inner()).snapshot()),
+        // Read-only: site names and times from browser history (the watchlist asks for it).
+        "get_site_visits" => {
+            let since = args.get("sinceMs").and_then(Value::as_u64).unwrap_or(0);
+            to_json(state.history.lock().unwrap_or_else(|p| p.into_inner()).visits_since(since))
+        }
         "run_security_checks" => to_json(security::run_security_checks()),
         "list_startup_entries" => startup::list_startup_entries().and_then(to_json),
         "scan_cleaner_candidates" => to_json(cleaner::scan_cleaner_candidates()),
@@ -67,7 +73,7 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
 }
 
 fn main() {
-    let state = Arc::new(State { system: OnceLock::new(), network: Mutex::new(NetworkMonitor::new()), sensors: Mutex::default(), admin: Mutex::default() });
+    let state = Arc::new(State { system: OnceLock::new(), network: Mutex::new(NetworkMonitor::new()), sensors: Mutex::default(), admin: Mutex::default(), history: Mutex::default() });
     let stdout = Arc::new(Mutex::new(std::io::stdout()));
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };

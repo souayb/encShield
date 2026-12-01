@@ -91,6 +91,8 @@ pub struct ConnectionView {
     pub remote_scope: IpScope,
     /// Host names this IP was resolved from (DNS cache), best first.
     pub remote_hosts: Vec<String>,
+    /// Names among `remote_hosts` on the bundled adult-site list (`content_filter`).
+    pub adult_hosts: Vec<String>,
     pub service: Option<&'static str>,
     pub pid: u32,
     pub process_name: String,
@@ -134,9 +136,21 @@ pub struct NetworkSnapshot {
     pub connections: Vec<ConnectionView>,
     pub listeners: Vec<ListenerView>,
     pub dns_names_known: usize,
+    /// Where connection names come from, and the macOS watcher's state.
+    pub site_names: SiteNames,
     /// macOS: VMs whose traffic the kernel forwards for them (see `VmTraffic`).
     pub virtual_machines: Vec<VmTraffic>,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteNames {
+    /// `dnsCache` (Windows), `watcher` (macOS, while it runs) or `none`.
+    pub source: &'static str,
+    /// The site-name watcher can be started here (macOS).
+    pub watcher_available: bool,
+    pub watcher: Option<crate::macos::site_watch::WatchStatus>,
 }
 
 /// Long-lived sampler that keeps the DNS and signature caches between polls.
@@ -155,6 +169,10 @@ pub struct NetworkMonitor {
     signatures_checking: Arc<AtomicBool>,
     /// VM interface → (received, sent, when), for rates between snapshots.
     vm_counters: HashMap<String, (u64, u64, Instant)>,
+    /// macOS: the background site-name watcher, while it runs.
+    site_watch: Option<crate::macos::site_watch::SiteWatch>,
+    /// The last watcher's status after it stopped, so its error stays visible.
+    site_watch_last: Option<crate::macos::site_watch::WatchStatus>,
 }
 
 const DNS_REFRESH_INTERVAL: Duration = Duration::from_secs(15);
@@ -179,6 +197,8 @@ impl NetworkMonitor {
             pending_signatures: Arc::default(),
             signatures_checking: Arc::default(),
             vm_counters: HashMap::new(),
+            site_watch: None,
+            site_watch_last: None,
         }
     }
 
@@ -198,6 +218,45 @@ impl NetworkMonitor {
         });
     }
 
+    /// The address → names map the site-name watcher adds to (shared, so it can run unlocked).
+    pub fn dns_handle(&self) -> Arc<Mutex<DnsMap>> {
+        self.dns.clone()
+    }
+
+    /// Takes over a started watcher (started outside the monitor's lock: it waits for a password).
+    pub fn install_site_watch(&mut self, watch: crate::macos::site_watch::SiteWatch) {
+        self.stop_site_watch();
+        self.site_watch_last = None;
+        self.site_watch = Some(watch);
+    }
+
+    pub fn stop_site_watch(&mut self) {
+        if let Some(mut watch) = self.site_watch.take() {
+            watch.stop();
+            let mut last = watch.status();
+            last.error = None;
+            self.site_watch_last = Some(last);
+        }
+    }
+
+    fn site_names(&mut self, os: &str) -> SiteNames {
+        if os == "windows" {
+            return SiteNames { source: "dnsCache", watcher_available: false, watcher: None };
+        }
+        let available = os == "macos";
+        match &self.site_watch {
+            Some(w) if w.is_running() => SiteNames { source: "watcher", watcher_available: available, watcher: Some(w.status()) },
+            Some(w) => {
+                // It stopped by itself (network change, watchdog): keep its error for the page.
+                let last = w.status();
+                self.site_watch = None;
+                self.site_watch_last = Some(last.clone());
+                SiteNames { source: "none", watcher_available: available, watcher: Some(last) }
+            }
+            None => SiteNames { source: "none", watcher_available: available, watcher: self.site_watch_last.clone() },
+        }
+    }
+
     pub fn snapshot(&mut self) -> NetworkSnapshot {
         let captured_at_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
         let os = std::env::consts::OS;
@@ -208,11 +267,12 @@ impl NetworkMonitor {
                 connections: vec![],
                 listeners: vec![],
                 dns_names_known: 0,
+                site_names: SiteNames::default(),
                 virtual_machines: vec![],
                 error: Some("Network monitoring is currently available on Windows and macOS".into()),
             };
         }
-        let has_dns_cache = os == "windows";
+        let site_names = self.site_names(os);
 
         let read = if os == "macos" {
             crate::macos::network::read_sockets()
@@ -228,13 +288,14 @@ impl NetworkMonitor {
                     connections: vec![],
                     listeners: vec![],
                     dns_names_known: 0,
+                    site_names,
                     virtual_machines: vec![],
                     error: Some(error),
                 }
             }
         };
 
-        if has_dns_cache {
+        if os == "windows" {
             self.refresh_dns_in_background();
         }
 
@@ -293,8 +354,9 @@ impl NetworkMonitor {
                     let remote_hosts = dns.get(&remote_ip).map(rank_host_names).unwrap_or_default();
                     let signature = exe_path.as_ref().and_then(|exe| self.signatures.get(exe)).cloned();
                     let mut flags = connection_flags(remote_scope, remote_port, &remote_hosts, exe_path.as_deref(), signature.as_ref());
-                    if !has_dns_cache {
-                        // No DNS source: every connection would look like a raw-IP one.
+                    if os != "windows" {
+                        // Only Windows' DNS cache sees every lookup. The macOS watcher starts
+                        // mid-session and can't see encrypted DNS, so a missing name proves nothing.
                         flags.retain(|f| f.code != "raw-ip");
                     }
                     connections.push(ConnectionView {
@@ -306,6 +368,7 @@ impl NetworkMonitor {
                         remote_address: remote_ip.to_string(),
                         remote_port,
                         remote_scope,
+                        adult_hosts: remote_hosts.iter().filter(|h| crate::content_filter::is_adult(h)).cloned().collect(),
                         remote_hosts,
                         service: service_name(remote_port),
                         pid: socket.pid,
@@ -338,6 +401,7 @@ impl NetworkMonitor {
             connections,
             listeners,
             dns_names_known,
+            site_names,
             virtual_machines: if os == "macos" { self.vm_traffic(crate::macos::vms::list()) } else { vec![] },
             error: None,
         }
@@ -603,7 +667,12 @@ pub fn parse_dns_cache(json: &str) -> Result<Vec<(String, IpAddr)>, String> {
         .collect())
 }
 
-type DnsMap = HashMap<IpAddr, BTreeSet<String>>;
+pub type DnsMap = HashMap<IpAddr, BTreeSet<String>>;
+
+/// Adds names the site-name watcher learned.
+pub fn learn_names(dns: &Mutex<DnsMap>, names: Vec<(String, IpAddr)>) {
+    merge_dns(&mut lock(dns), names);
+}
 
 fn lock(dns: &Mutex<DnsMap>) -> std::sync::MutexGuard<'_, DnsMap> {
     dns.lock().unwrap_or_else(|poisoned| poisoned.into_inner())

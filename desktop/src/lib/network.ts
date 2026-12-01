@@ -13,6 +13,8 @@ export interface FlowEntry {
   hostKey: string;
   hostLabel: string;
   hostNames: Set<string>;
+  /** Names among hostNames on the bundled adult-site list (from the core). */
+  adultNames: Set<string>;
   addresses: Set<string>;
   remotePort: number;
   service: string | null;
@@ -74,6 +76,7 @@ export function mergeSnapshot(flows: Map<string, FlowEntry>, connections: Connec
           ...prev,
           pids: new Set(prev.pids),
           hostNames: new Set(prev.hostNames),
+          adultNames: new Set(prev.adultNames),
           addresses: new Set(prev.addresses),
           flags: new Map(prev.flags),
         }
@@ -86,6 +89,7 @@ export function mergeSnapshot(flows: Map<string, FlowEntry>, connections: Connec
           hostKey,
           hostLabel,
           hostNames: new Set(),
+          adultNames: new Set(),
           addresses: new Set(),
           remotePort: c.remotePort,
           service: c.service,
@@ -99,6 +103,7 @@ export function mergeSnapshot(flows: Map<string, FlowEntry>, connections: Connec
     entry.pids.add(c.pid);
     entry.addresses.add(c.remoteAddress);
     c.remoteHosts.forEach((h) => entry.hostNames.add(h));
+    c.adultHosts?.forEach((h) => entry.adultNames.add(h));
     c.flags.forEach((f) => entry.flags.set(f.code, f));
     // Signatures and DNS names arrive a poll or two later than the socket.
     entry.signature = c.signature ?? entry.signature;

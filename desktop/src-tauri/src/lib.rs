@@ -7,6 +7,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(commands::system_monitor::MonitorState::default())
         .manage(commands::network::NetworkState::default())
+        .manage(commands::network::HistoryState::default())
         .manage(commands::sensors::SensorState::default())
         .manage(commands::admin_access::AdminAccessState::default())
         .manage(commands::cleaner::ProjectCleanerState::default())
@@ -19,6 +20,9 @@ pub fn run() {
             commands::disk_analyzer::scan_directory,
             commands::disk_analyzer::reveal_in_file_manager,
             commands::network::get_network_snapshot,
+            commands::network::start_site_watch,
+            commands::network::stop_site_watch,
+            commands::network::get_site_visits,
             commands::privacy::get_privacy_info,
             commands::privacy::run_privacy_capture,
             commands::sensors::get_sensor_report,

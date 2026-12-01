@@ -71,6 +71,49 @@ fn read_pcap<'a>(bytes: &'a [u8], endian: Endian, visit: &mut impl FnMut(Frame<'
     Ok(())
 }
 
+/// Reads a classic pcap file that is still being written (`tcpdump -U -w`): feed it the bytes
+/// appended since the last call and it visits each complete record, keeping a partial one for
+/// the next call.
+#[derive(Default)]
+pub struct PcapStream {
+    buf: Vec<u8>,
+    header: Option<(Endian, u32)>,
+}
+
+impl PcapStream {
+    pub fn feed(&mut self, bytes: &[u8], mut visit: impl FnMut(Frame<'_>)) -> Result<(), String> {
+        self.buf.extend_from_slice(bytes);
+        if self.header.is_none() {
+            if self.buf.len() < 24 {
+                return Ok(());
+            }
+            let endian = match u32::from_le_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]) {
+                0xa1b2_c3d4 | 0xa1b2_3c4d => Endian(true),
+                0xd4c3_b2a1 | 0x4d3c_b2a1 => Endian(false),
+                _ => return Err("The live capture isn't in pcap format".into()),
+            };
+            self.header = Some((endian, endian.u32(&self.buf[20..24])));
+            self.buf.drain(..24);
+        }
+        let (endian, link_type) = self.header.expect("set above");
+        let mut pos = 0;
+        while pos + 16 <= self.buf.len() {
+            let incl = endian.u32(&self.buf[pos + 8..pos + 12]) as usize;
+            let orig = endian.u32(&self.buf[pos + 12..pos + 16]);
+            if incl > 262_144 {
+                return Err("The live capture is corrupt".into());
+            }
+            if pos + 16 + incl > self.buf.len() {
+                break;
+            }
+            visit(Frame { link_type, orig_len: orig, data: &self.buf[pos + 16..pos + 16 + incl] });
+            pos += 16 + incl;
+        }
+        self.buf.drain(..pos);
+        Ok(())
+    }
+}
+
 fn read_pcapng<'a>(bytes: &'a [u8], visit: &mut impl FnMut(Frame<'a>)) -> Result<(), String> {
     let mut pos = 0;
     let mut endian = Endian(true);
