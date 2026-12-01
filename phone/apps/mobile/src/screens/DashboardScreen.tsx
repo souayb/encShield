@@ -7,7 +7,7 @@ import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Banner, Button, Card, Meter, Row, ScoreRing, SectionTitle, Screen, SeverityBadge } from '../components/ui';
 import { CATEGORY_INFO } from '../components/Findings';
-import { BAND_LABEL, CATEGORIES, categoryKey, issues } from '../lib/scoring';
+import { BAND_LABEL, CATEGORIES, categoryKey, checkedScore, issues } from '../lib/scoring';
 import { admin, concerns, HOLDER_INFO } from '../lib/adminWatch';
 import { ago } from '../lib/format';
 import { runScan, SCAN_KINDS, scans } from '../services/ScanOrchestrator';
@@ -26,6 +26,7 @@ export default function DashboardScreen({ navigation }: Props): React.JSX.Elemen
   // The score comes from the latest scan that covered every category, else the latest one.
   const latest = history.find((r) => r.categories.length === CATEGORIES.length) ?? history[0];
   const todo = latest ? issues(latest.findings) : [];
+  const headline = latest ? checkedScore(latest) : null;
   const adminConcerns = concerns(snapshot);
   const lastChange = events.find((e) => e.kind !== 'baseline');
 
@@ -41,10 +42,10 @@ export default function DashboardScreen({ navigation }: Props): React.JSX.Elemen
   return (
     <Screen>
       <Card style={styles.hero}>
-        <ScoreRing score={latest?.overallScore ?? null} color={scoreColor(p, latest?.overallScore ?? null)} label="of 100" />
+        <ScoreRing score={headline?.score ?? null} color={scoreColor(p, headline?.score ?? null)} label="of 100" />
         <View style={styles.heroText}>
           <Text style={[type.overline, { color: p.muted }]}>Security score</Text>
-          <Text style={[type.title, { color: p.text, marginTop: 2 }]}>{latest ? BAND_LABEL[latest.scoreBand] : 'Not scanned yet'}</Text>
+          <Text style={[type.title, { color: p.text, marginTop: 2 }]}>{headline ? BAND_LABEL[headline.band] : 'Not scanned yet'}</Text>
           <Text style={[type.caption, { color: p.muted, marginTop: 4, lineHeight: 18 }]}>
             {latest ? `${SCAN_KINDS[latest.kind].label} · ${ago(latest.at)}` : 'Run a scan to check this phone’s protection, network, apps and privacy.'}
           </Text>

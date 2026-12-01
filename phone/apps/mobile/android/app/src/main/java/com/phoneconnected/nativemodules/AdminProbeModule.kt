@@ -225,7 +225,13 @@ class AdminProbeModule(reactContext: ReactApplicationContext) :
             "device_admin" -> listOf(Intent("android.settings.DEVICE_ADMIN_SETTINGS"), Intent(Settings.ACTION_SECURITY_SETTINGS))
             "accessibility" -> listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             "notification_listener" -> listOf(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            "developer" -> listOf(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS), Intent(Settings.ACTION_SETTINGS))
+            // Developer settings close at once while Developer options are hidden (USB debugging
+            // can still be on, e.g. on emulators); open Settings then.
+            "developer" -> if (Settings.Global.getInt(reactApplicationContext.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1) {
+                listOf(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+            } else {
+                emptyList()
+            }
             "app" -> listOfNotNull(pkg?.let { Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", it, null)) })
             else -> emptyList()
         } + Intent(Settings.ACTION_SETTINGS)

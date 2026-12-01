@@ -9,6 +9,7 @@ import { Card, IconBadge, Screen, SectionTitle } from '../components/ui';
 import Icon, { IconName } from '../components/Icon';
 import { runScan, ScanKind, SCAN_KINDS, scans } from '../services/ScanOrchestrator';
 import { ago } from '../lib/format';
+import { checkedScore } from '../lib/scoring';
 import { RootStackParamList, TabParamList } from '../navigation';
 import { space, type, useTheme } from '../theme';
 
@@ -48,7 +49,7 @@ export default function ScanCenterScreen({ navigation }: Props): React.JSX.Eleme
         <Text style={[type.title, { color: p.onPrimary, marginTop: space.md }]}>{running === 'full_device' ? 'Scanning…' : SCAN_KINDS.full_device.label}</Text>
         <Text style={[type.caption, { color: p.onPrimary, opacity: 0.85, marginTop: 4, lineHeight: 18 }]}>{SCAN_KINDS.full_device.description}</Text>
         <Text style={[type.caption, { color: p.onPrimary, opacity: 0.7, marginTop: space.md }]}>
-          {full ? `Last run ${ago(full.at)} · score ${full.overallScore}` : 'Recommended first'}
+          {full ? `Last run ${ago(full.at)} · score ${checkedScore(full).score}` : 'Recommended first'}
         </Text>
       </Card>
 
@@ -67,7 +68,7 @@ export default function ScanCenterScreen({ navigation }: Props): React.JSX.Eleme
               <Text style={[type.caption, { color: p.muted, marginTop: 4, lineHeight: 18 }]} numberOfLines={3}>
                 {SCAN_KINDS[kind].description}
               </Text>
-              <Text style={[type.caption, { color: p.faint, marginTop: space.sm }]}>{last ? ago(last.at) : 'Never run'}</Text>
+              <Text style={[type.caption, { color: p.faint, marginTop: space.sm }]}>{last ? `${ago(last.at)} · score ${checkedScore(last).score}` : 'Never run'}</Text>
             </Card>
           );
         })}

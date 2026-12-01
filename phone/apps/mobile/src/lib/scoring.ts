@@ -62,6 +62,31 @@ export const BAND_LABEL: Record<ScanResult['scoreBand'], string> = {
   high_risk: 'High risk',
 };
 
+/**
+ * The score of what a scan actually checked. The engine scores every area and counts an
+ * unchecked one as perfect, so a privacy-only scan would read 100 on a phone with no screen
+ * lock; a focused scan is scored on its own areas instead, with the same weights.
+ */
+export function checkedScore(
+  r: Pick<ScanResult, 'overallScore' | 'categoryScores'> & { categories?: Category[] },
+  ruleset: Ruleset = DEFAULT_RULESET,
+): { score: number; band: ScanResult['scoreBand'] } {
+  const areas = r.categories ?? CATEGORIES;
+  let score = r.overallScore;
+  if (areas.length < CATEGORIES.length) {
+    let sum = 0;
+    let weights = 0;
+    for (const c of areas) {
+      const w = ruleset.categoryWeights[categoryKey(c)] ?? 0;
+      sum += (r.categoryScores[categoryKey(c)] ?? 100) * w;
+      weights += w;
+    }
+    if (weights > 0) score = Math.round(sum / weights);
+  }
+  const band = [...ruleset.scoreBands].sort((a, b) => b.minScore - a.minScore).find((b) => score >= b.minScore);
+  return { score, band: (band?.band ?? 'high_risk') as ScanResult['scoreBand'] };
+}
+
 const SEVERITY_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 
 /** Failed checks, most severe first: what the user should look at. */

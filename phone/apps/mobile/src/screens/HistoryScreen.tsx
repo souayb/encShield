@@ -7,7 +7,7 @@ import { CompositeScreenProps } from '@react-navigation/native';
 import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Card, EmptyState, Row, SectionTitle, Screen } from '../components/ui';
-import { BAND_LABEL, issues } from '../lib/scoring';
+import { BAND_LABEL, checkedScore, issues } from '../lib/scoring';
 import { dateTime } from '../lib/format';
 import { clearHistory, ScanRecord, SCAN_KINDS, scans } from '../services/ScanOrchestrator';
 import { RootStackParamList, TabParamList } from '../navigation';
@@ -27,6 +27,8 @@ export default function HistoryScreen({ navigation }: Props): React.JSX.Element 
     );
   }
 
+  const fullScans = history.filter((r) => r.kind === 'full_device');
+
   function confirmClear() {
     Alert.alert('Clear scan history?', 'This removes every saved scan from this phone.', [
       { text: 'Cancel', style: 'cancel' },
@@ -38,7 +40,12 @@ export default function HistoryScreen({ navigation }: Props): React.JSX.Element 
     <Screen>
       <SectionTitle>Score trend</SectionTitle>
       <Card>
-        <Trend records={history.slice(0, 20).reverse()} />
+        {/* Full scans only: a focused scan's score covers fewer areas, so it isn't comparable. */}
+        {fullScans.length ? (
+          <Trend records={fullScans.slice(0, 20).reverse()} />
+        ) : (
+          <Text style={[type.caption, { color: p.muted }]}>Run a full scan to start the trend. Focused scans are listed below but cover fewer areas.</Text>
+        )}
       </Card>
 
       <SectionTitle
@@ -53,15 +60,16 @@ export default function HistoryScreen({ navigation }: Props): React.JSX.Element 
       <Card style={{ paddingVertical: space.xs }}>
         {history.map((r, i) => {
           const n = issues(r.findings).length;
-          const c = scoreColor(p, r.overallScore);
+          const { score, band } = checkedScore(r);
+          const c = scoreColor(p, score);
           return (
             <Row
               key={r.id}
-              title={`${SCAN_KINDS[r.kind].label} · ${BAND_LABEL[r.scoreBand]}`}
+              title={`${SCAN_KINDS[r.kind].label} · ${BAND_LABEL[band]}`}
               subtitle={`${dateTime(r.at)}${n ? ` · ${n} to review` : ' · all clear'}`}
               right={
                 <View style={[styles.score, { backgroundColor: tint(c, 0.14) }]}>
-                  <Text style={[type.headline, type.number, { color: c }]}>{r.overallScore}</Text>
+                  <Text style={[type.headline, type.number, { color: c }]}>{score}</Text>
                 </View>
               }
               last={i === history.length - 1}
@@ -94,7 +102,7 @@ function Trend({ records }: { records: ScanRecord[] }) {
         ))}
       </Svg>
       <View style={styles.trendFoot}>
-        <Text style={[type.caption, { color: p.muted }]}>Last {records.length} scans</Text>
+        <Text style={[type.caption, { color: p.muted }]}>Last {records.length} full scan{records.length === 1 ? '' : 's'}</Text>
         <Text style={[type.caption, { color: p.muted }]}>Latest {last.overallScore}</Text>
       </View>
     </View>

@@ -1,4 +1,4 @@
-import { evaluate, issues } from '../src/lib/scoring';
+import { checkedScore, evaluate, issues } from '../src/lib/scoring';
 import type { CheckFinding } from '../src/native/SecurityEngine';
 
 const f = (over: Partial<CheckFinding>): CheckFinding => ({
@@ -51,5 +51,25 @@ describe('issues', () => {
       f({ id: 'info', severity: 'info', passed: false }),
     ]);
     expect(list.map((x) => x.id)).toEqual(['crit', 'low']);
+  });
+});
+
+describe('checkedScore', () => {
+  // A phone with no screen lock (high) and stale patches (medium): Device 72.
+  const findings = [f({ id: 'lock', severity: 'high', passed: false }), f({ id: 'patch', severity: 'medium', passed: false }), f({ id: 'cam', category: 'privacy' })];
+
+  it('scores a focused scan on the areas it checked, not as perfect elsewhere', () => {
+    const privacyOnly = { ...evaluate([findings[2]]), categories: ['privacy' as const] };
+    expect(checkedScore(privacyOnly)).toEqual({ score: 100, band: 'excellent' });
+
+    const quick = { ...evaluate(findings.slice(0, 2)), categories: ['device' as const, 'network' as const] };
+    expect(quick.overallScore).toBe(90); // the engine counts apps and privacy as 100
+    // (72 * .35 + 100 * .30) / .65 = 84.9
+    expect(checkedScore(quick)).toEqual({ score: 85, band: 'good' });
+  });
+
+  it('keeps the engine score for a full scan', () => {
+    const full = { ...evaluate(findings), categories: ['device' as const, 'network' as const, 'apps' as const, 'privacy' as const] };
+    expect(checkedScore(full).score).toBe(full.overallScore);
   });
 });

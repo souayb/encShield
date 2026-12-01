@@ -4,7 +4,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Banner, Card, Row, ScoreRing, SectionTitle, Screen, SeverityBadge } from '../components/ui';
 import { CategoryCard, CATEGORY_INFO } from '../components/Findings';
-import { BAND_LABEL, categoryKey, issues } from '../lib/scoring';
+import { BAND_LABEL, CATEGORIES, categoryKey, checkedScore, issues } from '../lib/scoring';
 import { dateTime } from '../lib/format';
 import { SCAN_KINDS, scans } from '../services/ScanOrchestrator';
 import { RootProps } from '../navigation';
@@ -21,16 +21,23 @@ export default function ScanResultScreen({ route }: RootProps<'ScanResult'>): Re
     );
   }
   const todo = issues(record.findings);
+  const { score, band } = checkedScore(record);
+  const partial = record.categories.length < CATEGORIES.length;
   const passed = record.findings.filter((f) => f.passed).length;
 
   return (
     <Screen>
       <Card style={styles.hero}>
-        <ScoreRing score={record.overallScore} color={scoreColor(p, record.overallScore)} label={BAND_LABEL[record.scoreBand]} size={150} />
+        <ScoreRing score={score} color={scoreColor(p, score)} label={BAND_LABEL[band]} size={150} />
         <Text style={[type.headline, { color: p.text, marginTop: space.md }]}>{SCAN_KINDS[record.kind].label}</Text>
         <Text style={[type.caption, { color: p.muted, marginTop: 2 }]}>
           {dateTime(record.at)} · {(record.durationMs / 1000).toFixed(1)} s
         </Text>
+        {partial && (
+          <Text style={[type.caption, { color: p.faint, marginTop: 2 }]}>
+            Score of {record.categories.map((c) => CATEGORY_INFO[c].label.toLowerCase()).join(' and ')} only
+          </Text>
+        )}
         <View style={styles.counts}>
           <Count value={record.findings.length} label="checks" />
           <Count value={passed} label="passed" color={p.success} />
