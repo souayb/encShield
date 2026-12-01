@@ -7,21 +7,24 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0B36C8363ED6219F3FBC98B9 /* NetworkProbe.m in Sources */ = {isa = PBXBuildFile; fileRef = 7672A893184908CC32B35C40 /* NetworkProbe.m */; };
 		0C80B921A6F3F58F76C31292 /* libPods-PhoneConnected.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5DCACB8F33CDC322A6C60F78 /* libPods-PhoneConnected.a */; };
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
+		178B6BE5CA5B785231305971 /* AdminProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8336718C75BAA34F78403E94 /* AdminProbe.swift */; };
+		1812799B14E525244F2B1AB4 /* PrivacyProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9DA6728F82D802E6ADD536C /* PrivacyProbe.swift */; };
+		48EF3C366C1919CE6B953988 /* AdminProbe.m in Sources */ = {isa = PBXBuildFile; fileRef = 81A6BD1131EB571719C7176B /* AdminProbe.m */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		761780EF2CA45674006654EF /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EE2CA45674006654EF /* SceneDelegate.swift */; };
-		EE995088657297BD01A1E77E /* AppProbe.m in Sources */ = {isa = PBXBuildFile; fileRef = B115B261C39B4604EBDECB8F /* AppProbe.m */; };
-		CF263E5D90887D5D57756514 /* AppProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 514FB96CF60E421F569B74A0 /* AppProbe.swift */; };
+		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
 		86A5D241E5DBC94B107D905A /* DeviceProbe.m in Sources */ = {isa = PBXBuildFile; fileRef = 5E74B8188D8495D0C150F522 /* DeviceProbe.m */; };
-		DFE675744873198AD59F3436 /* DeviceProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = C58E8E9074968EACCB1651F4 /* DeviceProbe.swift */; };
-		0B36C8363ED6219F3FBC98B9 /* NetworkProbe.m in Sources */ = {isa = PBXBuildFile; fileRef = 7672A893184908CC32B35C40 /* NetworkProbe.m */; };
-		D5AFD905800D36B9F98584FE /* NetworkProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71144E47361C47AB6DDF3963 /* NetworkProbe.swift */; };
-		D62B12A02B0335C30D0718A9 /* PrivacyProbe.m in Sources */ = {isa = PBXBuildFile; fileRef = 2EBD042746FA6EE05B064369 /* PrivacyProbe.m */; };
-		1812799B14E525244F2B1AB4 /* PrivacyProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9DA6728F82D802E6ADD536C /* PrivacyProbe.swift */; };
 		9EB9B2C08F02DF3BCDD61057 /* SecurityEngine.m in Sources */ = {isa = PBXBuildFile; fileRef = 2E5FA7310D99A3C64FA24941 /* SecurityEngine.m */; };
 		AFD4BE54EAC25ACD3C81CD35 /* SecurityEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFCD62EFC520582E2C0061FE /* SecurityEngine.swift */; };
-		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
+		CF263E5D90887D5D57756514 /* AppProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 514FB96CF60E421F569B74A0 /* AppProbe.swift */; };
+		D5AFD905800D36B9F98584FE /* NetworkProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71144E47361C47AB6DDF3963 /* NetworkProbe.swift */; };
+		D62B12A02B0335C30D0718A9 /* PrivacyProbe.m in Sources */ = {isa = PBXBuildFile; fileRef = 2EBD042746FA6EE05B064369 /* PrivacyProbe.m */; };
+		DDE17FD6DD2452E40075B6C6 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
+		DFE675744873198AD59F3436 /* DeviceProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = C58E8E9074968EACCB1651F4 /* DeviceProbe.swift */; };
+		EE995088657297BD01A1E77E /* AppProbe.m in Sources */ = {isa = PBXBuildFile; fileRef = B115B261C39B4604EBDECB8F /* AppProbe.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -29,23 +32,25 @@
 		13B07FB51A68108700A75B9A /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = PhoneConnected/Images.xcassets; sourceTree = "<group>"; };
 		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = PhoneConnected/Info.plist; sourceTree = "<group>"; };
 		13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = PrivacyInfo.xcprivacy; path = PhoneConnected/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		2E5FA7310D99A3C64FA24941 /* SecurityEngine.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = SecurityEngine.m; path = PhoneConnected/NativeModules/SecurityEngine.m; sourceTree = "<group>"; };
+		2EBD042746FA6EE05B064369 /* PrivacyProbe.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = PrivacyProbe.m; path = PhoneConnected/NativeModules/PrivacyProbe.m; sourceTree = "<group>"; };
 		3B4392A12AC88292D35C810B /* Pods-PhoneConnected.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-PhoneConnected.debug.xcconfig"; path = "Target Support Files/Pods-PhoneConnected/Pods-PhoneConnected.debug.xcconfig"; sourceTree = "<group>"; };
+		514FB96CF60E421F569B74A0 /* AppProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppProbe.swift; path = PhoneConnected/NativeModules/AppProbe.swift; sourceTree = "<group>"; };
 		5709B34CF0A7D63546082F79 /* Pods-PhoneConnected.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-PhoneConnected.release.xcconfig"; path = "Target Support Files/Pods-PhoneConnected/Pods-PhoneConnected.release.xcconfig"; sourceTree = "<group>"; };
 		5DCACB8F33CDC322A6C60F78 /* libPods-PhoneConnected.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-PhoneConnected.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		5E74B8188D8495D0C150F522 /* DeviceProbe.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = DeviceProbe.m; path = PhoneConnected/NativeModules/DeviceProbe.m; sourceTree = "<group>"; };
+		71144E47361C47AB6DDF3963 /* NetworkProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NetworkProbe.swift; path = PhoneConnected/NativeModules/NetworkProbe.swift; sourceTree = "<group>"; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = PhoneConnected/AppDelegate.swift; sourceTree = "<group>"; };
 		761780EE2CA45674006654EF /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SceneDelegate.swift; path = PhoneConnected/SceneDelegate.swift; sourceTree = "<group>"; };
-		B115B261C39B4604EBDECB8F /* AppProbe.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = AppProbe.m; path = PhoneConnected/NativeModules/AppProbe.m; sourceTree = "<group>"; };
-		514FB96CF60E421F569B74A0 /* AppProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppProbe.swift; path = PhoneConnected/NativeModules/AppProbe.swift; sourceTree = "<group>"; };
-		5E74B8188D8495D0C150F522 /* DeviceProbe.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = DeviceProbe.m; path = PhoneConnected/NativeModules/DeviceProbe.m; sourceTree = "<group>"; };
-		C58E8E9074968EACCB1651F4 /* DeviceProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DeviceProbe.swift; path = PhoneConnected/NativeModules/DeviceProbe.swift; sourceTree = "<group>"; };
 		7672A893184908CC32B35C40 /* NetworkProbe.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = NetworkProbe.m; path = PhoneConnected/NativeModules/NetworkProbe.m; sourceTree = "<group>"; };
-		71144E47361C47AB6DDF3963 /* NetworkProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NetworkProbe.swift; path = PhoneConnected/NativeModules/NetworkProbe.swift; sourceTree = "<group>"; };
-		2EBD042746FA6EE05B064369 /* PrivacyProbe.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = PrivacyProbe.m; path = PhoneConnected/NativeModules/PrivacyProbe.m; sourceTree = "<group>"; };
-		E9DA6728F82D802E6ADD536C /* PrivacyProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PrivacyProbe.swift; path = PhoneConnected/NativeModules/PrivacyProbe.swift; sourceTree = "<group>"; };
-		2E5FA7310D99A3C64FA24941 /* SecurityEngine.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = SecurityEngine.m; path = PhoneConnected/NativeModules/SecurityEngine.m; sourceTree = "<group>"; };
-		FFCD62EFC520582E2C0061FE /* SecurityEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SecurityEngine.swift; path = PhoneConnected/NativeModules/SecurityEngine.swift; sourceTree = "<group>"; };
+		81A6BD1131EB571719C7176B /* AdminProbe.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; name = AdminProbe.m; path = PhoneConnected/NativeModules/AdminProbe.m; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = PhoneConnected/LaunchScreen.storyboard; sourceTree = "<group>"; };
+		8336718C75BAA34F78403E94 /* AdminProbe.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AdminProbe.swift; path = PhoneConnected/NativeModules/AdminProbe.swift; sourceTree = "<group>"; };
+		B115B261C39B4604EBDECB8F /* AppProbe.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = AppProbe.m; path = PhoneConnected/NativeModules/AppProbe.m; sourceTree = "<group>"; };
+		C58E8E9074968EACCB1651F4 /* DeviceProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DeviceProbe.swift; path = PhoneConnected/NativeModules/DeviceProbe.swift; sourceTree = "<group>"; };
+		E9DA6728F82D802E6ADD536C /* PrivacyProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PrivacyProbe.swift; path = PhoneConnected/NativeModules/PrivacyProbe.swift; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
+		FFCD62EFC520582E2C0061FE /* SecurityEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SecurityEngine.swift; path = PhoneConnected/NativeModules/SecurityEngine.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -79,6 +84,8 @@
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
+				8336718C75BAA34F78403E94 /* AdminProbe.swift */,
+				81A6BD1131EB571719C7176B /* AdminProbe.m */,
 			);
 			name = PhoneConnected;
 			sourceTree = "<group>";
@@ -192,6 +199,7 @@
 			files = (
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
+				DDE17FD6DD2452E40075B6C6 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -289,6 +297,8 @@
 				1812799B14E525244F2B1AB4 /* PrivacyProbe.swift in Sources */,
 				9EB9B2C08F02DF3BCDD61057 /* SecurityEngine.m in Sources */,
 				AFD4BE54EAC25ACD3C81CD35 /* SecurityEngine.swift in Sources */,
+				178B6BE5CA5B785231305971 /* AdminProbe.swift in Sources */,
+				48EF3C366C1919CE6B953988 /* AdminProbe.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -414,6 +424,10 @@
 				);
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
+				OTHER_CFLAGS = (
+					"$(inherited)",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
+				);
 				OTHER_CPLUSPLUSFLAGS = (
 					"$(OTHER_CFLAGS)",
 					"-DFOLLY_NO_CONFIG",
@@ -421,8 +435,13 @@
 					"-DFOLLY_USE_LIBCPP=1",
 					"-DFOLLY_CFG_NO_COROUTINES=1",
 					"-DFOLLY_HAVE_CLOCK_GETTIME=1",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
 				);
+				PODFILE_DIR = "$(SRCROOT)";
+				REACT_NATIVE_PATH = "${PODS_ROOT}/../../node_modules/react-native";
 				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG";
+				USE_HERMES = true;
 			};
 			name = Debug;
 		};
@@ -479,6 +498,10 @@
 					"\"$(inherited)\"",
 				);
 				MTL_ENABLE_DEBUG_INFO = NO;
+				OTHER_CFLAGS = (
+					"$(inherited)",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
+				);
 				OTHER_CPLUSPLUSFLAGS = (
 					"$(OTHER_CFLAGS)",
 					"-DFOLLY_NO_CONFIG",
@@ -486,8 +509,12 @@
 					"-DFOLLY_USE_LIBCPP=1",
 					"-DFOLLY_CFG_NO_COROUTINES=1",
 					"-DFOLLY_HAVE_CLOCK_GETTIME=1",
+					"-DRCT_REMOVE_LEGACY_ARCH=1",
 				);
+				PODFILE_DIR = "$(SRCROOT)";
+				REACT_NATIVE_PATH = "${PODS_ROOT}/../../node_modules/react-native";
 				SDKROOT = iphoneos;
+				USE_HERMES = true;
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;

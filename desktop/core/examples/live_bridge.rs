@@ -25,6 +25,8 @@ struct State {
     system: OnceLock<Mutex<SystemMonitor>>,
     network: Mutex<NetworkMonitor>,
     sensors: Mutex<desktop_core::sensors::SensorMonitor>,
+    admin: Mutex<desktop_core::admin_access::AdminAccessMonitor>,
+    history: Mutex<desktop_core::browser_history::HistoryReader>,
 }
 
 fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
@@ -35,6 +37,11 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
             to_json(system.lock().unwrap_or_else(|p| p.into_inner()).snapshot())
         }
         "get_network_snapshot" => to_json(state.network.lock().unwrap_or_else(|p| p.into_inner()).snapshot()),
+        // Read-only: site names and times from browser history (the watchlist asks for it).
+        "get_site_visits" => {
+            let since = args.get("sinceMs").and_then(Value::as_u64).unwrap_or(0);
+            to_json(state.history.lock().unwrap_or_else(|p| p.into_inner()).visits_since(since))
+        }
         "run_security_checks" => to_json(security::run_security_checks()),
         "list_startup_entries" => startup::list_startup_entries().and_then(to_json),
         "scan_cleaner_candidates" => to_json(cleaner::scan_cleaner_candidates()),
@@ -50,6 +57,10 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
             let hours = args.get("hours").and_then(Value::as_u64).unwrap_or(24) as u32;
             to_json(state.sensors.lock().unwrap_or_else(|p| p.into_inner()).report(hours))
         }
+        "get_admin_access" => {
+            let hours = args.get("hours").and_then(Value::as_u64).unwrap_or(24) as u32;
+            to_json(state.admin.lock().unwrap_or_else(|p| p.into_inner()).report(hours))
+        }
         // Opens System Settings; changes nothing.
         "open_privacy_pane" => desktop_core::sensors::open_privacy_pane(&text("pane")).map(|_| Value::Null),
         "list_installed_apps" => advanced::list_installed_apps(),
@@ -62,7 +73,7 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
 }
 
 fn main() {
-    let state = Arc::new(State { system: OnceLock::new(), network: Mutex::new(NetworkMonitor::new()), sensors: Mutex::default() });
+    let state = Arc::new(State { system: OnceLock::new(), network: Mutex::new(NetworkMonitor::new()), sensors: Mutex::default(), admin: Mutex::default(), history: Mutex::default() });
     let stdout = Arc::new(Mutex::new(std::io::stdout()));
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };

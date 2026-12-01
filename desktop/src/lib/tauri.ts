@@ -264,6 +264,8 @@ export interface ConnectionView {
   remotePort: number;
   remoteScope: IpScope;
   remoteHosts: string[];
+  /** Names among remoteHosts on the bundled adult-site list (about 54,000 domains). */
+  adultHosts?: string[];
   service: string | null;
   pid: number;
   processName: string;
@@ -308,6 +310,8 @@ export interface NetworkSnapshot {
   connections: ConnectionView[];
   listeners: ListenerView[];
   dnsNamesKnown: number;
+  /** Where connection names come from: Windows' DNS cache, the macOS watcher, or nowhere yet. */
+  siteNames?: SiteNames;
   /** macOS: virtual machines whose traffic the kernel forwards for them. */
   virtualMachines?: VmTraffic[];
   error: string | null;
@@ -315,6 +319,52 @@ export interface NetworkSnapshot {
 
 export function getNetworkSnapshot(): Promise<NetworkSnapshot> {
   return call("get_network_snapshot");
+}
+
+export interface SiteWatchStatus {
+  running: boolean;
+  interface: string | null;
+  startedAtMs: number | null;
+  namesLearned: number;
+  error: string | null;
+}
+
+export interface SiteNames {
+  source: "dnsCache" | "watcher" | "none";
+  watcherAvailable: boolean;
+  watcher: SiteWatchStatus | null;
+}
+
+/** macOS: asks for the password and starts learning site names in the background. */
+export function startSiteWatch(): Promise<void> {
+  return call("start_site_watch");
+}
+
+export function stopSiteWatch(): Promise<void> {
+  return call("stop_site_watch");
+}
+
+export interface SiteVisit {
+  atMs: number;
+  host: string;
+  browser: string;
+  adult: boolean;
+}
+
+export interface HistorySource {
+  browser: string;
+  status: "ok" | "needsAccess" | "error";
+  detail: string | null;
+}
+
+export interface SiteVisits {
+  visits: SiteVisit[];
+  sources: HistorySource[];
+}
+
+/** Sites visited in browsers since `sinceMs` (site name and time only). */
+export function getSiteVisits(sinceMs: number): Promise<SiteVisits> {
+  return call("get_site_visits", { sinceMs });
 }
 
 export type PrivacyLevel = "high" | "medium" | "info" | "good";
@@ -873,4 +923,44 @@ export type PrivacyPane = "full-disk-access" | "camera" | "microphone" | "screen
 /** Opens the matching System Settings privacy pane. */
 export function openPrivacyPane(pane: PrivacyPane): Promise<void> {
   return call("open_privacy_pane", { pane });
+}
+
+// ---------- Administrator access history (core/src/admin_access.rs) ----------
+
+export type AdminEventKind = "prompt" | "no-prompt" | "sudo" | "su" | "pkexec" | "remote-login" | "sign-in" | "explicit-credentials" | "group-change";
+
+export interface AdminEvent {
+  atMs: number;
+  kind: AdminEventKind;
+  success: boolean;
+  severity: Severity;
+  title: string;
+  /** What it was for: the right in plain words, the command, the group. */
+  detail: string;
+  /** Account whose credentials were used. */
+  user: string | null;
+  /** Account the action ran as (root, or a Windows group). */
+  targetUser: string | null;
+  /** Program that asked for the access. */
+  app: string | null;
+  appPath: string | null;
+  command: string | null;
+  remoteAddress: string | null;
+  /** macOS authorization right, Windows event id, or sudo's failure reason. */
+  raw: string | null;
+}
+
+export interface AdminAccessReport {
+  supported: boolean;
+  platform: string;
+  /** Newest first. */
+  events: AdminEvent[];
+  historySinceMs: number;
+  /** "needs-admin" (Windows), "needs-journal-group" (Linux), or a message. */
+  error: string | null;
+}
+
+/** When administrator access was used, by whom and for what, over the last `hours`. */
+export function getAdminAccess(hours: number): Promise<AdminAccessReport> {
+  return call("get_admin_access", { hours });
 }

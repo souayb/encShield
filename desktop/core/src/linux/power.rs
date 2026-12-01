@@ -387,6 +387,7 @@ mod tests {
     }
 
     /// A 2-core Intel laptop on battery with RAPL readable.
+    #[cfg(unix)]
     fn laptop() -> TempDir {
         let dir = TempDir::new().unwrap();
         let r = dir.path();
@@ -430,6 +431,8 @@ mod tests {
         dir
     }
 
+    // Linux sysfs names contain `:` (intel-rapl:0), which Windows paths can't hold.
+    #[cfg(unix)]
     #[test]
     fn reads_a_linux_laptop() {
         let dir = laptop();

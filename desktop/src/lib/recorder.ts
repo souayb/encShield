@@ -1,8 +1,8 @@
 import { useRef, useSyncExternalStore } from "react";
-import { getNetworkSnapshot, NetFlag, NetworkSnapshot, Severity } from "./tauri";
+import { getNetworkSnapshot, getSiteVisits, HistorySource, NetFlag, NetworkSnapshot, Severity } from "./tauri";
 import { FlowEntry, mergeSnapshot } from "./network";
 import { errorMessage } from "./format";
-import { domainFindings, EMPTY_WATCHLIST, Watchlist } from "./domains";
+import { domainFindings, EMPTY_WATCHLIST, watchMatch, Watchlist } from "./domains";
 
 // Records network flows in the background, whichever tab is open, so history
 // survives restarts and alerts fire even when nobody is looking at Network.
@@ -12,6 +12,13 @@ const POLL_MS = 3000;
 const HISTORY_KEY = "desktop-analyser:network-history";
 const ALERTS_KEY = "desktop-analyser:network-alerts";
 const WATCHLIST_KEY = "desktop-analyser:watchlist";
+const SITE_HITS_KEY = "desktop-analyser:watchlist-hits";
+const HISTORY_CURSOR_KEY = "desktop-analyser:browser-history-cursor";
+/** Browser history is read at most this often, and only while the watchlist has a rule. */
+const HISTORY_POLL_MS = 60_000;
+/** Turning the watchlist on looks back this far, so today's visits show up at once. */
+const HISTORY_LOOKBACK_MS = 24 * 3600_000;
+const MAX_SITE_HITS = 300;
 const KEEP_MS = 30 * 24 * 3600_000;
 // shortcut: localStorage caps history at ~5 MB; move to IndexedDB if 5000 flows ever proves too few.
 const MAX_FLOWS = 5000;
@@ -34,6 +41,18 @@ export interface NetAlert {
   read: boolean;
 }
 
+/** A watchlist match, from a live connection or from browser history. */
+export interface SiteHit {
+  id: string;
+  at: number;
+  host: string;
+  /** The app or browser that reached it. */
+  where: string;
+  via: "connection" | "history";
+  code: string;
+  label: string;
+}
+
 export interface RecorderState {
   flows: Map<string, FlowEntry>;
   latest: NetworkSnapshot | null;
@@ -44,11 +63,16 @@ export interface RecorderState {
   sessionStart: number;
   paused: boolean;
   watchlist: Watchlist;
+  /** Recent watchlist matches, newest first. */
+  siteHits: SiteHit[];
+  /** Which browsers' history could be read (empty until the watchlist has a rule). */
+  historySources: HistorySource[];
 }
 
-type StoredFlow = Omit<FlowEntry, "pids" | "hostNames" | "addresses" | "flags"> & {
+type StoredFlow = Omit<FlowEntry, "pids" | "hostNames" | "adultNames" | "addresses" | "flags"> & {
   pids: number[];
   hostNames: string[];
+  adultNames?: string[];
   addresses: string[];
   flags: NetFlag[];
 };
@@ -70,6 +94,7 @@ function loadFlows(): { flows: Map<string, FlowEntry>; historyStart: number } {
       ...f,
       pids: new Set(f.pids),
       hostNames: new Set(f.hostNames),
+      adultNames: new Set(f.adultNames ?? []),
       addresses: new Set(f.addresses),
       flags: new Map(f.flags.map((x) => [x.code, x])),
       liveCount: 0,
@@ -129,7 +154,7 @@ const DOMAIN_CODES = new Set(["mining-pool", "dynamic-dns", "tunnel", "paste-sit
 /** Recomputes the DNS-name findings (and watchlist matches) of one flow from its current names. */
 function withDomainFlags(f: FlowEntry, watchlist: Watchlist): FlowEntry {
   const flags = new Map([...f.flags].filter(([code]) => !DOMAIN_CODES.has(code) && !code.startsWith("watch:")));
-  for (const finding of domainFindings(f.app, f.hostNames, watchlist)) flags.set(finding.code, finding);
+  for (const finding of domainFindings(f.app, f.hostNames, watchlist, f.adultNames)) flags.set(finding.code, finding);
   return { ...f, flags };
 }
 
@@ -143,6 +168,8 @@ let state: RecorderState = {
   sessionStart: Date.now(),
   paused: false,
   watchlist: { ...EMPTY_WATCHLIST, ...read<Watchlist>(WATCHLIST_KEY) },
+  siteHits: read<SiteHit[]>(SITE_HITS_KEY) ?? [],
+  historySources: [],
 };
 const listeners = new Set<() => void>();
 let lastSave = 0;
@@ -167,12 +194,14 @@ function write() {
     ...f,
     pids: [...f.pids],
     hostNames: [...f.hostNames],
+    adultNames: [...f.adultNames],
     addresses: [...f.addresses],
     flags: [...f.flags.values()],
   }));
   try {
     localStorage.setItem(HISTORY_KEY, JSON.stringify({ historyStart: state.historyStart, flows }));
     localStorage.setItem(ALERTS_KEY, JSON.stringify(state.alerts));
+    localStorage.setItem(SITE_HITS_KEY, JSON.stringify(state.siteHits));
   } catch {
     // Storage full or blocked: keep recording in memory rather than lose the session.
   }
@@ -200,7 +229,14 @@ async function poll() {
     const flows = mergeSnapshot(state.flows, snapshot.connections, snapshot.capturedAtMs);
     for (const [key, f] of flows) if (f.lastSeen === snapshot.capturedAtMs) flows.set(key, withDomainFlags(f, state.watchlist));
     const fresh = detectAlerts(state.flows, flows, state.alerts, state.historyStart, snapshot.capturedAtMs);
-    set({ flows, latest: snapshot, error: snapshot.error, alerts: fresh.length ? [...fresh, ...state.alerts].slice(0, MAX_ALERTS) : state.alerts });
+    const hits = connectionHits(state.flows, flows, snapshot.capturedAtMs);
+    set({
+      flows,
+      latest: snapshot,
+      error: snapshot.error,
+      alerts: fresh.length ? [...fresh, ...state.alerts].slice(0, MAX_ALERTS) : state.alerts,
+      siteHits: hits.length ? mergeHits(hits) : state.siteHits,
+    });
     if (fresh.length) {
       notify(fresh);
       save(true);
@@ -210,12 +246,92 @@ async function poll() {
   }
 }
 
+const hasRules = (w: Watchlist) => Object.values(w.categories).some(Boolean) || w.words.length > 0;
+
+/** Watchlist matches that appeared on live connections in this poll. */
+function connectionHits(prev: Map<string, FlowEntry>, next: Map<string, FlowEntry>, now: number): SiteHit[] {
+  const out: SiteHit[] = [];
+  for (const f of next.values()) {
+    if (f.lastSeen !== now) continue;
+    for (const flag of f.flags.values()) {
+      if (!flag.code.startsWith("watch:") || prev.get(f.key)?.flags.has(flag.code)) continue;
+      const host = flag.message.split(": ").pop() ?? f.hostLabel;
+      out.push({ id: `c|${f.key}|${flag.code}|${now}`, at: now, host, where: f.app, via: "connection", code: flag.code, label: flag.message.replace(/^Watchlist \((.*)\):.*$/, "$1") });
+    }
+  }
+  return out;
+}
+
+function mergeHits(hits: SiteHit[]): SiteHit[] {
+  const seen = new Set(state.siteHits.map((h) => h.id));
+  return [...hits.filter((h) => !seen.has(h.id)), ...state.siteHits].sort((a, b) => b.at - a.at).slice(0, MAX_SITE_HITS);
+}
+
+let historyBusy = false;
+let historyLastPoll = 0;
+
+/** Reads new browser-history visits and turns watchlist matches into hits and alerts. */
+async function pollHistory(force = false) {
+  const now = Date.now();
+  if (historyBusy || state.paused || !hasRules(state.watchlist) || (!force && now - historyLastPoll < HISTORY_POLL_MS)) return;
+  historyBusy = true;
+  historyLastPoll = now;
+  try {
+    const cursor = Number(read<number>(HISTORY_CURSOR_KEY)) || 0;
+    const since = Math.max(cursor, now - HISTORY_LOOKBACK_MS);
+    const { visits, sources } = await getSiteVisits(since);
+    const hits: SiteHit[] = [];
+    for (const v of visits) {
+      const m = watchMatch(v.host, state.watchlist, v.adult);
+      if (m) hits.push({ id: `h|${v.browser}|${v.host}|${v.atMs}`, at: v.atMs, host: v.host, where: v.browser, via: "history", code: m.code, label: m.label });
+    }
+    const seen = new Set(state.siteHits.map((h) => h.id));
+    const fresh = hits.filter((h) => !seen.has(h.id));
+    const alerts: NetAlert[] = fresh
+      .filter((h) => !state.alerts.some((a) => a.app === h.where && a.code === h.code && a.host === h.host && a.at > now - REALERT_MS))
+      .map((h, i) => ({
+        id: `${now}-h${i}-${h.host}`,
+        at: h.at,
+        severity: "medium" as Severity,
+        code: h.code,
+        app: h.where,
+        exePath: null,
+        host: h.host,
+        message: `Watchlist (${h.label}): visited ${h.host} in ${h.where}`,
+        read: false,
+      }));
+    set({
+      historySources: sources,
+      siteHits: fresh.length ? mergeHits(fresh) : state.siteHits,
+      alerts: alerts.length ? [...alerts, ...state.alerts].sort((a, b) => b.at - a.at).slice(0, MAX_ALERTS) : state.alerts,
+    });
+    try {
+      // A little overlap, so a visit written while we read isn't skipped; ids dedupe it.
+      localStorage.setItem(HISTORY_CURSOR_KEY, JSON.stringify(now - 5000));
+    } catch {
+      // Re-reads the window next time.
+    }
+    if (alerts.length) {
+      notify(alerts);
+      save(true);
+    }
+  } catch (e) {
+    set({ historySources: [{ browser: "Browsers", status: "error", detail: errorMessage(e) }] });
+  } finally {
+    historyBusy = false;
+  }
+}
+
 /** Starts background recording once for the life of the window. */
 export function startRecorder() {
   if (started) return;
   started = true;
   poll();
-  window.setInterval(poll, POLL_MS);
+  pollHistory(true);
+  window.setInterval(() => {
+    poll();
+    pollHistory();
+  }, POLL_MS);
   window.addEventListener("pagehide", () => save(true));
 }
 
@@ -233,12 +349,19 @@ export const recorder = {
   setWatchlist: (watchlist: Watchlist) => {
     const flows = new Map(state.flows);
     for (const [key, f] of flows) if (f.liveCount === 0) flows.set(key, withDomainFlags(f, watchlist));
-    set({ watchlist, flows });
+    set({ watchlist, flows, ...(hasRules(watchlist) ? {} : { historySources: [] }) });
     try {
       localStorage.setItem(WATCHLIST_KEY, JSON.stringify(watchlist));
+      // A fresh start looks back a day again, and a new rule re-checks that day too.
+      localStorage.removeItem(HISTORY_CURSOR_KEY);
     } catch {
       // Kept for this session only.
     }
+    if (hasRules(watchlist)) pollHistory(true);
+  },
+  clearSiteHits: () => {
+    set({ siteHits: [] });
+    save(true);
   },
   clearAlerts: () => {
     set({ alerts: [] });

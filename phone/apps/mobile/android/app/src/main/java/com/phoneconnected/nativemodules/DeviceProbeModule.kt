@@ -11,7 +11,11 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
-import java.io.File
+import android.app.ActivityManager
+import android.os.Environment
+import android.os.StatFs
+import android.os.SystemClock
+import com.facebook.react.bridge.Arguments
 
 /**
  * OS patch level, root indicators, developer options, encryption, lock screen,
@@ -36,6 +40,33 @@ class DeviceProbeModule(reactContext: ReactApplicationContext) :
             promise.resolve(findingsArray(findings))
         } catch (e: Exception) {
             promise.reject("DEVICE_PROBE_FAILED", e)
+        }
+    }
+
+    /** Facts for the Device page: model, system, storage, memory, time since restart. */
+    @ReactMethod
+    fun info(promise: Promise) {
+        try {
+            val stat = StatFs(Environment.getDataDirectory().path)
+            val memory = ActivityManager.MemoryInfo().also {
+                (reactApplicationContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(it)
+            }
+            promise.resolve(
+                Arguments.createMap().apply {
+                    putString("manufacturer", Build.MANUFACTURER.replaceFirstChar { it.uppercase() })
+                    putString("model", Build.MODEL)
+                    putString("osName", "Android")
+                    putString("osVersion", "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                    Build.VERSION.SECURITY_PATCH?.let { putString("securityPatch", it) }
+                    putDouble("storageTotal", stat.totalBytes.toDouble())
+                    putDouble("storageFree", stat.availableBytes.toDouble())
+                    putDouble("memoryTotal", memory.totalMem.toDouble())
+                    putDouble("memoryFree", memory.availMem.toDouble())
+                    putDouble("uptimeMs", SystemClock.elapsedRealtime().toDouble())
+                },
+            )
+        } catch (e: Exception) {
+            promise.reject("DEVICE_INFO_FAILED", e)
         }
     }
 
@@ -66,15 +97,9 @@ class DeviceProbeModule(reactContext: ReactApplicationContext) :
     }
 
     private fun rootIndicatorFinding(): com.facebook.react.bridge.WritableMap {
-        val suPaths = listOf(
-            "/system/bin/su", "/system/xbin/su", "/sbin/su",
-            "/system/app/Superuser.apk", "/system/xbin/busybox",
-        )
-        val magiskPaths = listOf("/sbin/.magisk", "/cache/magisk.log", "/data/adb/magisk")
-        val hasSuBinary = suPaths.any { File(it).exists() }
-        val hasMagisk = magiskPaths.any { File(it).exists() }
-        val testKeys = Build.TAGS?.contains("test-keys") == true
-        val rooted = hasSuBinary || hasMagisk || testKeys
+        // Same check as AdminProbe, so the score and the admin timeline agree.
+        val indicators = rootIndicators()
+        val rooted = indicators.isNotEmpty()
 
         return finding(
             id = "device.root_indicators",
@@ -82,7 +107,7 @@ class DeviceProbeModule(reactContext: ReactApplicationContext) :
             severity = if (rooted) Severity.CRITICAL else Severity.INFO,
             passed = !rooted,
             title = "Root indicators",
-            detail = if (rooted) "Found indicators of root access (su binary, Magisk, or test-keys build)" else "No root indicators detected",
+            detail = if (rooted) "Found indicators of root access: ${indicators.joinToString()}" else "No root indicators detected",
             recommendation = if (rooted) "A rooted device significantly weakens the OS security model. Un-root or use a dedicated device for sensitive work." else "",
         )
     }

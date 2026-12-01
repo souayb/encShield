@@ -8,12 +8,14 @@
 //! probe uses tools that ship with macOS and works without administrator
 //! rights; anything that can't be read is reported as unknown, not guessed.
 
+pub mod admin_access;
 pub mod advanced;
 pub mod hw_sensors;
 pub mod network;
 pub mod sensors;
 pub mod provenance;
 pub mod security;
+pub mod site_watch;
 pub mod startup;
 pub mod vms;
 

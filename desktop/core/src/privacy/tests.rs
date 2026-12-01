@@ -479,3 +479,46 @@ fn no_adult_finding_for_ordinary_sites() {
     assert!(report.adult_domains.is_empty());
     assert!(!titles(&report).iter().any(|t| t.contains("dult")));
 }
+
+#[test]
+fn adult_site_reached_only_over_quic_is_flagged() {
+    // Encrypted DNS and HTTP/3: the only clue is the QUIC Initial's ClientHello.
+    use super::quic::tests::{client_hello as quic_hello, crypto, protect};
+    let dcid = [9u8, 8, 7, 6, 5, 4, 3, 2];
+    let initial = protect(1, &dcid, 0, &crypto(0, &quic_hello("www.xvideos.com", 200)));
+    let frames = vec![ethernet(&ipv4(ME, SERVER, 17, &udp(52000, 443, &initial)))];
+    let report = build_report(&analyze(&pcap(&frames)).unwrap(), "macos", Some("en0".into()), 30);
+    assert!(report.tls_names.iter().any(|t| t.name == "www.xvideos.com" && t.category == Some("adult")));
+    assert_eq!(report.adult_domains, vec!["www.xvideos.com".to_string()]);
+    assert_eq!(report.destinations.iter().find(|d| d.address == "151.101.1.69").unwrap().name.as_deref(), Some("www.xvideos.com"));
+}
+
+#[test]
+fn live_learner_reads_names_from_a_growing_capture() {
+    use super::live::NameLearner;
+    use super::quic::tests::{client_hello as quic_hello, crypto, protect};
+    const OTHER: [u8; 4] = [104, 16, 0, 1];
+    let initial = protect(1, &[1, 2, 3, 4, 5, 6, 7, 8], 0, &crypto(0, &quic_hello("cdn.xnxx.com", 64)));
+    let file = pcap(&[
+        ethernet(&ipv4(ISP_DNS, ME, 17, &udp(53, 50000, &dns_response("video.example", SERVER)))),
+        hello_frame(Some("news.example"), false),
+        ethernet(&ipv4(ME, OTHER, 17, &udp(52000, 443, &initial))),
+    ]);
+    // Arrives in uneven chunks, cutting records in half, as tcpdump -U writes it.
+    let mut learner = NameLearner::default();
+    let mut names = Vec::new();
+    for chunk in file.chunks(37) {
+        names.extend(learner.feed(chunk).unwrap());
+    }
+    let pairs: Vec<(String, String)> = names.into_iter().map(|(n, ip)| (n, ip.to_string())).collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("video.example".to_string(), "151.101.1.69".to_string()),
+            ("news.example".to_string(), "151.101.1.69".to_string()),
+            ("cdn.xnxx.com".to_string(), "104.16.0.1".to_string()),
+        ]
+    );
+    assert!(learner.feed(b"").unwrap().is_empty());
+    assert!(NameLearner::default().feed(&[0u8; 30]).is_err(), "not a pcap file");
+}

@@ -1,4 +1,6 @@
+pub mod admin_access;
 pub mod advanced;
+pub mod browser_history;
 pub mod ai_proxy;
 pub mod claude_code;
 pub mod cleaner;

@@ -1,68 +1,88 @@
-import React, { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { runScan, ScanKind } from '../services/ScanOrchestrator';
-import { ScanResult } from '../native/SecurityEngine';
+// Scan: pick what to check. Results open on their own page and are kept in History.
 
-const SCAN_OPTIONS: { kind: ScanKind; label: string }[] = [
-  { kind: 'quick', label: 'Quick Scan' },
-  { kind: 'full_device', label: 'Full Device Scan' },
-  { kind: 'network', label: 'Network Scan' },
-  { kind: 'privacy', label: 'Privacy Scan' },
-  { kind: 'config_review', label: 'Configuration Review' },
+import React from 'react';
+import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
+import { CompositeScreenProps } from '@react-navigation/native';
+import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
+import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { Card, IconBadge, Screen, SectionTitle } from '../components/ui';
+import Icon, { IconName } from '../components/Icon';
+import { runScan, ScanKind, SCAN_KINDS, scans } from '../services/ScanOrchestrator';
+import { ago } from '../lib/format';
+import { RootStackParamList, TabParamList } from '../navigation';
+import { space, type, useTheme } from '../theme';
+
+type Props = CompositeScreenProps<BottomTabScreenProps<TabParamList, 'Scan'>, NativeStackScreenProps<RootStackParamList>>;
+
+const ORDER: { kind: ScanKind; icon: IconName }[] = [
+  { kind: 'quick', icon: 'zap' },
+  { kind: 'config_review', icon: 'settings' },
+  { kind: 'network', icon: 'wifi' },
+  { kind: 'privacy', icon: 'eye' },
 ];
 
-export default function ScanCenterScreen(): React.JSX.Element {
-  const [runningScan, setRunningScan] = useState<ScanKind | null>(null);
-  const [lastResult, setLastResult] = useState<ScanResult | null>(null);
+export default function ScanCenterScreen({ navigation }: Props): React.JSX.Element {
+  const p = useTheme();
+  const running = scans.use((s) => s.running);
+  const history = scans.use((s) => s.history);
 
-  async function handleRunScan(kind: ScanKind) {
-    setRunningScan(kind);
+  async function start(kind: ScanKind) {
     try {
-      const result = await runScan(kind);
-      setLastResult(result);
+      const record = await runScan(kind);
+      navigation.navigate('ScanResult', { id: record.id });
     } catch (err) {
       Alert.alert('Scan failed', err instanceof Error ? err.message : 'Unknown error');
-    } finally {
-      setRunningScan(null);
     }
   }
 
-  return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {SCAN_OPTIONS.map((option) => (
-        <Pressable
-          key={option.kind}
-          style={styles.button}
-          disabled={runningScan !== null}
-          onPress={() => handleRunScan(option.kind)}
-        >
-          <Text style={styles.buttonLabel}>
-            {runningScan === option.kind ? 'Running…' : option.label}
-          </Text>
-        </Pressable>
-      ))}
+  const lastOf = (kind: ScanKind) => history.find((r) => r.kind === kind);
+  const full = lastOf('full_device');
 
-      {lastResult && (
-        <View style={styles.resultCard}>
-          <Text style={styles.resultScore}>{lastResult.overallScore}</Text>
-          <Text style={styles.resultBand}>{lastResult.scoreBand}</Text>
+  return (
+    <Screen>
+      <Card style={[styles.featured, { backgroundColor: p.primary, borderColor: p.primary }]} onPress={running ? undefined : () => start('full_device')}>
+        <View style={styles.featuredHead}>
+          <Icon name="shield" size={28} color={p.onPrimary} />
+          {running === 'full_device' && <ActivityIndicator color={p.onPrimary} />}
         </View>
-      )}
-    </ScrollView>
+        <Text style={[type.title, { color: p.onPrimary, marginTop: space.md }]}>{running === 'full_device' ? 'Scanning…' : SCAN_KINDS.full_device.label}</Text>
+        <Text style={[type.caption, { color: p.onPrimary, opacity: 0.85, marginTop: 4, lineHeight: 18 }]}>{SCAN_KINDS.full_device.description}</Text>
+        <Text style={[type.caption, { color: p.onPrimary, opacity: 0.7, marginTop: space.md }]}>
+          {full ? `Last run ${ago(full.at)} · score ${full.overallScore}` : 'Recommended first'}
+        </Text>
+      </Card>
+
+      <SectionTitle>Focused scans</SectionTitle>
+      <View style={styles.grid}>
+        {ORDER.map(({ kind, icon }) => {
+          const last = lastOf(kind);
+          const busy = running === kind;
+          return (
+            <Card key={kind} style={[styles.tile, running && !busy ? { opacity: 0.5 } : null]} onPress={running ? undefined : () => start(kind)}>
+              <View style={styles.featuredHead}>
+                <IconBadge name={icon} color={p.primary} />
+                {busy && <ActivityIndicator color={p.primary} />}
+              </View>
+              <Text style={[type.headline, { color: p.text, marginTop: space.md }]}>{SCAN_KINDS[kind].label}</Text>
+              <Text style={[type.caption, { color: p.muted, marginTop: 4, lineHeight: 18 }]} numberOfLines={3}>
+                {SCAN_KINDS[kind].description}
+              </Text>
+              <Text style={[type.caption, { color: p.faint, marginTop: space.sm }]}>{last ? ago(last.at) : 'Never run'}</Text>
+            </Card>
+          );
+        })}
+      </View>
+
+      <Text style={[type.caption, { color: p.faint, textAlign: 'center', marginTop: space.md, lineHeight: 18 }]}>
+        Scans run on this phone. Nothing is uploaded.
+      </Text>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  content: { padding: 16 },
-  button: {
-    padding: 16,
-    borderRadius: 10,
-    backgroundColor: '#111',
-    marginBottom: 12,
-  },
-  buttonLabel: { color: '#fff', fontSize: 16, textAlign: 'center' },
-  resultCard: { padding: 24, borderRadius: 12, backgroundColor: '#f2f2f2', alignItems: 'center', marginTop: 16 },
-  resultScore: { fontSize: 40, fontWeight: '700' },
-  resultBand: { marginTop: 8, color: '#666' },
+  featured: { padding: space.xl },
+  featuredHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
+  tile: { width: '47.9%', padding: space.lg, minHeight: 170 },
 });

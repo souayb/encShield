@@ -57,6 +57,9 @@ const READ_ONLY_COMMANDS = new Set([
   "delete_quarantined",
   // Recording packets needs an admin prompt, which only the desktop app can show.
   "run_privacy_capture",
+  // The site-name watcher also needs the admin prompt.
+  "start_site_watch",
+  "stop_site_watch",
   "uninstall_app",
   "reset_sensor_access",
 ]);
@@ -451,7 +454,7 @@ export async function handle(command: string, args: Args): Promise<unknown> {
   // macOS / Linux: no PowerShell, so the probes go to the Rust core the desktop
   // app runs. The AI and FaceLock handlers are plain Node and work everywhere.
   // The process audit is Rust on every platform (Win32 APIs on Windows), not a PowerShell probe.
-  if (command === "audit_processes" || (process.platform !== "win32" && !PORTABLE_COMMANDS.has(command))) return rustCall(command, args);
+  if (command === "audit_processes" || command === "get_admin_access" || command === "get_site_visits" || (process.platform !== "win32" && !PORTABLE_COMMANDS.has(command))) return rustCall(command, args);
   const handler = HANDLERS[command];
   if (!handler) throw new Error(`Unknown command ${command}`);
   const key = `${command}:${JSON.stringify(args)}`;

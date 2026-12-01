@@ -11,6 +11,12 @@ trash = "5"
 dirs = "5"
 plist = "1"
 sha2 = "0.10"
+# QUIC Initial packets are encrypted with keys anyone can derive (RFC 9001); decoding them reads the site name.
+aes = "0.8"
+aes-gcm = "0.10"
+hkdf = "0.12"
+# Browser history is SQLite (read from a copy; see browser_history.rs).
+rusqlite = { version = "0.32", features = ["bundled"] }
 # AI Analyst requests leave from the app, not the web view (see ai_proxy.rs).
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 

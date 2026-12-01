@@ -71,15 +71,18 @@ export interface Watchlist {
 
 export const EMPTY_WATCHLIST: Watchlist = { categories: { adult: false, gambling: false }, words: [] };
 
-/** The watchlist entry a host name matches, or null. */
-export function watchMatch(host: string, list: Watchlist): { code: string; label: string } | null {
+/**
+ * The watchlist entry a host name matches, or null. `listedAdult` is the core's verdict from the
+ * bundled list of about 54,000 adult domains; the keywords below catch the rest.
+ */
+export function watchMatch(host: string, list: Watchlist, listedAdult = false): { code: string; label: string } | null {
   const h = host.toLowerCase().replace(/\.$/, "");
   const labels = h.split(".");
   const parts = labels.flatMap((l) => l.split(/[-_0-9]+/)).filter(Boolean);
   for (const id of Object.keys(WATCH_CATEGORIES) as WatchCategory[]) {
     if (!list.categories[id]) continue;
     const c = WATCH_CATEGORIES[id];
-    if (c.tlds.includes(labels[labels.length - 1]) || c.anywhere.some((w) => h.includes(w)) || parts.some((p) => c.word.includes(p))) {
+    if ((id === "adult" && listedAdult) || c.tlds.includes(labels[labels.length - 1]) || c.anywhere.some((w) => h.includes(w)) || parts.some((p) => c.word.includes(p))) {
       return { code: `watch:${id}`, label: c.label };
     }
   }
@@ -88,7 +91,7 @@ export function watchMatch(host: string, list: Watchlist): { code: string; label
 }
 
 /** Findings for one app's connection, from the DNS names that resolved to it. */
-export function domainFindings(app: string, hostNames: Iterable<string>, list: Watchlist): NetFlag[] {
+export function domainFindings(app: string, hostNames: Iterable<string>, list: Watchlist, adultNames: ReadonlySet<string> = new Set()): NetFlag[] {
   const browser = BROWSERS.has(app.toLowerCase());
   const out = new Map<string, NetFlag>();
   const add = (code: string, severity: Severity, message: string) => out.has(code) || out.set(code, { code, severity, message });
@@ -102,7 +105,7 @@ export function domainFindings(app: string, hostNames: Iterable<string>, list: W
     if ((hit = onList(host, PASTE_AND_DROP))) add("paste-site", browser ? "info" : "medium", `${browser ? "Opened" : "A background program contacted"} the paste/file-drop site ${hit}, a common way to fetch payloads or leak data`);
     if (looksGenerated(host)) add("generated-domain", "medium", `Random-looking domain ${host}, typical of malware that generates its server names`);
     if (ABUSED_TLDS.has(host.split(".").pop() ?? "")) add("abused-tld", "info", `Uses the .${host.split(".").pop()} domain ending, common in abuse reports`);
-    const watch = watchMatch(host, list);
+    const watch = watchMatch(host, list, adultNames.has(raw) || adultNames.has(host));
     if (watch) add(watch.code, "medium", `Watchlist (${watch.label}): ${host}`);
   }
   return [...out.values()];

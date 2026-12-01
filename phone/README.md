@@ -31,12 +31,11 @@ docs/technical-design.md section 3.1 (`DeviceProbe`, `NetworkProbe`, `AppProbe`,
 
 - **Android** (Kotlin, `apps/mobile/android/app/src/main/java/com/phoneconnected/`): real checks against
   `DevicePolicyManager`, `KeyguardManager`, `BiometricManager`, `ConnectivityManager`, `PackageManager`, etc.
-  Type-checked with `kotlinc` directly against `android.jar` + the React Native/AndroidX classpath (this sandbox
-  is aarch64 Linux, and Android's `aapt2`/NDK host tools are x86_64-only, so a full `./gradlew assembleDebug`
-  couldn't be run here — see below).
+  Builds with `./gradlew assembleDebug` / `assembleRelease` and runs on the Android 16 (API 36) emulator.
 - **iOS** (Swift, `apps/mobile/ios/PhoneConnected/NativeModules/`): equivalent checks using `LocalAuthentication`,
-  `NetworkExtension`/`getifaddrs`, `AVFoundation`/`Contacts`/`EventKit`/`CoreLocation`. Written but **unverified** —
-  this sandbox has no Xcode/macOS, so nothing on the iOS side has been compiled. iOS's sandboxing also means
+  `NetworkExtension`/`getifaddrs`, `AVFoundation`/`Contacts`/`EventKit`/`CoreLocation`. Builds with Xcode 27
+  and runs on the iOS simulator (the jailbreak check is skipped there: the simulator sees the Mac's file system).
+  iOS's sandboxing also means
   several Android-side checks (cross-app inventory, device admin, overlay/notification-listener access) have no
   iOS equivalent at all; `AppProbe.swift` documents that explicitly rather than silently omitting them.
 - **`SecurityEngineModule.kt`/`SecurityEngine.swift`** (both platforms): the JS-bridge marshalling logic is real,
@@ -44,6 +43,29 @@ docs/technical-design.md section 3.1 (`DeviceProbe`, `NetworkProbe`, `AppProbe`,
   cross-compiling the Rust crate to Android (cargo-ndk + NDK) and iOS (`aarch64-apple-ios` etc. into an
   XCFramework) and running `cargo run --bin uniffi-bindgen generate --language kotlin|swift` — both need
   toolchains unavailable in this sandbox (NDK's host tools are also x86_64-only on Linux; iOS needs Xcode).
+
+### The app
+
+Four tabs, in the same dark/light palette as the desktop Analyser:
+
+- **Overview**: the security score, scores by area, what to fix first, and the admin access status.
+- **Scan**: a full scan or a focused one (quick, configuration, network, privacy). Results open on their own
+  page and are kept on the phone (**History** shows them with the score trend). Until the UniFFI bindings exist,
+  the native `SecurityEngine` answers `NOT_IMPLEMENTED` and scans are scored by `src/lib/scoring.ts`, a copy of
+  `packages/security-engine/src/scoring.rs` with the same weights and tests; keep the two in step.
+- **Admin Access**: who has administrator-level access to the phone and when that changed.
+  - Android (`AdminProbeModule.kt`): device administrators, device/profile owners, accessibility services and
+    notification listeners (with install and update dates), plus root, developer options, USB and wireless debugging.
+  - iOS (`AdminProbe.swift`): apps can't see other apps' privileges, so it reports jailbreak, injected code, an
+    attached debugger, MDM management, a system proxy, and whether a passcode is set.
+  - Neither OS keeps a history an app can read, so `src/lib/adminWatch.ts` compares snapshots (at launch, on
+    returning to the foreground, every 2 minutes while open). On Android the module also watches the relevant
+    settings and package installs while the app runs, so those changes are timed to the second; anything else is
+    shown as "between" two checks. New changes badge the tab.
+- **Device** and **Network** pages (from Overview): model, system, storage, memory, time since restart, and the
+  live checks for each.
+
+`phoneconnected://overview`, `…/scan`, `…/admin`, `…/history`, `…/device` and `…/network` open a page directly.
 
 ## Local dev
 

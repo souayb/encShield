@@ -16,6 +16,8 @@ import PowerFreq from "./components/PowerFreq";
 import Benchmarks from "./components/Benchmarks";
 import FaceLock from "./components/FaceLock";
 import FlightRecorder from "./components/FlightRecorder";
+import AdminAccess from "./components/AdminAccess";
+import Icon, { IconName, Logo } from "./components/Icon";
 // Loaded on first open: the Anthropic SDK and its schema library are most of its weight.
 const AiAnalyst = lazy(() => import("./components/AiAnalyst"));
 import { useFlightRecorder } from "./lib/flight";
@@ -23,28 +25,31 @@ import { formatClock } from "./lib/format";
 import { DataSource, dataSource, setBrowserDataSource } from "./lib/tauri";
 import { NetAlert, startRecorder, useRecorder } from "./lib/recorder";
 import { sevAlert } from "./lib/ui";
+import { dismissFresh, eventKey, startAdminWatch, unseenCount, useAdminWatch } from "./lib/adminWatch";
+import { AdminEvent } from "./lib/tauri";
 
-type Tab = "monitor" | "security" | "processes" | "network" | "privacy" | "sensors" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai" | "servers" | "alert-configuration";
+type Tab = "monitor" | "security" | "admin" | "processes" | "network" | "privacy" | "sensors" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai" | "servers" | "alert-configuration";
 
-const TABS: { id: Tab; label: string; icon: string; group?: string }[] = [
-  { id: "monitor", label: "System Monitor", icon: "◔" },
-  { id: "security", label: "Security", icon: "⛨" },
-  { id: "processes", label: "Processes", icon: "⌬" },
-  { id: "network", label: "Network", icon: "⇄" },
-  { id: "privacy", label: "Privacy", icon: "◐" },
-  { id: "sensors", label: "Camera & Mic", icon: "◎" },
-  { id: "disk", label: "Disk Analyzer", icon: "▤" },
-  { id: "cleaner", label: "Disk Cleaner", icon: "✧" },
-  { id: "startup", label: "Startup Apps", icon: "⏻" },
-  { id: "apps", label: "Installed Apps", icon: "▦", group: "Advanced" },
-  { id: "drivers", label: "Drivers", icon: "⚙", group: "Advanced" },
-  { id: "power", label: "Power & Freq", icon: "ϟ", group: "Advanced" },
-  { id: "bench", label: "Benchmarks", icon: "◷", group: "Advanced" },
-  { id: "flight", label: "Flight Recorder", icon: "◉", group: "Advanced" },
-  { id: "facelock", label: "FaceLock", icon: "☺", group: "Advanced" },
-  { id: "ai", label: "AI Analyst", icon: "✦", group: "Advanced" },
-  { id: "servers", label: "Server Monitoring", icon: "▥", group: "Infrastructure" },
-  { id: "alert-configuration", label: "Alert Configuration", icon: "⚙" },
+const TABS: { id: Tab; label: string; icon: IconName; group: string }[] = [
+  { id: "monitor", label: "System Monitor", icon: "monitor", group: "Overview" },
+  { id: "security", label: "Security", icon: "shield", group: "Protection" },
+  { id: "admin", label: "Admin Access", icon: "key", group: "Protection" },
+  { id: "processes", label: "Processes", icon: "cpu", group: "Protection" },
+  { id: "network", label: "Network", icon: "network", group: "Protection" },
+  { id: "privacy", label: "Privacy", icon: "eye", group: "Protection" },
+  { id: "sensors", label: "Camera & Mic", icon: "camera", group: "Protection" },
+  { id: "disk", label: "Disk Analyzer", icon: "disk", group: "Maintenance" },
+  { id: "cleaner", label: "Disk Cleaner", icon: "broom", group: "Maintenance" },
+  { id: "startup", label: "Startup Apps", icon: "power", group: "Maintenance" },
+  { id: "apps", label: "Installed Apps", icon: "apps", group: "Advanced" },
+  { id: "drivers", label: "Drivers", icon: "chip", group: "Advanced" },
+  { id: "power", label: "Power & Freq", icon: "zap", group: "Advanced" },
+  { id: "bench", label: "Benchmarks", icon: "gauge", group: "Advanced" },
+  { id: "flight", label: "Flight Recorder", icon: "record", group: "Advanced" },
+  { id: "facelock", label: "FaceLock", icon: "face", group: "Advanced" },
+  { id: "ai", label: "AI Analyst", icon: "sparkle", group: "Advanced" },
+  { id: "servers", label: "Server Monitoring", icon: "server", group: "Infrastructure" },
+  { id: "alert-configuration", label: "Alert Configuration", icon: "bell", group: "Infrastructure" },
 ];
 
 export default function App() {
@@ -60,7 +65,11 @@ export default function App() {
   const unread = alerts.filter((a) => !a.read).length;
   const { recording } = useFlightRecorder();
 
+  const adminUnseen = useAdminWatch(unseenCount);
+  const adminFresh = useAdminWatch((s) => s.fresh);
+
   useEffect(startRecorder, []);
+  useEffect(startAdminWatch, []);
 
   function open(next: Tab) {
     setTab(next);
@@ -80,9 +89,11 @@ export default function App() {
       <div className="drawer-content flex h-screen min-w-0 flex-col">
         <header className="navbar min-h-12 border-b border-base-300 bg-base-100 px-2 lg:hidden">
           <label htmlFor="app-nav" className="btn btn-square btn-ghost btn-sm drawer-button" aria-label="Open the menu">
-            ☰
+            <Icon name="menu" className="size-5" />
           </label>
-          <span className="ml-2 font-semibold">{TABS.find((t) => t.id === tab)?.label}</span>
+          <span className="ml-2 text-xs text-base-content/50">{TABS.find((t) => t.id === tab)?.group}</span>
+          <span className="mx-1.5 text-base-content/30">/</span>
+          <span className="font-semibold">{TABS.find((t) => t.id === tab)?.label}</span>
         </header>
         <main className="flex-1 overflow-y-auto p-4 lg:p-6">
           {TABS.filter((t) => visited.has(t.id)).map((t) => (
@@ -91,6 +102,7 @@ export default function App() {
               {t.id === "servers" && <ServerMonitoring active={tab === "servers"} onAiSettings={() => go("ai")} onAlertConfiguration={() => go("alert-configuration")} />}
               {t.id === "alert-configuration" && <FleetAlertConfiguration active={tab === "alert-configuration"} />}
               {t.id === "security" && <SecurityCenter />}
+              {t.id === "admin" && <AdminAccess active={tab === "admin"} />}
               {t.id === "processes" && <ProcessAudit active={tab === "processes"} />}
               {t.id === "network" && <NetworkMonitor active={tab === "network"} onOpenAi={() => open("ai")} />}
               {t.id === "privacy" && <Privacy active={tab === "privacy"} />}
@@ -121,35 +133,45 @@ export default function App() {
       </div>
       <div className="drawer-side z-40">
         <label htmlFor="app-nav" aria-label="Close the menu" className="drawer-overlay" />
-        <aside className="flex min-h-full w-60 flex-col border-r border-base-300 bg-base-100">
-          <div className="flex items-center gap-2 px-5 pt-5 pb-3 font-semibold">
-            <span className="text-xl text-primary" aria-hidden>
-              ⛨
-            </span>
-            EncShield
+        <aside className="flex min-h-full w-64 flex-col border-r border-base-300 bg-base-100">
+          <div className="flex items-center gap-3 px-5 pt-5 pb-4">
+            <Logo className="size-8" />
+            <div className="leading-tight">
+              <div className="font-semibold tracking-tight">EncShield</div>
+              <div className="text-[11px] text-base-content/50">Security &amp; system toolkit</div>
+            </div>
           </div>
-          <ul className="menu menu-sm w-full grow gap-0.5 px-3">
-            {TABS.map((t, i) => [
-              t.group && t.group !== TABS[i - 1]?.group && (
-                <li key={t.group} className="menu-title mt-3">
-                  {t.group}
-                </li>
-              ),
-              <li key={t.id}>
-                <button className={t.id === tab ? "menu-active bg-primary/15! font-medium text-primary!" : ""} onClick={() => go(t.id)} aria-current={t.id === tab ? "page" : undefined}>
-                  <span className="w-5 text-center" aria-hidden>
-                    {t.icon}
-                  </span>
-                  {t.label}
-                  {t.id === "network" && unread > 0 && (
-                    <span className="badge badge-error badge-sm ml-auto" aria-label={`${unread} new alerts`}>
-                      {unread}
-                    </span>
-                  )}
-                </button>
-              </li>,
-            ])}
-          </ul>
+          <nav aria-label="Pages" className="grow">
+            <ul className="menu menu-sm w-full gap-0.5 px-3 pb-3">
+              {TABS.map((t, i) => [
+                t.group !== TABS[i - 1]?.group && (
+                  <li key={t.group} className={`menu-title text-[11px] font-semibold tracking-wider uppercase text-base-content/40 ${i === 0 ? "mt-0" : "mt-3"}`}>
+                    {t.group}
+                  </li>
+                ),
+                <li key={t.id}>
+                  <button
+                    className={`gap-3 py-2 ${t.id === tab ? "menu-active bg-primary/12! font-medium text-primary!" : "text-base-content/80"}`}
+                    onClick={() => go(t.id)}
+                    aria-current={t.id === tab ? "page" : undefined}
+                  >
+                    <Icon name={t.icon} className={`size-[18px] ${t.id === tab ? "" : "text-base-content/50"}`} />
+                    {t.label}
+                    {t.id === "network" && unread > 0 && (
+                      <span className="badge badge-error badge-sm ml-auto tabular-nums" aria-label={`${unread} new alerts`}>
+                        {unread}
+                      </span>
+                    )}
+                    {t.id === "admin" && adminUnseen > 0 && (
+                      <span className="badge badge-warning badge-sm ml-auto tabular-nums" aria-label={`${adminUnseen} new administrator access events`}>
+                        {adminUnseen}
+                      </span>
+                    )}
+                  </button>
+                </li>,
+              ])}
+            </ul>
+          </nav>
           <div className="flex flex-col gap-2 p-3">
             {recording && tab !== "servers" && (
               <button className="btn btn-error btn-soft btn-sm justify-start" onClick={() => go("flight")} title="Flight Recorder is recording; click to open it">
@@ -162,6 +184,7 @@ export default function App() {
         </aside>
       </div>
       <AlertToasts alerts={alerts} visible={tab !== "servers"} onOpen={() => open("network")} />
+      <AdminToasts events={adminFresh} visible={tab !== "admin"} onOpen={() => open("admin")} />
     </div>
   );
 }
@@ -195,9 +218,9 @@ function ThemeSwitch() {
     <label className="flex cursor-pointer items-center justify-between gap-2 px-1 text-xs text-base-content/60">
       <span>{light ? "Light theme" : "Dark theme"}</span>
       <span className="flex items-center gap-1.5">
-        <span aria-hidden>☾</span>
+        <Icon name="moon" className="size-3.5" />
         <input type="checkbox" className="toggle toggle-xs" checked={light} onChange={(e) => setLight(e.target.checked)} aria-label="Use the light theme" />
-        <span aria-hidden>☀</span>
+        <Icon name="sun" className="size-3.5" />
       </span>
     </label>
   );
@@ -226,16 +249,59 @@ function AlertToasts({ alerts, visible, onOpen }: { alerts: NetAlert[]; visible:
       {shown.map((a) => (
         <button
           key={a.id}
-          className={`${sevAlert(a.severity)} max-w-sm cursor-pointer flex-col items-start gap-0.5 text-left shadow-lg`}
+          className={`${sevAlert(a.severity)} max-w-sm cursor-pointer items-start gap-3 text-left shadow-lg`}
           onClick={() => {
             setDismissed((d) => new Set(d).add(a.id));
             onOpen();
           }}
         >
-          <span>
-            <strong>{a.app}</strong> → {a.host}
+          <Icon name="network" className="mt-0.5 size-4" />
+          {/* One child, so daisyUI's alert grid doesn't split the title and message into columns. */}
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="truncate">
+              <strong>{a.app}</strong> → {a.host}
+            </span>
+            <span className="text-xs opacity-80">{a.message}</span>
           </span>
-          <span className="text-xs opacity-80">{a.message}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const ADMIN_TOAST_MS = 12_000;
+
+/** Pops administrator access that happens while the app is open, on any tab but its own page. */
+function AdminToasts({ events, visible, onOpen }: { events: AdminEvent[]; visible: boolean; onOpen: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  const [arrived] = useState(() => new Map<string, number>());
+  for (const e of events) if (!arrived.has(eventKey(e))) arrived.set(eventKey(e), Date.now());
+  const shown = events.filter((e) => now - (arrived.get(eventKey(e)) ?? 0) < ADMIN_TOAST_MS).slice(0, 2);
+
+  useEffect(() => {
+    if (shown.length === 0) return;
+    const expires = Math.min(...shown.map((e) => (arrived.get(eventKey(e)) ?? 0) + ADMIN_TOAST_MS));
+    const t = window.setTimeout(() => setNow(Date.now()), Math.max(0, expires - Date.now()) + 50);
+    return () => window.clearTimeout(t);
+  });
+
+  if (!visible || shown.length === 0) return null;
+  return (
+    <div className="toast toast-end toast-top z-50" role="status" aria-live="polite">
+      {shown.map((e) => (
+        <button
+          key={eventKey(e)}
+          className={`alert ${e.success && e.severity === "info" ? "alert-info" : "alert-warning"} alert-soft max-w-sm cursor-pointer items-start gap-3 text-left shadow-lg`}
+          onClick={() => {
+            dismissFresh(eventKey(e));
+            onOpen();
+          }}
+        >
+          <Icon name="key" className="mt-0.5 size-4" />
+          <span className="flex flex-col gap-0.5">
+            <strong>Admin access: {e.title}</strong>
+            <span className="text-xs opacity-80">{[e.detail, e.user, e.app].filter(Boolean).join(" · ")}</span>
+          </span>
         </button>
       ))}
     </div>

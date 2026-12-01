@@ -221,6 +221,7 @@ function network(): NetworkSnapshot {
       { protocol: "TCP", address: "127.0.0.1", port: 5173, allInterfaces: false, service: null, pid: 7120, processName: "node.exe", exePath: null },
     ],
     dnsNamesKnown: 312,
+    siteNames: { source: "dnsCache", watcherAvailable: false, watcher: null },
     error: null,
   };
 }
@@ -398,6 +399,22 @@ export async function mockInvoke<T>(command: string, args: Record<string, unknow
       return "FaceLock installed and running." as T;
     case "get_sensor_report":
       return sensorMock() as T;
+    case "get_admin_access":
+      return adminAccessMock(Number(args.hours ?? 24)) as T;
+    case "get_site_visits":
+      return {
+        visits: [
+          { atMs: Date.now() - 42 * 60_000, host: "www.pornhub.com", browser: "Chrome", adult: true },
+          { atMs: Date.now() - 50 * 60_000, host: "news.example.com", browser: "Chrome", adult: false },
+        ],
+        sources: [
+          { browser: "Chrome", status: "ok", detail: null },
+          { browser: "Safari", status: "needsAccess", detail: "macOS protects Safari's history: give EncShield Full Disk Access in System Settings › Privacy & Security to include it." },
+        ],
+      } as T;
+    case "start_site_watch":
+    case "stop_site_watch":
+      return undefined as T;
     case "audit_processes":
       return processAuditMock() as T;
     case "reset_sensor_access":
@@ -605,6 +622,37 @@ function processAuditMock() {
     systemFlags: [],
     error: null,
   };
+}
+
+function adminAccessMock(hours: number) {
+  const now = Date.now();
+  const min = 60_000;
+  const ev = (minutesAgo: number, e: Record<string, unknown>) => ({
+    atMs: now - minutesAgo * min,
+    success: true,
+    severity: "info",
+    user: "alex",
+    targetUser: null,
+    app: null,
+    appPath: null,
+    command: null,
+    remoteAddress: null,
+    raw: null,
+    ...e,
+  });
+  const events = [
+    ev(4, { kind: "prompt", title: "Administrator password entered", detail: "Install software", app: "Installer", appPath: "/System/Library/CoreServices/Installer.app/Contents/MacOS/Installer", raw: "system.install.software" }),
+    ev(38, { kind: "sudo", title: "Command run as root", detail: "/usr/sbin/softwareupdate --install --all", targetUser: "root", command: "/usr/sbin/softwareupdate --install --all", app: "Terminal (ttys003)" }),
+    ev(95, { kind: "no-prompt", severity: "medium", title: "Admin right used without a password prompt", detail: "Run a program with administrator privileges", user: null, app: "CleanMyDisk Helper", appPath: "/Applications/CleanMyDisk.app/Contents/MacOS/CleanMyDisk Helper", raw: "system.privilege.admin" }),
+    ev(180, { kind: "prompt", success: false, severity: "medium", title: "Wrong administrator password", detail: "Change Privacy & Security settings", app: "System Settings", raw: "system.preferences.security" }),
+    ev(181, { kind: "prompt", title: "Administrator password entered", detail: "Change Privacy & Security settings", app: "System Settings", raw: "system.preferences.security" }),
+    ev(60 * 7, { kind: "remote-login", severity: "medium", title: "Remote sign-in (SSH)", detail: "Signed in with publickey", remoteAddress: "192.168.1.24" }),
+    ev(60 * 9, { kind: "remote-login", success: false, severity: "medium", title: "Failed remote sign-in (SSH)", detail: "Wrong password", user: "admin", remoteAddress: "203.0.113.9" }),
+    ev(60 * 20, { kind: "su", severity: "medium", title: "Switched to root", detail: "su on /dev/ttys001", targetUser: "root" }),
+    ev(60 * 30, { kind: "prompt", title: "Administrator password entered", detail: "Install or change a background system service", app: "Docker", appPath: "/Applications/Docker.app/Contents/MacOS/Docker", raw: "com.apple.ServiceManagement.daemons.modify" }),
+    ev(60 * 50, { kind: "prompt", title: "Administrator password entered", detail: "Allow developer tools to inspect other apps", app: "DevToolsSecurity", raw: "config.modify.system.privilege.taskport.debug" }),
+  ].filter((e) => e.atMs >= now - hours * 3_600_000);
+  return { supported: true, platform: "macos", events, historySinceMs: now - Math.min(hours, 72) * 3_600_000, error: null };
 }
 
 function sensorMock() {

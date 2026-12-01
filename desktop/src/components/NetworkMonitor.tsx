@@ -1,10 +1,10 @@
 import { sevBadge } from "../lib/ui";
 import { lazy, Suspense, useMemo, useState } from "react";
-import { confirmAction, ListenerView, Severity, VmTraffic } from "../lib/tauri";
+import { confirmAction, HistorySource, ListenerView, openPrivacyPane, Severity, SiteNames, startSiteWatch, stopSiteWatch, VmTraffic } from "../lib/tauri";
 import { buildGraph, FlowEntry, FlowGraph, maxSeverity } from "../lib/network";
-import { NetAlert, recorder, useRecorder } from "../lib/recorder";
+import { NetAlert, recorder, SiteHit, useRecorder } from "../lib/recorder";
 import { Watchlist, WATCH_CATEGORIES, WatchCategory } from "../lib/domains";
-import { formatBytes, hostOs } from "../lib/format";
+import { errorMessage, formatBytes, hostOs } from "../lib/format";
 import InvestigatePanel from "./InvestigatePanel";
 import SearchField, { SearchEmptyNotice } from "./SearchField";
 import { matchesSearch, searchExcludesEveryEntry } from "../lib/search";
@@ -25,7 +25,7 @@ type Range = (typeof RANGES)[number]["id"];
 
 export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; onOpenAi: () => void }) {
   // Hidden: keep the last picture instead of re-rendering the map on every poll.
-  const { flows, latest, error, paused, alerts, sessionStart, historyStart, watchlist } = useRecorder(undefined, active);
+  const { flows, latest, error, paused, alerts, sessionStart, historyStart, watchlist, siteHits, historySources } = useRecorder(undefined, active);
   const [aiRequest, setAiRequest] = useState<AiRequest | null>(null);
   const aiSource = useMemo(() => ({ flows, latest, alerts, historyStart }), [flows, latest, alerts, historyStart]);
   const exeByApp = useMemo(() => {
@@ -154,7 +154,7 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
           onInvestigate={setInvestigating}
         />
       </Suspense>
-      <WatchlistCard watchlist={watchlist} dnsNamesKnown={latest?.dnsNamesKnown ?? null} />
+      <WatchlistCard watchlist={watchlist} dnsNamesKnown={latest?.dnsNamesKnown ?? null} siteNames={latest?.siteNames ?? null} siteHits={siteHits} historySources={historySources} />
 
       {error && <div className="alert alert-error alert-soft">{error}</div>}
 
@@ -420,7 +420,19 @@ function SuspiciousApps({
 }
 
 /** Alert when any app reaches a site in a chosen category or matching your own words. */
-function WatchlistCard({ watchlist, dnsNamesKnown }: { watchlist: Watchlist; dnsNamesKnown: number | null }) {
+function WatchlistCard({
+  watchlist,
+  dnsNamesKnown,
+  siteNames,
+  siteHits,
+  historySources,
+}: {
+  watchlist: Watchlist;
+  dnsNamesKnown: number | null;
+  siteNames: SiteNames | null;
+  siteHits: SiteHit[];
+  historySources: HistorySource[];
+}) {
   const [word, setWord] = useState("");
   const categories = Object.keys(WATCH_CATEGORIES) as WatchCategory[];
   const rules = categories.filter((c) => watchlist.categories[c]).length + watchlist.words.length;
@@ -439,8 +451,8 @@ function WatchlistCard({ watchlist, dnsNamesKnown }: { watchlist: Watchlist; dns
         <span className="text-base-content/60 text-xs">{rules ? `${rules} rule${rules > 1 ? "s" : ""} on` : "off"}</span>
       </div>
       <p className="text-base-content/60 text-xs">
-        Raises an alert when any app on this PC, browsers included, connects to a site in a category below or whose name contains one of your words.
-        Matching uses the DNS names apps look up, and everything stays on this PC.
+        Raises an alert when any app on this computer, browsers included, reaches a site in a category below or whose name contains one of your
+        words. Adult sites are matched against a list of about 54,000 domains. Matching happens on this computer; nothing is sent anywhere.
       </p>
       <div className="flex flex-wrap items-center gap-3">
         {categories.map((c) => (
@@ -478,13 +490,127 @@ function WatchlistCard({ watchlist, dnsNamesKnown }: { watchlist: Watchlist; dns
           ))}
         </div>
       )}
-      {dnsNamesKnown === 0 && rules > 0 && (
-        <div className="alert alert-info alert-soft">
-          No DNS names can be read on this PC right now (its DNS cache is empty, often because a security client like Netskope resolves names
-          itself), so the watchlist can't match anything yet.
-        </div>
-      )}
+      {rules > 0 && <SiteSources siteNames={siteNames} dnsNamesKnown={dnsNamesKnown} historySources={historySources} />}
+      {rules > 0 && <SiteHitList hits={siteHits} />}
     </section>
+  );
+}
+
+/** Where the watchlist's site names come from, and how to get more of them. */
+function SiteSources({ siteNames, dnsNamesKnown, historySources }: { siteNames: SiteNames | null; dnsNamesKnown: number | null; historySources: HistorySource[] }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const watcher = siteNames?.watcher ?? null;
+  const running = siteNames?.source === "watcher";
+
+  async function toggle() {
+    setBusy(true);
+    setError(null);
+    try {
+      await (running ? stopSiteWatch() : startSiteWatch());
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="grid gap-3 md:grid-cols-2">
+      <div className="rounded-box border border-base-300 p-3 flex flex-col gap-2">
+        <div className="text-sm font-medium">Connections</div>
+        {siteNames?.source === "dnsCache" && (
+          <p className="text-base-content/60 text-xs">
+            {dnsNamesKnown ? `${dnsNamesKnown} site names learned from Windows' DNS cache.` : "Windows' DNS cache is empty right now (a security client like Netskope may resolve names itself), so connections can't be matched."}
+          </p>
+        )}
+        {siteNames?.watcherAvailable && (
+          <>
+            <p className="text-base-content/60 text-xs">
+              {running
+                ? `Learning site names on ${watcher?.interface ?? "the network"}: ${watcher?.namesLearned ?? 0} so far. Covers every app, private windows included, except lookups made over encrypted DNS (iCloud Private Relay, secure DNS in browsers).`
+                : "macOS doesn't let apps read which sites others look up. Turn this on to learn site names from DNS answers and connection handshakes (never page content). It asks for your password and stops when you quit."}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button className={`btn btn-sm ${running ? "" : "btn-primary"}`} onClick={toggle} disabled={busy}>
+                {busy && <span className="loading loading-spinner loading-xs" />}
+                {running ? "Stop" : "Learn site names"}
+              </button>
+              {running && <span className="badge badge-sm badge-soft badge-success">On</span>}
+            </div>
+            {(error || (!running && watcher?.error)) && <div className="text-error text-xs">{error ?? watcher?.error}</div>}
+          </>
+        )}
+        {siteNames && siteNames.source === "none" && !siteNames.watcherAvailable && (
+          <p className="text-base-content/60 text-xs">Site names for connections aren't available on this system.</p>
+        )}
+      </div>
+      <div className="rounded-box border border-base-300 p-3 flex flex-col gap-2">
+        <div className="text-sm font-medium">Browser history</div>
+        <p className="text-base-content/60 text-xs">Checked every minute for sites matching the watchlist (site name and time only). Private and incognito windows aren't recorded by browsers.</p>
+        {historySources.length === 0 ? (
+          <p className="text-base-content/60 text-xs">Looking for browsers…</p>
+        ) : (
+          <ul className="flex flex-col gap-1 text-xs">
+            {historySources.map((s) => (
+              <li key={s.browser} className="flex flex-wrap items-center gap-2">
+                <span className={`badge badge-sm badge-soft ${s.status === "ok" ? "badge-success" : s.status === "needsAccess" ? "badge-warning" : "badge-error"}`}>{s.browser}</span>
+                {s.status === "ok" ? (
+                  <span className="text-base-content/60">read</span>
+                ) : (
+                  <span className="text-base-content/60">{s.detail}</span>
+                )}
+                {s.status === "needsAccess" && (
+                  <button className="btn btn-xs" onClick={() => openPrivacyPane("full-disk-access").catch(() => {})}>
+                    Open Full Disk Access
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SiteHitList({ hits }: { hits: SiteHit[] }) {
+  if (!hits.length) return <p className="text-base-content/60 text-xs">No matches yet.</p>;
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <div className="text-sm font-medium">Recent matches</div>
+        <button className="btn btn-ghost btn-xs" onClick={recorder.clearSiteHits}>
+          Clear
+        </button>
+      </div>
+      <div className="overflow-x-auto max-h-72">
+        <table className="table table-sm">
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Site</th>
+              <th>Rule</th>
+              <th>Where</th>
+            </tr>
+          </thead>
+          <tbody>
+            {hits.slice(0, 100).map((h) => (
+              <tr key={h.id}>
+                <td className="whitespace-nowrap text-base-content/60">{new Date(h.at).toLocaleString()}</td>
+                <td className="font-medium">{h.host}</td>
+                <td>
+                  <span className="badge badge-sm badge-soft badge-error">{h.label}</span>
+                </td>
+                <td className="text-base-content/60">
+                  {h.where} <span className="text-xs">({h.via === "history" ? "history" : "connection"})</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 

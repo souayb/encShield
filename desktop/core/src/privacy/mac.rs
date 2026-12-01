@@ -108,7 +108,7 @@ pub fn parse_default_interface(route_output: &str) -> Option<String> {
     route_output.lines().find_map(|line| line.trim().strip_prefix("interface:")).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
-fn default_interface() -> Option<String> {
+pub(crate) fn default_interface() -> Option<String> {
     let out = Command::new("/sbin/route").args(["-n", "get", "default"]).output().ok()?;
     parse_default_interface(&String::from_utf8_lossy(&out.stdout))
 }

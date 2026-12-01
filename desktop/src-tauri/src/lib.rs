@@ -7,7 +7,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(commands::system_monitor::MonitorState::default())
         .manage(commands::network::NetworkState::default())
+        .manage(commands::network::HistoryState::default())
         .manage(commands::sensors::SensorState::default())
+        .manage(commands::admin_access::AdminAccessState::default())
         .manage(commands::cleaner::ProjectCleanerState::default())
         .invoke_handler(tauri::generate_handler![
             commands::system_monitor::get_system_snapshot,
@@ -18,12 +20,16 @@ pub fn run() {
             commands::disk_analyzer::scan_directory,
             commands::disk_analyzer::reveal_in_file_manager,
             commands::network::get_network_snapshot,
+            commands::network::start_site_watch,
+            commands::network::stop_site_watch,
+            commands::network::get_site_visits,
             commands::privacy::get_privacy_info,
             commands::privacy::run_privacy_capture,
             commands::sensors::get_sensor_report,
             commands::processes::audit_processes,
             commands::sensors::reset_sensor_access,
             commands::sensors::open_privacy_pane,
+            commands::admin_access::get_admin_access,
             commands::cleaner::scan_cleaner_candidates,
             commands::cleaner::clean_items,
             commands::cleaner::scan_project_artifacts,
