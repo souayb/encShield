@@ -752,6 +752,13 @@ export async function pickFile(name: string, extensions: string[]): Promise<stri
   return typeof result === "string" ? result : null;
 }
 
+/** Native picker for any file (or app bundle on macOS); `null` if cancelled or unavailable. */
+export async function pickAnyFile(prompt = "Full path of the program"): Promise<string | null> {
+  if (!isTauri) return window.prompt(prompt) || null;
+  const result = await tauriOpen({ multiple: false });
+  return typeof result === "string" ? result : null;
+}
+
 // FaceLock prints snake_case JSON (desktop/facelock/facelock.py); kept as is.
 export interface FaceLockRules {
   threshold: number;
@@ -963,4 +970,142 @@ export interface AdminAccessReport {
 /** When administrator access was used, by whom and for what, over the last `hours`. */
 export function getAdminAccess(hours: number): Promise<AdminAccessReport> {
   return call("get_admin_access", { hours });
+}
+
+// ---------- Live Detection (remote code execution) ----------
+
+export type LiveStepKind = "trigger" | "exec" | "download" | "recon" | "escalate" | "persist" | "connect";
+
+export interface LiveStep {
+  atMs: number;
+  kind: LiveStepKind;
+  pid: number;
+  process: string;
+  detail: string;
+  flags: NetFlag[];
+}
+
+export interface LiveProcRef {
+  pid: number;
+  name: string;
+  exe: string | null;
+  cmd: string;
+}
+
+export interface LiveIncident {
+  id: string;
+  startedAtMs: number;
+  lastAtMs: number;
+  severity: Severity;
+  title: string;
+  summary: string;
+  origin: LiveProcRef;
+  suspect: LiveProcRef;
+  steps: LiveStep[];
+  /** Found running when the watch started. */
+  preexisting: boolean;
+}
+
+export interface LiveStats {
+  startedAtMs: number;
+  intervalMs: number;
+  ticks: number;
+  processesChecked: number;
+  avgTickUs: number;
+  maxTickUs: number;
+  services: number;
+  lastSocketReadMs: number | null;
+}
+
+export interface LiveReport {
+  supported: boolean;
+  running: boolean;
+  stats: LiveStats;
+  incidents: LiveIncident[];
+  error: string | null;
+}
+
+/** The background watch's state: incidents since the app started, and how fast it checks. */
+export function getLiveReport(): Promise<LiveReport> {
+  return call("get_live_report");
+}
+
+/** Starts a harmless process that looks like a reverse shell, to see detection working. */
+export function runLiveSelfTest(): Promise<number> {
+  return call("run_live_self_test");
+}
+
+export type FwLevel = "info" | "warn" | "risk";
+
+export interface FwFinding {
+  level: FwLevel;
+  message: string;
+}
+
+export interface FwSetting {
+  id: string;
+  label: string;
+  value: string;
+  level: FwLevel | null;
+  hint: string | null;
+  fixable: boolean;
+}
+
+export interface FwRule {
+  id: string;
+  name: string;
+  direction: "in" | "out";
+  action: "allow" | "block";
+  enabled: boolean;
+  program: string | null;
+  protocol: string | null;
+  ports: string | null;
+  remote: string | null;
+  profiles: string | null;
+  origin: "system" | "user" | "encshield";
+  findings: FwFinding[];
+}
+
+export interface FirewallReport {
+  os: string;
+  backend: string;
+  available: boolean;
+  enabled: boolean | null;
+  settings: FwSetting[];
+  rules: FwRule[];
+  rulesLoaded: boolean;
+  readNeedsAdmin: boolean;
+  canEdit: boolean;
+  capabilities: { byProgram: boolean; byPort: boolean; outbound: boolean; remote: boolean; programRequired: boolean };
+  note: string | null;
+  error: string | null;
+}
+
+export interface NewFirewallRule {
+  name: string;
+  direction: "in" | "out";
+  action: "allow" | "block";
+  program?: string | null;
+  protocol?: "tcp" | "udp" | "any" | null;
+  port?: string | null;
+  remote?: string | null;
+}
+
+/** The firewall's settings and rules, each rule checked. `elevated` reads ufw's rules on Linux (password prompt). */
+export function getFirewallReport(elevated = false): Promise<FirewallReport> {
+  return call("get_firewall_report", { elevated });
+}
+
+/** Adds a rule; the OS asks for an administrator password or UAC approval. */
+export function addFirewallRule(rule: NewFirewallRule): Promise<void> {
+  return call("add_firewall_rule", { rule });
+}
+
+export function removeFirewallRule(id: string): Promise<void> {
+  return call("remove_firewall_rule", { id });
+}
+
+/** Turns on a setting the report marked fixable (the firewall, macOS stealth mode). */
+export function fixFirewallSetting(id: string): Promise<void> {
+  return call("fix_firewall_setting", { id });
 }

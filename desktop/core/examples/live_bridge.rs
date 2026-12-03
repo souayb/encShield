@@ -11,7 +11,9 @@
 
 use desktop_core::network::NetworkMonitor;
 use desktop_core::system_monitor::SystemMonitor;
-use desktop_core::{advanced, cleaner, disk_analyzer, fs_utils, privacy, security, startup, threat};
+use desktop_core::{
+    advanced, cleaner, disk_analyzer, fs_utils, privacy, security, startup, threat,
+};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -27,10 +29,17 @@ struct State {
     sensors: Mutex<desktop_core::sensors::SensorMonitor>,
     admin: Mutex<desktop_core::admin_access::AdminAccessMonitor>,
     history: Mutex<desktop_core::browser_history::HistoryReader>,
+    // Started on first use, so a preview that never opens the page doesn't run it.
+    live: OnceLock<desktop_core::live_watch::LiveWatch>,
 }
 
 fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
-    let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+    let text = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
     match command {
         "get_system_snapshot" => {
             let system = state.system.get_or_init(|| Mutex::new(SystemMonitor::new()));
@@ -38,6 +47,16 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
         }
         "get_network_snapshot" => to_json(state.network.lock().unwrap_or_else(|p| p.into_inner()).snapshot()),
         // Read-only: site names and times from browser history (the watchlist asks for it).
+        "get_live_report" => to_json(state.live.get_or_init(desktop_core::live_watch::LiveWatch::start).report()),
+        // Harmless: a shell that sleeps, with a reverse-shell-looking comment.
+        "run_live_self_test" => desktop_core::live_watch::self_test().and_then(to_json),
+        "get_firewall_report" => to_json(desktop_core::firewall::report(args.get("elevated").and_then(Value::as_bool).unwrap_or(false))),
+        "add_firewall_rule" => serde_json::from_value::<desktop_core::firewall::NewRule>(args.get("rule").cloned().unwrap_or(Value::Null))
+            .map_err(|e| e.to_string())
+            .and_then(|rule| desktop_core::firewall::add_rule(&rule))
+            .and_then(to_json),
+        "remove_firewall_rule" => desktop_core::firewall::remove_rule(args.get("id").and_then(Value::as_str).unwrap_or("")).and_then(to_json),
+        "fix_firewall_setting" => desktop_core::firewall::fix_setting(args.get("id").and_then(Value::as_str).unwrap_or("")).and_then(to_json),
         "get_site_visits" => {
             let since = args.get("sinceMs").and_then(Value::as_u64).unwrap_or(0);
             to_json(state.history.lock().unwrap_or_else(|p| p.into_inner()).visits_since(since))
@@ -73,16 +92,28 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
 }
 
 fn main() {
-    let state = Arc::new(State { system: OnceLock::new(), network: Mutex::new(NetworkMonitor::new()), sensors: Mutex::default(), admin: Mutex::default(), history: Mutex::default() });
+    let state = Arc::new(State {
+        system: OnceLock::new(),
+        network: Mutex::new(NetworkMonitor::new()),
+        sensors: Mutex::default(),
+        admin: Mutex::default(),
+        history: Mutex::default(),
+        live: OnceLock::new(),
+    });
     let stdout = Arc::new(Mutex::new(std::io::stdout()));
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
-        let Ok(request) = serde_json::from_str::<Value>(&line) else { continue };
+        let Ok(request) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
         let (state, stdout) = (state.clone(), stdout.clone());
         // One thread per request so a slow scan doesn't stall the 3 s polls.
         std::thread::spawn(move || {
             let id = request.get("id").cloned().unwrap_or(Value::Null);
-            let command = request.get("command").and_then(Value::as_str).unwrap_or_default();
+            let command = request
+                .get("command")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             let args = request.get("args").cloned().unwrap_or(json!({}));
             let reply = match run(&state, command, &args) {
                 Ok(data) => json!({ "id": id, "data": data }),
