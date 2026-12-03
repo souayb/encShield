@@ -4,6 +4,8 @@ pub mod ai;
 pub mod cleaner;
 pub mod disk_analyzer;
 pub mod facelock;
+pub mod firewall;
+pub mod live_watch;
 pub mod network;
 pub mod privacy;
 pub mod processes;
@@ -23,5 +25,7 @@ where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
 {
-    tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())
 }

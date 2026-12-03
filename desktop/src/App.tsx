@@ -26,14 +26,19 @@ import { DataSource, dataSource, setBrowserDataSource } from "./lib/tauri";
 import { NetAlert, startRecorder, useRecorder } from "./lib/recorder";
 import { sevAlert } from "./lib/ui";
 import { dismissFresh, eventKey, startAdminWatch, unseenCount, useAdminWatch } from "./lib/adminWatch";
-import { AdminEvent } from "./lib/tauri";
+import { dismissLiveFresh, startLiveWatch, unseenIncidents, useLiveWatch } from "./lib/liveWatch";
+import LiveDetection from "./components/LiveDetection";
+import Firewall from "./components/Firewall";
+import { AdminEvent, LiveIncident } from "./lib/tauri";
 
-type Tab = "monitor" | "security" | "admin" | "processes" | "network" | "privacy" | "sensors" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai" | "servers" | "alert-configuration";
+type Tab = "monitor" | "security" | "firewall" | "admin" | "live" | "processes" | "network" | "privacy" | "sensors" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai" | "servers" | "alert-configuration";
 
 const TABS: { id: Tab; label: string; icon: IconName; group: string }[] = [
   { id: "monitor", label: "System Monitor", icon: "monitor", group: "Overview" },
   { id: "security", label: "Security", icon: "shield", group: "Protection" },
+  { id: "firewall", label: "Firewall Rules", icon: "wall", group: "Protection" },
   { id: "admin", label: "Admin Access", icon: "key", group: "Protection" },
+  { id: "live", label: "Live Detection", icon: "zap", group: "Protection" },
   { id: "processes", label: "Processes", icon: "cpu", group: "Protection" },
   { id: "network", label: "Network", icon: "network", group: "Protection" },
   { id: "privacy", label: "Privacy", icon: "eye", group: "Protection" },
@@ -70,6 +75,9 @@ export default function App() {
 
   useEffect(startRecorder, []);
   useEffect(startAdminWatch, []);
+  useEffect(startLiveWatch, []);
+  const liveUnseen = useLiveWatch(unseenIncidents);
+  const liveFresh = useLiveWatch((s) => s.fresh);
 
   function open(next: Tab) {
     setTab(next);
@@ -102,7 +110,9 @@ export default function App() {
               {t.id === "servers" && <ServerMonitoring active={tab === "servers"} onAiSettings={() => go("ai")} onAlertConfiguration={() => go("alert-configuration")} />}
               {t.id === "alert-configuration" && <FleetAlertConfiguration active={tab === "alert-configuration"} />}
               {t.id === "security" && <SecurityCenter />}
+              {t.id === "firewall" && <Firewall />}
               {t.id === "admin" && <AdminAccess active={tab === "admin"} />}
+              {t.id === "live" && <LiveDetection active={tab === "live"} />}
               {t.id === "processes" && <ProcessAudit active={tab === "processes"} />}
               {t.id === "network" && <NetworkMonitor active={tab === "network"} onOpenAi={() => open("ai")} />}
               {t.id === "privacy" && <Privacy active={tab === "privacy"} />}
@@ -162,6 +172,11 @@ export default function App() {
                         {unread}
                       </span>
                     )}
+                    {t.id === "live" && liveUnseen > 0 && (
+                      <span className="badge badge-error badge-sm ml-auto tabular-nums" aria-label={`${liveUnseen} new possible intrusions`}>
+                        {liveUnseen}
+                      </span>
+                    )}
                     {t.id === "admin" && adminUnseen > 0 && (
                       <span className="badge badge-warning badge-sm ml-auto tabular-nums" aria-label={`${adminUnseen} new administrator access events`}>
                         {adminUnseen}
@@ -185,6 +200,7 @@ export default function App() {
       </div>
       <AlertToasts alerts={alerts} visible={tab !== "servers"} onOpen={() => open("network")} />
       <AdminToasts events={adminFresh} visible={tab !== "admin"} onOpen={() => open("admin")} />
+      <LiveToasts incidents={liveFresh} visible={tab !== "live"} onOpen={() => open("live")} />
     </div>
   );
 }
@@ -301,6 +317,45 @@ function AdminToasts({ events, visible, onOpen }: { events: AdminEvent[]; visibl
           <span className="flex flex-col gap-0.5">
             <strong>Admin access: {e.title}</strong>
             <span className="text-xs opacity-80">{[e.detail, e.user, e.app].filter(Boolean).join(" · ")}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const LIVE_TOAST_MS = 15_000;
+
+/** A possible intrusion, on whatever tab is open; stays a little longer than the others. */
+function LiveToasts({ incidents, visible, onOpen }: { incidents: LiveIncident[]; visible: boolean; onOpen: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  const [arrived] = useState(() => new Map<string, number>());
+  for (const i of incidents) if (!arrived.has(i.id + i.severity)) arrived.set(i.id + i.severity, Date.now());
+  const shown = incidents.filter((i) => now - (arrived.get(i.id + i.severity) ?? 0) < LIVE_TOAST_MS).slice(0, 2);
+
+  useEffect(() => {
+    if (shown.length === 0) return;
+    const expires = Math.min(...shown.map((i) => (arrived.get(i.id + i.severity) ?? 0) + LIVE_TOAST_MS));
+    const t = window.setTimeout(() => setNow(Date.now()), Math.max(0, expires - Date.now()) + 50);
+    return () => window.clearTimeout(t);
+  });
+
+  if (!visible || shown.length === 0) return null;
+  return (
+    <div className="toast toast-end toast-bottom z-50" role="alert" aria-live="assertive">
+      {shown.map((i) => (
+        <button
+          key={i.id}
+          className={`alert ${i.severity === "high" ? "alert-error" : "alert-warning"} alert-soft max-w-sm cursor-pointer items-start gap-3 text-left shadow-lg`}
+          onClick={() => {
+            dismissLiveFresh(i.id);
+            onOpen();
+          }}
+        >
+          <Icon name="zap" className="mt-0.5 size-4" />
+          <span className="flex flex-col gap-0.5">
+            <strong>Possible intrusion: {i.title}</strong>
+            <span className="text-xs opacity-80">{i.summary}</span>
           </span>
         </button>
       ))}
