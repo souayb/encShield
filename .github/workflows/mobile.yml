@@ -1,7 +1,7 @@
 name: Mobile
 
 # Builds the Phone Connected app for Android (APK) and iOS (unsigned IPA) on every
-# change under phone/. Pushing a tag like v0.2.0 also attaches them to the GitHub Release.
+# change under phone/. Pushing a tag like v0.2.0 stages them on a draft GitHub Release.
 #
 # Runners (see desktop/README.md, "Self-hosted CI runners"):
 # - Jobs run on GitHub's runners, or on a self-hosted one for a job the CI_RUNNERS variable names.

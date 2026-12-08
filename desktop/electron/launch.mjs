@@ -53,9 +53,14 @@ export async function electronRuntime(platform = process.platform, arch = proces
 
   const staging = join(cache, `runtime-${process.pid}`);
   await mkdir(staging);
-  const archive = join(cache, asset);
-  if (process.platform === "win32") execFileSync("tar.exe", ["-xf", archive, "-C", staging], { stdio: "inherit" });
-  else execFileSync("unzip", ["-q", archive, "-d", staging], { stdio: "inherit" });
+  // Use Windows' ZIP-capable bsdtar even when Git's GNU tar is first on PATH.
+  const archive = `../${asset}`;
+  const extractOptions = { cwd: staging, stdio: "inherit" };
+  if (process.platform === "win32") {
+    const tar = join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+    execFileSync(tar, ["-xf", archive], extractOptions);
+  }
+  else execFileSync("unzip", ["-q", archive], extractOptions);
   await access(join(staging, runtimeName));
   await rename(staging, join(cache, "runtime"));
   await writeFile(verified, `${expected}  ${asset}\n`);

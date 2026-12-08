@@ -35,7 +35,8 @@ Every push builds installable apps in GitHub Actions (download them from the run
 | `.github/workflows/desktop.yml` | Windows Electron `-setup.exe`, macOS universal `.dmg`, Linux `.AppImage`/`.deb`/`.rpm` |
 | `.github/workflows/mobile.yml` | Android `.apk`, iOS `.ipa` (unsigned) |
 
-Push a tag such as `v0.2.0` to publish all of them on a GitHub Release.
+Push a tag such as `v0.2.0` to stage the installers on a draft GitHub Release. Publish the draft after
+the Desktop and Mobile tag workflows pass and the expected installers appear on the release.
 
 Each has its own README with setup instructions:
 

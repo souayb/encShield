@@ -171,16 +171,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # Tagged builds go straight onto the Release (not counted against the artifact quota).
-      - name: Attach to GitHub Release (tags)
+      - name: Stage installers on the draft GitHub Release (tags)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: dist-installers/*
-          # v1.2.3-beta.1 and similar are pre-releases, not the latest release.
+          draft: true
           prerelease: ${{ contains(github.ref_name, '-') }}
-          make_latest: ${{ !contains(github.ref_name, '-') }}
-          append_body: true
-          body: |
-            EncShield (${{ inputs.platform }}). The macOS build isn't notarized: right-click the app and choose Open the
-            first time. The Windows installer includes the Electron runtime.
+          fail_on_unmatched_files: true
