@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { errorMessage, formatBytes } from "../lib/format";
 import {
-  cleanProjectArtifacts, confirmAction, isTauri, pickFolder, scanProjectArtifacts,
+  cleanProjectArtifacts, confirmAction, isDesktop, pickFolder, scanProjectArtifacts,
   type CleanResult, type ProjectArtifact, type ProjectScan,
 } from "../lib/tauri";
 
@@ -108,9 +108,9 @@ export default function ProjectCleaner() {
         <h2>Project artifacts</h2>
         <p className="text-base-content/70">Find generated build folders and dependencies in the projects under a folder you choose.</p>
       </div>
-      <button className="btn btn-primary btn-sm" disabled={!isTauri || !!pending} onClick={() => void findArtifacts(true)}>Choose folder</button>
+      <button className="btn btn-primary btn-sm" disabled={!isDesktop || !!pending} onClick={() => void findArtifacts(true)}>Choose folder</button>
     </header>
-    {!isTauri && <p className="text-base-content/70">Project cleanup is available in the desktop app.</p>}
+    {!isDesktop && <p className="text-base-content/70">Project cleanup is available in the desktop app.</p>}
     {folder && <div className="flex flex-wrap items-center gap-2">
       <span className="font-mono wrap-anywhere" title={scan?.root ?? folder}>{scan?.root ?? folder}</span>
       <button className="btn btn-sm" disabled={!!pending} onClick={() => void findArtifacts(false)}>Rescan</button>

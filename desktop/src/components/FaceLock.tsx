@@ -11,13 +11,14 @@ import LineChart from "./LineChart";
 const POLL_MS = 20_000;
 const FOLDER_KEY = "facelock.folder";
 /** The facelock.py VERSION this page was written for; an older install lacks commands the page uses. */
-const NEEDS_VERSION = 4;
+const NEEDS_VERSION = 5;
 
 const STATE: Record<FaceLockStatus["state"], { label: string; badge: string }> = {
   watching: { label: "Watching", badge: "badge-success" },
   paused: { label: "Paused", badge: "badge-warning" },
-  trusted: { label: "Not locking (you signed in twice)", badge: "badge-warning" },
+  trusted: { label: "Face checks paused", badge: "badge-warning" },
   locked: { label: `${DEVICE} locked`, badge: "badge-info" },
+  inactive: { label: "Waiting for an active session", badge: "badge-info" },
   stopped: { label: "Not running", badge: "badge-error" },
 };
 
@@ -174,11 +175,17 @@ export default function FaceLock({ active }: { active: boolean }) {
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1>FaceLock</h1>
-        <p className="text-base-content/60">Locks this {DEVICE} when the webcam sees a face that isn't an allowed person. Faces, photos and models never leave this {DEVICE}.</p>
+        <p className="text-base-content/60">Locks this {DEVICE} after an unknown face or camera loss, according to your rules. Faces, photos and models stay on this {DEVICE}.</p>
       </div>
       {status && (
         <div className="flex flex-wrap items-center gap-2">
           <span className={`badge badge-sm badge-soft ${STATE[status.state].badge}`}>{STATE[status.state].label}</span>
+          {status.state === "trusted" && status.state_until != null && (
+            <span className="text-sm text-base-content/65">
+              Resumes at {new Date(status.state_until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+              {status.detection_rules?.lock_on_camera_loss && " · Camera protection active"}
+            </span>
+          )}
           {status.running && (
             <button className="btn btn-sm" onClick={() => act(status.paused ? "Resuming…" : "Pausing…", [status.paused ? "resume" : "pause"])} disabled={!!busy}>
               {status.paused ? "Resume" : "Pause"}
@@ -239,7 +246,8 @@ export default function FaceLock({ active }: { active: boolean }) {
   const nobody = status.people.length === 0;
 
   const names = status.people.map((p) => p.name);
-  const toReview = events.filter((e) => !e.label);
+  const toReview = events.filter((e) => e.kind !== "camera" && !e.label);
+  const cameraLocks = events.filter((e) => e.kind === "camera").slice(0, 5);
   const reviewed = events.filter((e) => e.label).slice(0, 10);
   const activeQuality = quality.find((q) => q.id === status.model);
 
@@ -312,7 +320,7 @@ export default function FaceLock({ active }: { active: boolean }) {
           )}
         </section>
       )}
-      {status.detection_rules && (
+      {status.version >= NEEDS_VERSION && status.detection_rules && (
         <FaceLockRulesEditor
           key={`${folder}:${status.model}`}
           current={status.detection_rules}
@@ -370,6 +378,16 @@ export default function FaceLock({ active }: { active: boolean }) {
             {status.keep_lock_photos ? `Photos are deleted after ${status.photo_days} days, or as soon as you answer.` : "Photos are off: you review from the time and score only."}
           </span>
         </div>
+        {cameraLocks.length > 0 && (
+          <div className="text-sm">
+            <h3 className="font-medium">Recent camera-loss locks</h3>
+            <ul className="list-disc pl-5 text-base-content/65">
+              {cameraLocks.map((event) => (
+                <li key={event.id}>{new Date(event.time * 1000).toLocaleString()} · Camera stopped sending usable video</li>
+              ))}
+            </ul>
+          </div>
+        )}
         {toReview.length === 0 ? (
           <div className="alert alert-info alert-soft">Nothing to review.</div>
         ) : (

@@ -105,6 +105,21 @@ export interface StartupReport {
 /** True inside the Tauri webview; false when the frontend runs in a plain browser (`npm run dev`). */
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+interface ElectronBridge {
+  invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
+  confirm(message: string, title: string): Promise<boolean>;
+  pickFolder(): Promise<string | null>;
+  pickFile(name: string, extensions: string[]): Promise<string | null>;
+  openExternal(url: string): Promise<void>;
+}
+
+declare global {
+  interface Window { encShieldDesktop?: ElectronBridge }
+}
+
+export const electronDesktop = typeof window !== "undefined" ? window.encShieldDesktop : undefined;
+export const isDesktop = isTauri || !!electronDesktop;
+
 /**
  * Where data comes from: the Rust backend in the app, or in a plain browser
  * (`npm run dev`) either the dev server's live bridge (real, read-only data
@@ -142,12 +157,13 @@ function checkLiveBridge(): Promise<boolean> {
 }
 
 export async function dataSource(): Promise<DataSource> {
-  if (isTauri) return "app";
+  if (isDesktop) return "app";
   if (preferredBrowserSource() === "mock") return "mock";
   return await checkLiveBridge() ? "live" : import.meta.env.DEV ? "mock" : "unavailable";
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  if (electronDesktop) return electronDesktop.invoke<T>(command, args);
   if (isTauri) return invoke<T>(command, args);
   const source = await dataSource();
   if (source === "unavailable") throw new Error("Open EncShield through the local app preview to read this computer’s data.");
@@ -208,11 +224,11 @@ export interface ProjectScan {
 }
 
 export function scanProjectArtifacts(root: string): Promise<ProjectScan> {
-  return invoke("scan_project_artifacts", { root });
+  return call("scan_project_artifacts", { root });
 }
 
 export function cleanProjectArtifacts(scanId: number, ids: number[]): Promise<CleanResult[]> {
-  return invoke("clean_project_artifacts", { scanId, ids });
+  return call("clean_project_artifacts", { scanId, ids });
 }
 
 export function runSecurityChecks(): Promise<SecurityReport> {
@@ -229,12 +245,14 @@ export function setStartupEntryEnabled(id: string, enabled: boolean): Promise<vo
 
 /** Native confirmation dialog in the app; falls back to `window.confirm` in a browser. */
 export async function confirmAction(message: string, title = "EncShield"): Promise<boolean> {
+  if (electronDesktop) return electronDesktop.confirm(message, title);
   if (isTauri) return tauriConfirm(message, { title, kind: "warning" });
   return window.confirm(message);
 }
 
 /** Native folder picker; `null` if cancelled or unavailable. */
 export async function pickFolder(): Promise<string | null> {
+  if (electronDesktop) return electronDesktop.pickFolder();
   if (!isTauri) return window.prompt("Folder to scan") || null;
   const result = await tauriOpen({ directory: true, multiple: false });
   return typeof result === "string" ? result : null;
@@ -276,6 +294,7 @@ export interface ConnectionView {
 
 export interface ListenerView {
   protocol: string;
+  state: string;
   address: string;
   port: number;
   allInterfaces: boolean;
@@ -555,6 +574,7 @@ export function deleteQuarantined(id: string): Promise<void> {
 
 /** Opens a URL in the user's default browser. */
 export async function openExternal(url: string): Promise<void> {
+  if (electronDesktop) return electronDesktop.openExternal(url);
   if (!isTauri) {
     window.open(url, "_blank", "noopener");
     return;
@@ -747,6 +767,7 @@ export function aiCodex(request: CodexRequest): Promise<ClaudeCodeResult> {
 
 /** Native file picker; `null` if cancelled. In a browser, asks for the path. */
 export async function pickFile(name: string, extensions: string[]): Promise<string | null> {
+  if (electronDesktop) return electronDesktop.pickFile(name, extensions);
   if (!isTauri) return window.prompt(`Full path of the ${name} file`) || null;
   const result = await tauriOpen({ multiple: false, filters: [{ name, extensions }] });
   return typeof result === "string" ? result : null;
@@ -754,6 +775,7 @@ export async function pickFile(name: string, extensions: string[]): Promise<stri
 
 /** Native picker for any file (or app bundle on macOS); `null` if cancelled or unavailable. */
 export async function pickAnyFile(prompt = "Full path of the program"): Promise<string | null> {
+  if (electronDesktop) return electronDesktop.pickFile("Program", []);
   if (!isTauri) return window.prompt(prompt) || null;
   const result = await tauriOpen({ multiple: false });
   return typeof result === "string" ? result : null;
@@ -768,13 +790,20 @@ export interface FaceLockRules {
   unclear_strikes_to_lock: number;
   lock_on_clear_face: boolean;
   lock_on_unverified_face: boolean;
+  lock_on_camera_loss: boolean;
+  camera_loss_sec: number;
+  trust_enabled: boolean;
+  trust_after_signins: number;
+  trust_window_min: number;
+  trust_minutes: number;
 }
 
 export interface FaceLockStatus {
   version: number;
   home: string;
   running: boolean;
-  state: "watching" | "paused" | "locked" | "trusted" | "stopped";
+  state: "watching" | "paused" | "locked" | "trusted" | "inactive" | "stopped";
+  state_until?: number | null;
   paused: boolean;
   model: string;
   threshold: number;
@@ -795,8 +824,7 @@ export interface FaceLockEvent {
   id: string;
   /** Unix seconds. */
   time: number;
-  /** clear: a face scored below the threshold; unclear: a face that couldn't be checked. */
-  kind: "clear" | "unclear";
+  kind: "clear" | "unclear" | "camera";
   score: number | null;
   model: string;
   /** Seconds until someone signed back in; null if nobody has yet. */

@@ -6,13 +6,14 @@
 //!   in:  {"id": 1, "command": "run_security_checks", "args": {}}
 //!   out: {"id": 1, "data": {...}}   or   {"id": 1, "error": "..."}
 //!
-//! No network port is opened. Read-only like the PowerShell bridge: commands
-//! that change the machine are refused here too, not only in `live/`.
+//! No network port is opened. Electron opens a separate private pipe and
+//! enables additional desktop commands with `--desktop`.
 
 use desktop_core::network::NetworkMonitor;
 use desktop_core::system_monitor::SystemMonitor;
 use desktop_core::{
-    advanced, cleaner, disk_analyzer, fs_utils, privacy, security, startup, threat,
+    advanced, cleaner, disk_analyzer, fs_utils, privacy, project_cleaner, security, sensors, startup,
+    threat,
 };
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -31,6 +32,8 @@ struct State {
     history: Mutex<desktop_core::browser_history::HistoryReader>,
     // Started on first use, so a preview that never opens the page doesn't run it.
     live: OnceLock<desktop_core::live_watch::LiveWatch>,
+    project: Mutex<Option<project_cleaner::ProjectScanPlan>>,
+    desktop: bool,
 }
 
 fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
@@ -87,7 +90,64 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
         "get_power_info" => advanced::get_power_info(),
         // Opens Finder; changes nothing on the machine.
         "reveal_in_file_manager" => fs_utils::reveal_in_file_manager(std::path::Path::new(&text("path"))).map(|_| Value::Null),
+        _ if state.desktop => run_desktop(state, command, args),
         other => Err(format!("{other} isn't available in the browser preview, which is read-only. Use the desktop app.")),
+    }
+}
+
+fn required<T: serde::de::DeserializeOwned>(args: &Value, key: &str) -> Result<T, String> {
+    let value = args.get(key).ok_or_else(|| format!("Missing {key}"))?;
+    serde_json::from_value(value.clone()).map_err(|_| format!("Invalid {key}"))
+}
+
+fn run_desktop(state: &State, command: &str, args: &Value) -> Result<Value, String> {
+    let text = |key| required::<String>(args, key);
+    match command {
+        "kill_process" => {
+            let pid = required(args, "pid")?;
+            let system = state.system.get_or_init(|| Mutex::new(SystemMonitor::new()));
+            system.lock().unwrap_or_else(|p| p.into_inner()).kill_process(pid).and_then(to_json)
+        }
+        "clean_items" => to_json(cleaner::clean_items(required(args, "request")?)),
+        "scan_project_artifacts" => {
+            let root = text("root")?;
+            let mut slot = state.project.lock().map_err(|_| "Could not access the project cleaner.")?;
+            *slot = None;
+            let plan = project_cleaner::scan(std::path::Path::new(&root))?;
+            let report = to_json(&plan.report)?;
+            *slot = Some(plan);
+            Ok(report)
+        }
+        "clean_project_artifacts" => {
+            let scan_id = required(args, "scanId")?;
+            let ids: Vec<usize> = required(args, "ids")?;
+            state.project.lock().map_err(|_| "Could not access the project cleaner.")?
+                .as_mut().ok_or("Scan a project folder before cleaning.")?.clean(scan_id, &ids).and_then(to_json)
+        }
+        "set_startup_entry_enabled" => startup::set_startup_entry_enabled(&text("id")?, required(args, "enabled")?).and_then(to_json),
+        "stop_program" => threat::stop_program(&text("path")?).and_then(to_json),
+        "defender_scan" => threat::defender_scan(&text("path")?).and_then(to_json),
+        "block_program_network" => threat::block_network(&text("path")?).and_then(to_json),
+        "disable_program_task" => threat::disable_scheduled_task(&text("path")?, &text("taskPath")?, &text("taskName")?).and_then(to_json),
+        "quarantine_program" => threat::quarantine(&text("path")?).and_then(to_json),
+        "restore_quarantined" => threat::restore_quarantined(&text("id")?).and_then(to_json),
+        "delete_quarantined" => threat::delete_quarantined(&text("id")?).and_then(to_json),
+        "run_privacy_capture" => to_json(privacy::run_capture(required(args, "seconds")?)),
+        "uninstall_app" => advanced::uninstall_app(&text("id")?).and_then(to_json),
+        "reset_sensor_access" => sensors::reset_access(&text("kind")?, &text("bundleId")?).and_then(to_json),
+        "start_site_watch" => {
+            let dns = state.network.lock().unwrap_or_else(|p| p.into_inner()).dns_handle();
+            let watch = desktop_core::macos::site_watch::SiteWatch::start(move |names| {
+                desktop_core::network::learn_names(&dns, names)
+            })?;
+            state.network.lock().unwrap_or_else(|p| p.into_inner()).install_site_watch(watch);
+            Ok(Value::Null)
+        }
+        "stop_site_watch" => {
+            state.network.lock().unwrap_or_else(|p| p.into_inner()).stop_site_watch();
+            Ok(Value::Null)
+        }
+        _ => Err("Unknown desktop command".into()),
     }
 }
 
@@ -99,6 +159,8 @@ fn main() {
         admin: Mutex::default(),
         history: Mutex::default(),
         live: OnceLock::new(),
+        project: Mutex::default(),
+        desktop: std::env::args().skip(1).any(|arg| arg == "--desktop"),
     });
     let stdout = Arc::new(Mutex::new(std::io::stdout()));
     for line in std::io::stdin().lock().lines() {

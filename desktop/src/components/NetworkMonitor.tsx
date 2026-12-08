@@ -1,7 +1,7 @@
 import { sevBadge } from "../lib/ui";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { confirmAction, HistorySource, ListenerView, openPrivacyPane, Severity, SiteNames, startSiteWatch, stopSiteWatch, VmTraffic } from "../lib/tauri";
-import { buildGraph, FlowEntry, FlowGraph, maxSeverity } from "../lib/network";
+import { buildGraph, FlowEntry, FlowGraph, maxSeverity, socketStateLabel } from "../lib/network";
 import { NetAlert, recorder, SiteHit, useRecorder } from "../lib/recorder";
 import { Watchlist, WATCH_CATEGORIES, WatchCategory } from "../lib/domains";
 import { errorMessage, formatBytes, hostOs } from "../lib/format";
@@ -57,7 +57,10 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
   const visible = useMemo(
     () =>
       scoped.filter((f) =>
-        matchesSearch(search, f.app, f.hostLabel, ...f.hostNames, ...f.addresses, f.remotePort, f.signature?.signer),
+        matchesSearch(
+          search, f.app, f.hostLabel, ...f.hostNames, ...f.addresses, f.remotePort, f.signature?.signer,
+          ...(f.socketStatuses ?? []).flatMap(({ protocol, state }) => [protocol, state]),
+        ),
       ),
     [scoped, search],
   );
@@ -177,7 +180,7 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
         <div className="stat">
           <span className="stat-title">Open ports</span>
           <span className="stat-value text-2xl">{latest?.listeners.filter((l) => l.allInterfaces).length ?? "–"}</span>
-          <span className="stat-desc">listening on all interfaces</span>
+          <span className="stat-desc">bound to all interfaces</span>
         </div>
       </div>
 
@@ -185,7 +188,7 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>App → server map</h2>
           <div className="flex flex-wrap items-center gap-3">
-            <SearchField placeholder="Filter app, host, IP, port" value={search} onChange={setSearch} />
+            <SearchField placeholder="Filter app, host, IP, port, protocol or state" value={search} onChange={setSearch} />
             <label className="label cursor-pointer gap-2 text-sm text-base-content">
               <input className="checkbox checkbox-sm" type="checkbox" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} /> Flagged only
             </label>
@@ -240,6 +243,8 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
               <th>App</th>
               <th>Server</th>
               <th>Port</th>
+              <th>Protocol</th>
+              <th>State</th>
               <th>Publisher</th>
               <th>Seen</th>
               <th>Findings</th>
@@ -250,7 +255,7 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
             {tableRows.slice(0, 300).map((f) => (
               <tr key={f.key}>
                 <td className="whitespace-nowrap" title={f.exePath ?? undefined}>
-                  <span className={`status mr-2 ${f.liveCount > 0 ? "status-success" : "status-neutral"}`} title={f.liveCount > 0 ? `${f.liveCount} open now` : "closed"} />
+                  <span className={`status mr-2 ${f.liveCount > 0 ? "status-success" : "status-neutral"}`} title={f.liveCount > 0 ? `${f.liveCount} open now` : "Not in the latest sample"} />
                   {f.app}
                 </td>
                 <td className="truncate max-w-xs" title={[...f.hostNames, ...f.addresses].join("\n")}>
@@ -261,6 +266,7 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
                   {f.remotePort}
                   {f.service && <span className="text-base-content/60 text-xs"> {f.service}</span>}
                 </td>
+                <ConnectionSocketCells flow={f} />
                 <td className="whitespace-nowrap">
                   {f.signature ? (
                     f.signature.status === "Valid" ? (
@@ -304,6 +310,22 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
       {latest && latest.listeners.length > 0 && <Listeners listeners={latest.listeners} />}
       {investigating && <InvestigatePanel path={investigating} onClose={() => setInvestigating(null)} />}
     </div>
+  );
+}
+
+function ConnectionSocketCells({ flow }: { flow: FlowEntry }) {
+  const statuses = flow.socketStatuses ?? [];
+  const protocols = [...new Set(statuses.map(({ protocol }) => protocol))];
+  const states = [...new Set(statuses.flatMap(({ state }) => state ? [state] : []))];
+  const detail = statuses.map(({ protocol, state }) => `${protocol}: ${state ?? "Unknown"}`).join("\n");
+  return (
+    <>
+      <td className="whitespace-nowrap">{protocols.join(", ") || "—"}</td>
+      <td className="whitespace-nowrap" title={detail || "No socket state recorded"}>
+        {states.join(", ") || "—"}
+        {flow.liveCount === 0 && states.length > 0 && <span className="ml-1 text-xs text-base-content/60">last observed</span>}
+      </td>
+    </>
   );
 }
 
@@ -805,9 +827,9 @@ function Listeners({ listeners }: { listeners: ListenerView[] }) {
   return (
     <details className="collapse collapse-arrow card-border bg-base-100">
       <summary className="collapse-title flex flex-wrap items-baseline gap-2">
-        <h2>Listening ports</h2>
+        <h2>Local ports</h2>
         <span className="text-base-content/60 text-xs">
-          {exposed.length} reachable from the network, {listeners.length - exposed.length} local only
+          {exposed.length} bound to all interfaces, {listeners.length - exposed.length} bound to specific addresses
         </span>
       </summary>
       <div className="collapse-content overflow-x-auto">
@@ -816,6 +838,7 @@ function Listeners({ listeners }: { listeners: ListenerView[] }) {
           <tr>
             <th>Port</th>
             <th>Protocol</th>
+            <th>State</th>
             <th>Address</th>
             <th>App</th>
           </tr>
@@ -828,6 +851,7 @@ function Listeners({ listeners }: { listeners: ListenerView[] }) {
                 {l.service && <span className="text-base-content/60 text-xs"> {l.service}</span>}
               </td>
               <td>{l.protocol}</td>
+              <td className="whitespace-nowrap">{socketStateLabel(l.protocol, l.state) ?? "—"}</td>
               <td className="whitespace-nowrap">
                 {l.address}
                 {l.allInterfaces && <span className="badge badge-sm badge-soft badge-warning">all interfaces</span>}

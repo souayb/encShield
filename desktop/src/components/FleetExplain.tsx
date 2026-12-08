@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { isTauri } from "../lib/tauri";
+import { isDesktop } from "../lib/tauri";
 
 export interface FleetExplanation {
   title: string;
@@ -16,7 +16,7 @@ export default function FleetExplain({ explanation, onAiSettings }: {
   const [answer, setAnswer] = useState<{ text: string; at: number }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const aiAvailable = isTauri || import.meta.env.DEV;
+  const aiAvailable = isDesktop || import.meta.env.DEV;
   const request = useRef<AbortController>();
   useEffect(() => () => request.current?.abort(), []);
 
