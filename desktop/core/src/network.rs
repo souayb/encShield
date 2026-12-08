@@ -105,6 +105,7 @@ pub struct ConnectionView {
 #[serde(rename_all = "camelCase")]
 pub struct ListenerView {
     pub protocol: String,
+    pub state: String,
     pub address: String,
     pub port: u16,
     /// Bound to every interface (0.0.0.0 / ::), so reachable from the network
@@ -380,6 +381,7 @@ impl NetworkMonitor {
                 }
                 None => listeners.push(ListenerView {
                     protocol: socket.protocol.into(),
+                    state: socket.state.clone(),
                     address: socket.local_ip.to_string(),
                     port: socket.local_port,
                     all_interfaces: socket.local_ip.is_unspecified(),

@@ -3,7 +3,7 @@ import type { Plugin } from "vite";
 import { runFleetSetup } from "./fleetSetup";
 
 const prefix = "/__fleet/";
-const routes = /^(servers|config|alerts|alert-configuration|servers\/[a-zA-Z0-9_.:-]{1,64}\/(dashboard|logs|security(?:\/detail)?)|traces\/[a-fA-F0-9]{32})$/;
+export const fleetRoute = /^(servers|config|alerts|alert-configuration|servers\/[a-zA-Z0-9_.:-]{1,64}\/(dashboard|logs|security(?:\/detail)?)|traces\/[a-fA-F0-9]{32})$/;
 const limit = 8 * 1024 * 1024;
 
 export function fleetMiddleware(port: number, root?: string) {
@@ -53,7 +53,7 @@ export function fleetMiddleware(port: number, root?: string) {
     if (req.method !== "GET" && !alertWrite) return send(405, "GET only.");
     const [rawPath, search = ""] = req.url.slice(prefix.length).split("?", 2);
     const path = rawPath.replace(/%3a/gi, ":");
-    if (!routes.test(path) || path.split("/").some((part) => part === "." || part === "..")) return send(404, "Unknown monitoring endpoint.");
+    if (!fleetRoute.test(path) || path.split("/").some((part) => part === "." || part === "..")) return send(404, "Unknown monitoring endpoint.");
     if (!Number.isInteger(upstreamPort) || upstreamPort < 1 || upstreamPort > 65535) return send(503, "Invalid Fleet Monitor API port.");
 
     try {

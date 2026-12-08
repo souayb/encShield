@@ -1,6 +1,6 @@
 # EncShield
 
-Cross-platform (Windows, macOS, Linux) system analyzer with a cleaner and a security checkup, built on Tauri
+Cross-platform (Windows, macOS, Linux) system analyzer with a cleaner and a security checkup. The local desktop launcher uses Electron
 (Rust core + React frontend).
 
 [![EncShield promo video — click to play (33 s)](docs/media/desktop-analyser-promo.jpg)](docs/media/desktop-analyser-promo.mp4)
@@ -138,12 +138,13 @@ core/       desktop-core — plain Rust library, zero Tauri dependency. All real
               security.rs        Windows posture probe + pure, unit-tested grading/scoring
               startup.rs         startup entry listing + enable/disable
               powershell.rs      hidden, time-limited PowerShell runner used by the Windows probes
-src-tauri/  Tauri shell — thin async #[tauri::command] wrappers around desktop-core, window config, app entry point
+electron/   Electron window, sandboxed preload, desktop IPC, and local launcher
+src-tauri/  Legacy entry point for the macOS and Linux release installers
 src/        React + TypeScript frontend; src/lib/mock.ts provides fake data when run in a plain browser
 ```
 
-`core` is deliberately independent of Tauri so it can be built, tested, and reasoned about without a GUI toolkit —
-`src-tauri` just exposes it to the frontend. Every command runs on Tauri's blocking thread pool, so long scans
+`core` is independent of either windowing toolkit. Electron calls its command helper over a private pipe, and
+`src-tauri` uses Tauri's blocking thread pool. Long scans
 never freeze the window.
 
 ## Safety model
@@ -175,36 +176,43 @@ re-verified.
 
 **Privacy capture.** Always user-initiated and time-boxed (10–60 s). Only ports 53, 853 and 443 are recorded, each packet truncated to 1600 bytes, so payloads beyond a TLS hello are never stored. The privileged command is built only from validated values (interface names, a folder this app just created); on Windows the elevated script is passed as an encoded command rather than a file, so there is nothing on disk to swap. The capture lives in a private temp folder that is deleted on every exit path as soon as it's parsed; only aggregate counts are returned to the UI and nothing leaves the machine. If a VPN is the default route, the report says the capture shows traffic inside the tunnel.
 
-**Investigate & remove.** Every destructive action re-validates the path in Rust and refuses anything under `%SystemRoot%` (on macOS/Linux: `/System`, `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`, `/usr/lib`, …) and the app itself. Quarantine is a move, not a delete: the file goes to `%LOCALAPPDATA%DesktopAnalyseruarantine\`\ as\ \`\<id\>\.quarantine\`\ \(not\ executable\)\ with\ a\ JSON\ manifest\,\ so\ it\ can\ be\ restored\ to\ its\ original\ path\.\ Only\ \*Delete\ permanently\*\ removes\ it\.\ A\ scheduled\ task\ can\ only\ be\ disabled\ if\ the\ probe\ confirms\ it\ launches\ that\ program\.\ Paths\ and\ task\ names\ reach\ PowerShell\ through\ environment\ variables\,\ never\ string\ interpolation\.\
-\
-\*\*Security\ probe\.\*\*\ Read-only. One PowerShell script (no window, 45 s timeout) gathers facts; grading happens in
+**Investigate and remove.** Before moving a file into quarantine, EncShield verifies that it can
+read the file and that the path is outside protected locations. On Windows, quarantined files
+and their manifests live under `%LOCALAPPDATA%\DesktopAnalyser\Quarantine`. Restore checks the
+stored file hash and preserves any existing file at the original path. **Delete permanently**
+removes the quarantined copy.
+
+**Security probe.** One read-only PowerShell script gathers facts. Grading happens in
 Rust (`security::evaluate`), which is unit-tested independently of Windows.
 
 ## Installing (end users)
 
-`npm run tauri build` produces one self-contained installer per format: `EncShield_<version>_x64-setup.exe`
-(NSIS, per-user, no admin needed for the app itself) and an `.msi`. Each one bundles the app *and* the WebView2
-runtime's offline installer (`webviewInstallMode: offlineInstaller`). On a PC that doesn't already have WebView2,
-it's installed silently in the same run with no download, which works on machines with no internet or behind
-corporate proxies. Rust, Node and the C++ Build Tools are build-time only and are never needed by users.
-
-The offline runtime makes the installer about 130 MB larger. Windows 11 and updated Windows 10 already ship
-WebView2, so if you only target those, switch to `{ "type": "embedBootstrapper" }` (adds about 2 MB and downloads
-the runtime only when it's missing).
+On **Windows**, `EncShield_<version>_x64-setup.exe` bundles Electron and the Rust command helper.
+The installer requests administrator approval and installs into Program Files. EncShield opens with standard
+permissions from the Start menu. Close any running EncShield window and choose **Run as administrator**
+from its Start menu context menu to use administrator-only operations.
 
 On **macOS**, the build produces `EncShield_<version>_universal.dmg` (Apple Silicon + Intel). It isn't
 signed or notarized yet, so the first launch needs right-click > **Open** (or `xattr -dr com.apple.quarantine
 "/Applications/EncShield.app"`). On **Linux**, it produces a `.deb`, an `.rpm` and a portable `.AppImage`; the
 packages recommend `tcpdump` for the Privacy tab, and WebKitGTK comes from the distribution.
 
-## Building on Windows (one command)
+## Building the Windows installer
 
-On a fresh Windows machine, this installs every build prerequisite via winget (Node.js LTS, Rust/MSVC, VS 2022
-C++ Build Tools + Windows SDK), skipping anything already present, then builds the installers:
+In `desktop`, use Node.js 22.19 or newer, Rust with the x64 MSVC target, Visual Studio C++ Build Tools,
+and NSIS. Set `ENCSHIELD_MAKENSIS` to the full path to `makensis.exe` if it is outside PowerShell's PATH.
 
-```bash
-powershell -ExecutionPolicy Bypass -File scripts/setup-windows.ps1 -Build
+```powershell
+npm ci
+npm run build:native:windows
+npm run package:windows
 ```
+
+The command prints the installer and unpacked app paths under `build/windows-electron/`.
+Set `ENCSHIELD_NATIVE_HELPER` to use an existing x64 Windows build of `live_bridge.exe`.
+If Windows policy blocks the unsigned helper during local development, run
+`npm run package:windows -- --local-test`. The resulting test installer includes Windows cleanup and quarantine.
+Features that require the Rust helper, including process audit and packet capture, are unavailable in that test build.
 
 ## Self-hosted CI runners
 
@@ -233,12 +241,8 @@ gh variable set SELF_HOSTED_FALLBACK --body '{"plan": ["self-hosted", "Linux"], 
 gh variable delete SELF_HOSTED_FALLBACK   # turn the fallback off
 ```
 
-**Windows on a Linux runner** is cross-compiled the way Tauri documents it: `cargo-xwin` with the
-`x86_64-pc-windows-msvc` target, plus `nsis`, `lld`, `llvm` and `clang` (installed by the workflow with `sudo apt-get`).
-It produces the NSIS installer (`-setup.exe`) only: the `.msi` needs WiX, which runs only on Windows. Clippy runs against
-the Windows target so the Windows-only code is still checked. Tauri describes this route as working "with caveats" and
-less tested than building on Windows. **macOS can only be built on a Mac**; asking a non-Mac runner for it fails with a
-clear message.
+**Windows on a Linux runner** builds the helper with `cargo-xwin` for `x86_64-pc-windows-msvc`
+and packages it with Electron using NSIS. Clippy also checks the Windows target. **macOS can only be built on a Mac**.
 
 The Mobile workflow uses the same variable with the keys `check`, `android` and `ios`, so one variable covers both
 (desktop runs ignore the mobile keys and vice versa):
@@ -265,35 +269,39 @@ installs the Android SDK itself when `ANDROID_HOME` isn't set; an `ios` one need
 
 ## Run a prebuilt Windows copy
 
-Use a Windows installer from a [Desktop build](../README.md#builds), then open **EncShield** from the Start menu. If you already have the unpacked app, keep the bundled `monitoring` folder beside `EncShield.exe`. Open PowerShell in that folder and run the compiled app directly.
+Use a Windows installer from a [Desktop build](../README.md#builds), then open **EncShield** from the Start menu. Keep the whole directory together if using the unpacked app.
 
 ```powershell
 $exe = (Resolve-Path '.\EncShield.exe').Path
 Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe)
 ```
 
-Use a Windows build approved by your device policy if Defender blocks Cargo's build helpers when you run `npm start`.
+Use an approved installer if the Windows device policy blocks the packaged executable.
 
 For live metrics on a Windows hub, start Docker Desktop with Linux containers enabled and open **Infrastructure → Server Monitoring**. Use **Set up local hub** if the hub is unavailable, then select a reporting server. [Server Monitoring setup](#server-monitoring)
 
-## Local dev (Windows)
+## Run with Electron on Windows
 
-Prerequisites: [Rust](https://rustup.rs) (MSVC toolchain), Node.js 20+, and the
-[Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the
-"Desktop development with C++" workload (MSVC + Windows SDK). WebView2 ships with Windows 10/11.
+The Electron launcher needs Node.js 22.19 or newer. In PowerShell, start from the repository root.
 
-```bash
+```powershell
 cd desktop
-npm install
-npm start                      # launches the desktop app with hot reload
-cargo test -p desktop-core     # core unit tests
-npm run tauri build            # MSI + NSIS installers in target/release/bundle/
-npm run dev                    # frontend only, in a browser: live data from this PC (read-only), or mock data
+npm ci
+npm start
 ```
+
+The first start downloads and verifies the official Electron runtime. `npm start` builds the frontend and the
+Electron backend and then opens the native EncShield window. The desktop app uses private IPC for local Windows probes.
+
+From `desktop`, run `npm start -- --view=facelock` to open FaceLock directly. Run `npm run test:electron` after
+building the frontend and Electron backend to check the desktop connection, cleanup, and quarantine with disposable files.
+`npm run dev` starts the browser preview with read-only live data or demo data.
+
+Windows system cleanup, project cleanup, and quarantine run in Electron's main process. Some advanced actions use the bundled Rust helper. A source build can compile that helper on demand with [Rust](https://rustup.rs) and the [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/).
 
 ## Local dev (macOS)
 
-Prerequisites: Xcode Command Line Tools (`xcode-select --install`), [Rust](https://rustup.rs) and Node.js 20+.
+Prerequisites: Xcode Command Line Tools (`xcode-select --install`), [Rust](https://rustup.rs) and Node.js 22.19 or newer.
 
 ```bash
 cd desktop
@@ -306,7 +314,7 @@ npm run tauri build -- --target universal-apple-darwin         # universal .dmg,
 
 ## Local dev (Linux)
 
-Prerequisites: [Rust](https://rustup.rs), Node.js 20+, and WebKitGTK 4.1 with the usual build tools. On Debian/Ubuntu
+Prerequisites: [Rust](https://rustup.rs), Node.js 22.19 or newer, and WebKitGTK 4.1 for the Tauri installer. On Debian/Ubuntu
 (22.04 or newer):
 
 ```bash

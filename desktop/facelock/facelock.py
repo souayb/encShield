@@ -35,13 +35,14 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 
 import cv2
 import numpy as np
 
 # Raise with every change the app's page depends on, together with NEEDS_VERSION in src/components/FaceLock.tsx.
-VERSION = 4
+VERSION = 5
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Data folder. Tests point FACELOCK_HOME at a temporary folder.
 HOME = os.environ.get("FACELOCK_HOME") or HERE
@@ -89,11 +90,14 @@ DEFAULTS = {
     # --- Emergency path ---
     # Short pause after you sign back in, so the lock screen fading out is not misread.
     "unlock_grace_sec": 3,
-    # If you sign back in this many times after FaceLock locks (within trust_window_min),
-    # FaceLock trusts you and does not lock for trust_minutes, then resumes automatically.
+    # A confirmed sign-in after a face lock can pause the face rules temporarily.
+    "trust_enabled": True,
     "trust_after_signins": 2,
     "trust_window_min": 10,
     "trust_minutes": 10,
+    # While the session is unlocked, the camera can be required even during face-rule trust.
+    "lock_on_camera_loss": False,
+    "camera_loss_sec": 5,
     # --- Models ---
     # The recognition model in use: "sface" (built in) or a name registered with model-add.
     "model": BUILTIN_MODEL,
@@ -113,8 +117,13 @@ RULE_LIMITS = {
     "check_interval_sec": ("Check interval", 0.1, 5, (int, float)),
     "strikes_to_lock": ("Clear face checks", 1, 60, (int,)),
     "unclear_strikes_to_lock": ("Unverified face checks", 1, 60, (int,)),
+    "trust_after_signins": ("Successful unlocks", 2, 10, (int,)),
+    "trust_window_min": ("Unlock window", 1, 60, (int,)),
+    "trust_minutes": ("Face-check pause", 1, 60, (int,)),
+    "camera_loss_sec": ("Camera timeout", 3, 30, (int,)),
 }
-RULE_SWITCHES = ("lock_on_clear_face", "lock_on_unverified_face")
+TRUST_KEYS = ("trust_enabled", "trust_after_signins", "trust_window_min", "trust_minutes")
+RULE_SWITCHES = ("lock_on_clear_face", "lock_on_unverified_face", "trust_enabled", "lock_on_camera_loss")
 RULE_KEYS = (*RULE_LIMITS, *RULE_SWITCHES)
 
 
@@ -180,26 +189,45 @@ LOCK_FILE = P("monitor.lock")  # macOS single-instance lock (flock), released wh
 LAUNCH_LABEL = "com.desktopanalyser.facelock"  # macOS LaunchAgent written by install.sh
 
 if IS_WINDOWS:
+    from ctypes import wintypes
+
     user32 = ctypes.windll.user32
     kernel32 = ctypes.windll.kernel32
-DESKTOP_SWITCHDESKTOP = 0x0100
+    wtsapi = ctypes.windll.wtsapi32
+    wtsapi.WTSQuerySessionInformationW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, ctypes.c_int,
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD),
+    ]
+    wtsapi.WTSQuerySessionInformationW.restype = wintypes.BOOL
+    wtsapi.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+    wtsapi.WTSFreeMemory.restype = None
+
+    class SessionInfoPrefix(ctypes.Structure):
+        _fields_ = [("session_id", wintypes.ULONG), ("state", ctypes.c_int), ("flags", wintypes.LONG)]
+
+    class SessionInfoData(ctypes.Union):
+        # WTSINFOEX_LEVEL1 also contains LARGE_INTEGER timestamps with 8-byte alignment.
+        _fields_ = [("level1", SessionInfoPrefix), ("alignment", ctypes.c_longlong)]
+
+    class SessionInfoEx(ctypes.Structure):
+        _fields_ = [("level", wintypes.DWORD), ("data", SessionInfoData)]
 
 
 def lock_workstation():
     if IS_WINDOWS:
-        user32.LockWorkStation()
-        return
+        return bool(user32.LockWorkStation())
     if IS_MAC:
         try:
             # The same call as Control-Command-Q; works for a normal user, no permissions needed.
             login = ctypes.CDLL("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login")
             if login.SACLockScreenImmediate() == 0:
-                return
+                return True
         except (OSError, AttributeError):
             pass
         # Fallback: sleep the display; locks when "Require password immediately" is set.
         import subprocess
-        subprocess.run(["/usr/bin/pmset", "displaysleepnow"], capture_output=True)
+        return subprocess.run(["/usr/bin/pmset", "displaysleepnow"], capture_output=True).returncode == 0
+    return False
 
 
 def notify(text):
@@ -321,21 +349,29 @@ def _mac_screen_locked():
 
 
 def is_session_locked():
-    """True while the lock screen is up."""
+    """True while locked, False while unlocked, or None without a confirmed active session."""
     if IS_MAC:
         try:
             return _mac_screen_locked()
         except OSError:
-            return False
+            return None
     if not IS_WINDOWS:
         return False
-    h = user32.OpenDesktopW("Default", 0, False, DESKTOP_SWITCHDESKTOP)
-    if not h:
-        return True
+    data = ctypes.c_void_p()
+    size = wintypes.DWORD()
+    # WTS_CURRENT_SESSION, WTSSessionInfoEx. Reading this state does not switch desktops.
+    if not wtsapi.WTSQuerySessionInformationW(None, 0xFFFFFFFF, 25, ctypes.byref(data), ctypes.byref(size)):
+        return None
     try:
-        return not user32.SwitchDesktop(h)
+        if size.value < ctypes.sizeof(SessionInfoEx):
+            return None
+        info = ctypes.cast(data, ctypes.POINTER(SessionInfoEx)).contents
+        if info.level != 1 or info.data.level1.state != 0:  # WTSActive
+            return None
+        flags = info.data.level1.flags
+        return flags == 0 if flags in (0, 1) else None
     finally:
-        user32.CloseDesktop(h)
+        wtsapi.WTSFreeMemory(data)
 
 
 # ---------- Face processing ----------
@@ -477,6 +513,68 @@ def camera_error(index, kind="open"):
 def grab(cap):
     ok, frame = cap.read()
     return frame if ok and frame is not None else None
+
+
+def usable_frame(frame):
+    """A missing or nearly black image cannot be used to protect an unlocked session."""
+    return frame is not None and frame.size != 0 and bool(np.any(frame[::12, ::12] > 8))
+
+
+class CameraFeed:
+    """The monitor keeps checking for camera loss while a driver call is blocked."""
+    def __init__(self):
+        self._changed = threading.Condition()
+        self._camera = None
+        self._generation = 0
+        self._frame = None
+        self._last_usable = None
+        threading.Thread(target=self._capture, name="FaceLock camera", daemon=True).start()
+
+    def request(self, camera):
+        with self._changed:
+            if self._camera != camera:
+                self._camera = camera
+                self._generation += 1
+                self._frame = self._last_usable = None
+                self._changed.notify()
+
+    def snapshot(self):
+        with self._changed:
+            return self._frame, self._last_usable
+
+    def _capture(self):
+        while True:
+            with self._changed:
+                self._changed.wait_for(lambda: self._camera is not None)
+                camera, generation = self._camera, self._generation
+            cap = None
+            try:
+                cap = open_camera(camera)
+                while cap is not None:
+                    with self._changed:
+                        if self._generation != generation:
+                            break
+                    frame = grab(cap)
+                    if frame is None:
+                        break
+                    available = usable_frame(frame)
+                    with self._changed:
+                        if self._generation != generation:
+                            break
+                        self._frame = frame
+                        if available:
+                            self._last_usable = time.monotonic()
+                        self._changed.wait_for(lambda: self._generation != generation, timeout=0.1)
+            except Exception:
+                logging.exception("Camera capture failed")
+            finally:
+                if cap is not None:
+                    try:
+                        cap.release()
+                    except Exception:
+                        logging.exception("Camera could not be released")
+            with self._changed:
+                self._changed.wait_for(lambda: self._generation != generation, timeout=0.5)
 
 
 # ---------- Allowed people ----------
@@ -648,6 +746,8 @@ def purge_events(cfg, now=None):
 
 def is_false_lock(event):
     """A lock of an allowed person: labelled as one, or (unlabelled) signed back in within 30 s."""
+    if event.get("kind") == "camera":
+        return False
     if event.get("label"):
         return event["label"] != "stranger"
     return event.get("signin_after") is not None and event["signin_after"] <= 30
@@ -836,6 +936,31 @@ def data_version():
     return tuple(os.path.getmtime(p) if os.path.exists(p) else 0 for p in (CONFIG_FILE, STAMP_FILE))
 
 
+def request_lock(feed):
+    """Wait for Windows or macOS to confirm the lock before counting any later unlock."""
+    if not lock_workstation():
+        return False
+    for _ in range(30):
+        if is_session_locked() is True:
+            feed.request(None)
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def log_observed_lock(cfg, feed, kind, score, model, crop=None, embedding=None):
+    if not request_lock(feed):
+        logging.warning("Could not confirm the requested workstation lock (%s)", kind)
+        return None
+    locked_at = time.monotonic()
+    try:
+        lock_id = record_lock(cfg, kind, score, model, crop, embedding)
+    except (OSError, cv2.error):
+        logging.exception("Could not save FaceLock event")
+        lock_id = None
+    return lock_id, locked_at, kind
+
+
 def cmd_run(cfg, args):
     logging.basicConfig(filename=LOG_FILE, level=logging.INFO, format="%(asctime)s %(message)s")
     # Single instance: a second "run" (e.g. login task + manual start) exits immediately.
@@ -850,18 +975,21 @@ def cmd_run(cfg, args):
     purge_events(cfg)
     stats, version, last_purge = Stats(), data_version(), time.time()
     camera = args.camera
-    cap, strikes, unclear = None, 0, 0
+    feed = CameraFeed()
+    camera_started, active_camera, last_frame = None, None, None
+    next_check = 0.0
+    strikes = unclear = 0
     track, track_time = None, 0.0   # last box of the allowed person's face, followed across frames
     seed_until = time.time() + 10   # just after login: the person in front is the owner
     was_locked = False
-    pending_lock = None       # (lock id, time): FaceLock locked the PC and waits for the owner to sign back in
-    signins = []              # times the owner signed back in after a FaceLock lock
+    pending_lock = None       # (lock id, time, reason) for an observed FaceLock lock
+    signins = []
     grace_until = trust_until = 0.0
-    trust_window = cfg["trust_window_min"] * 60
     state = None
     while True:
         try:
             now = time.time()
+            tick = time.monotonic()
             if data_version() != version:
                 # The app changed the settings, the model, or somebody's samples: pick them up.
                 version = data_version()
@@ -872,12 +1000,14 @@ def cmd_run(cfg, args):
                         eng = FaceEngine(new_cfg)
                     if new_cfg["camera"] != cfg["camera"]:
                         camera = new_cfg["camera"]
-                        if cap is not None:
-                            cap.release(); cap = None
                     if detection_rules(new_cfg, new_cfg["match_threshold"]) != detection_rules(cfg, cfg["match_threshold"]):
                         strikes = unclear = 0
+                        next_check = tick
+                    if any(new_cfg[key] != cfg[key] for key in TRUST_KEYS):
+                        signins, trust_until = [], 0.0
+                    if new_cfg["lock_on_camera_loss"] and not cfg["lock_on_camera_loss"]:
+                        camera_started = tick
                     cfg, owner, eng.cfg = new_cfg, new_owner, new_cfg
-                    trust_window = cfg["trust_window_min"] * 60
                     logging.info("Reloaded (model %s, threshold %.3f, %d samples)", eng.model, cfg["match_threshold"], len(owner))
                 else:
                     logging.warning("Ignored a change that left nobody enrolled for model %s", active_model(new_cfg))
@@ -885,62 +1015,80 @@ def cmd_run(cfg, args):
                 purge_events(cfg); last_purge = now
             stats.flush()
 
-            locked = is_session_locked()
-            if was_locked and not locked:
-                # Whoever just signed in is the owner, even with their face half hidden.
+            locked, paused = is_session_locked(), is_paused()
+            if was_locked and locked is False:
                 seed_until = now + cfg["unlock_grace_sec"] + 10
-            was_locked = locked
+                grace_until = tick + cfg["unlock_grace_sec"]
+            if locked is not None:
+                was_locked = locked
 
-            # Owner signed back in (PIN / password / Hello) after one of our locks = proof of identity.
-            if pending_lock and not locked:
-                lock_id, locked_at = pending_lock
+            if pending_lock and locked is False:
+                lock_id, locked_at, reason = pending_lock
                 pending_lock = None
-                update_event(lock_id, signin_after=round(now - locked_at, 1))
-                signins = [t for t in signins if now - t < trust_window] + [now]
-                grace_until = now + cfg["unlock_grace_sec"]
-                logging.info("Owner signed back in after FaceLock lock (%d of %d)",
-                             len(signins), cfg["trust_after_signins"])
-                if len(signins) >= cfg["trust_after_signins"]:
-                    trust_until = now + cfg["trust_minutes"] * 60
-                    signins = []
-                    logging.info("TRUSTED for %d min (signed in %d times after locks)",
-                                 cfg["trust_minutes"], cfg["trust_after_signins"])
-                    notify(f"You signed in {cfg['trust_after_signins']} times after FaceLock locked the PC.\n\n"
-                           f"FaceLock will not lock for the next {cfg['trust_minutes']} minutes, then resumes "
-                           "automatically.\n\nIf it keeps misrecognising you, open EncShield > FaceLock and "
-                           "mark those locks as you.")
+                if lock_id:
+                    try:
+                        update_event(lock_id, signin_after=round(tick - locked_at, 1))
+                    except (OSError, SystemExit):
+                        logging.warning("Could not update FaceLock event %s", lock_id)
+                if cfg["trust_enabled"] and reason != "camera" and not paused:
+                    window = cfg["trust_window_min"] * 60
+                    signins = [t for t in signins if tick - t < window] + [tick]
+                    logging.info("Session unlocked after a face lock (%d of %d)", len(signins), cfg["trust_after_signins"])
+                    if len(signins) >= cfg["trust_after_signins"]:
+                        trust_until = tick + cfg["trust_minutes"] * 60
+                        signins = []
+                        logging.info("Face checks paused for %d min", cfg["trust_minutes"])
+                        camera_notice = "\n\nCamera-loss protection is still active." if cfg["lock_on_camera_loss"] else ""
+                        notify(f"Face checks will resume in {cfg['trust_minutes']} minutes.{camera_notice}")
 
-            if trust_until and now >= trust_until:
+            if trust_until and tick >= trust_until:
                 trust_until = 0.0
-                logging.info("Trust period ended - watching again")
+                logging.info("Face checks resumed")
 
-            new_state = ("paused" if is_paused() else "locked" if locked else "trusted" if now < trust_until else "watching")
+            new_state = ("paused" if paused else "inactive" if locked is None else "locked" if locked else
+                         "trusted" if tick < trust_until else "watching")
             if new_state != state:
                 state = new_state
-                set_state(state, trust_until if state == "trusted" else None)
+                set_state(state, now + trust_until - tick if state == "trusted" else None)
 
-            if state != "watching":
-                # Not watching: release the camera so Windows Hello, Teams etc. can use it.
-                if cap is not None:
-                    cap.release(); cap = None
+            watch_camera = state == "watching" or (state == "trusted" and cfg["lock_on_camera_loss"])
+            desired_camera = camera if watch_camera else None
+            if desired_camera != active_camera:
+                feed.request(desired_camera)
+                active_camera = desired_camera
+                camera_started = tick if watch_camera else None
+                last_frame = None
+            if not watch_camera:
                 strikes = unclear = 0
                 track = None
                 time.sleep(1)
                 continue
-            if now < grace_until:
+
+            frame, last_usable = feed.snapshot()
+            healthy_since = max(camera_started, last_usable or camera_started)
+            camera_lost = cfg["lock_on_camera_loss"] and tick - healthy_since >= cfg["camera_loss_sec"]
+            if camera_lost:
+                logging.info("Camera %s gave no usable frames for %d s - locking workstation", camera, cfg["camera_loss_sec"])
+                pending_lock = log_observed_lock(cfg, feed, "camera", None, eng.model)
+                if pending_lock:
+                    was_locked, active_camera = True, None
                 strikes = unclear = 0
-                time.sleep(0.5)
+                track = None
+                time.sleep(0.2)
                 continue
-            if cap is None:
-                cap = open_camera(camera)
-                if cap is None:
-                    time.sleep(5)  # camera busy or unplugged; retry
-                    continue
-            frame = grab(cap)
-            if frame is None:
-                cap.release(); cap = None
-                time.sleep(2)
+            if state != "watching" or tick < grace_until:
+                strikes = unclear = 0
+                track = None
+                time.sleep(0.2)
                 continue
+            if tick < next_check:
+                time.sleep(min(0.2, next_check - tick))
+                continue
+            if frame is None or frame is last_frame:
+                time.sleep(0.2)
+                continue
+            last_frame = frame
+            next_check = tick + cfg["check_interval_sec"]
             if track is not None and now - track_time > cfg["track_timeout_sec"]:
                 track = None
             near, scores = look(eng, owner, frame, cfg)
@@ -962,23 +1110,19 @@ def cmd_run(cfg, args):
                 crop = eng.align(frame, near[who]) if who is not None else None
                 if clear:
                     logging.info("Unknown face (score %.2f) - locking workstation", min(clear))
-                    lock_id = record_lock(cfg, "clear", min(clear), eng.model, crop,
-                                          eng.embed_crop(crop) if crop is not None else None, now)
+                    pending_lock = log_observed_lock(cfg, feed, "clear", min(clear), eng.model, crop,
+                                                     eng.embed_crop(crop) if crop is not None else None)
                 else:
                     logging.info("New face that could not be checked for %d checks - locking workstation", unclear)
-                    lock_id = record_lock(cfg, "unclear", None, eng.model, crop, None, now)
-                lock_workstation()
+                    pending_lock = log_observed_lock(cfg, feed, "unclear", None, eng.model, crop)
                 strikes = unclear = 0
                 track = None
-                cap.release(); cap = None
-                # Wait for the lock screen to appear (poll fast: Windows Hello can unlock within ~1 s).
-                for _ in range(30):
-                    if is_session_locked():
-                        break
-                    time.sleep(0.1)
-                pending_lock = (lock_id, time.time())
+                if pending_lock:
+                    was_locked, active_camera = True, None
+                else:
+                    time.sleep(0.3)
                 continue
-            time.sleep(cfg["check_interval_sec"])
+            time.sleep(min(0.2, cfg["check_interval_sec"]))
         except Exception:
             logging.exception("error in monitor loop")
             time.sleep(5)
@@ -1019,7 +1163,7 @@ def cmd_status(cfg, args):
             "day": sum(1 for e in events if now - e["time"] < 86400),
             "week": len(week),
             "false_week": sum(1 for e in week if is_false_lock(e)),
-            "to_review": sum(1 for e in events if not e.get("label")),
+            "to_review": sum(1 for e in events if e.get("kind") != "camera" and not e.get("label")),
         },
         # The allowed person's match scores while in view, last 24 recorded hours.
         "score": {"checks": checks, "typical": round(sum(h["sum"] for h in recent) / checks, 3) if checks else None,
@@ -1043,6 +1187,8 @@ def cmd_photo(cfg, args):
 
 def cmd_label(cfg, args):
     event = read_event(args.target)
+    if event["kind"] == "camera":
+        fail("Camera-loss locks do not have a face to review.")
     if event.get("label"):
         fail(f"That lock is already marked as {event['label']}.")
     photo = event_path(args.target, "jpg")

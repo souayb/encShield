@@ -24,6 +24,12 @@ const detectionInputs = [
   { key: "check_interval_sec", label: "Check interval (seconds)", min: 0.1, max: 5, step: 0.01 },
 ] as const;
 
+const trustInputs = [
+  { key: "trust_after_signins", label: "Successful unlocks", min: 2, max: 10 },
+  { key: "trust_window_min", label: "Count unlocks within (min)", min: 1, max: 60 },
+  { key: "trust_minutes", label: "Pause face checks for (min)", min: 1, max: 60 },
+] as const;
+
 export default function FaceLockRulesEditor({ current, model, suggested, busy, onSave }: {
   current: FaceLockRules;
   model: string;
@@ -48,6 +54,46 @@ export default function FaceLockRulesEditor({ current, model, suggested, busy, o
     <form onSubmit={save} aria-labelledby="detection-rules-title" className="card card-border bg-base-100 p-4 gap-3">
       <h2 id="detection-rules-title">Detection rules</h2>
       <fieldset disabled={busy} className="grid gap-3">
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="rounded-box border border-base-300 p-3 flex flex-col gap-2">
+            <label className="flex items-center justify-between gap-3 font-medium">
+              Lock if the camera goes offline
+              <input type="checkbox" className="toggle toggle-sm toggle-primary" checked={rules.lock_on_camera_loss}
+                onChange={(event) => change({ lock_on_camera_loss: event.target.checked })} />
+            </label>
+            <p className="text-sm text-base-content/65">
+              Requires usable video while the screen is unlocked, including during a face-check pause.
+              A disconnected, stalled, or nearly black feed can trigger a lock.
+            </p>
+            <label className="flex flex-wrap items-center gap-2 text-sm mt-auto">
+              Time without a usable frame (sec)
+              <input className="input input-sm w-20" type="number" min={3} max={30} step={1} required
+                value={Number.isFinite(rules.camera_loss_sec) ? rules.camera_loss_sec : ""}
+                onChange={(event) => change({ camera_loss_sec: event.target.valueAsNumber })} />
+            </label>
+          </div>
+          <div className="rounded-box border border-base-300 p-3 flex flex-col gap-2">
+            <label className="flex items-center justify-between gap-3 font-medium">
+              Pause face checks after repeated unlocks
+              <input type="checkbox" className="toggle toggle-sm toggle-primary" checked={rules.trust_enabled}
+                onChange={(event) => change({ trust_enabled: event.target.checked })} />
+            </label>
+            <p className="text-sm text-base-content/65">
+              Successful system unlocks after face-detection locks count toward this pause.
+              The system reports an unlock for password, PIN, and supported biometric sign-ins.
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {trustInputs.map(({ key, label, min, max }) => (
+                <label key={key} className="flex flex-col gap-1 text-sm">
+                  {label}
+                  <input className="input input-sm w-full" type="number" min={min} max={max} step={1} required
+                    value={Number.isFinite(rules[key]) ? rules[key] : ""}
+                    onChange={(event) => change({ [key]: event.target.valueAsNumber })} />
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
         <div className="grid gap-3 sm:grid-cols-2">
           {triggers.map(({ title, description, enabled, count }) => (
             <div key={enabled} className="rounded-box border border-base-300 p-3 flex flex-col gap-2">
@@ -83,8 +129,8 @@ export default function FaceLockRulesEditor({ current, model, suggested, busy, o
             <>{" "}<button type="button" className="link link-primary" onClick={() => change({ threshold: suggested })}>Use suggested cutoff ({suggested.toFixed(3)})</button></>
           )}
         </p>
-        {!rules.lock_on_clear_face && !rules.lock_on_unverified_face && (
-          <p className="alert alert-warning alert-soft text-sm">Both rules are off. FaceLock can keep watching without locking your screen.</p>
+        {!rules.lock_on_clear_face && !rules.lock_on_unverified_face && !rules.lock_on_camera_loss && (
+          <p className="alert alert-warning alert-soft text-sm">All automatic lock rules are off.</p>
         )}
         <div className="flex flex-wrap items-center gap-2">
           <button type="submit" className="btn btn-primary btn-sm" disabled={!changed}>Save detection rules</button>

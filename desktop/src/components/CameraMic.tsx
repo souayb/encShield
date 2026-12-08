@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { confirmAction, getSensorReport, isTauri, openPrivacyPane, PrivacyPane, resetSensorAccess, SensorApp, SensorGrant, SensorKind, SensorReport } from "../lib/tauri";
+import { confirmAction, getSensorReport, isDesktop, openPrivacyPane, PrivacyPane, resetSensorAccess, SensorApp, SensorGrant, SensorKind, SensorReport } from "../lib/tauri";
 import { errorMessage, hostOs } from "../lib/format";
 
 const POLL_MS = 5000;
@@ -178,7 +178,7 @@ export default function CameraMic({ active }: { active: boolean }) {
           <section className="card card-border bg-base-100 p-4 gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2>{WINDOWS_HOST ? "Recorded app permissions" : "Allowed to use your camera, microphone and screen"}</h2>
-              {(!WINDOWS_HOST || isTauri) && <div className="flex flex-wrap gap-2">
+              {(!WINDOWS_HOST || isDesktop) && <div className="flex flex-wrap gap-2">
                 {grantKinds.map((k) => <button key={k} className="btn btn-sm" onClick={() => open(k)}>
                   {KIND_LABEL[k]} settings
                 </button>)}

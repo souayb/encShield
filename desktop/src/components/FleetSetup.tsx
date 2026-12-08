@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { setupFleetServer, type FleetServer, type FleetSource, type ServerSetupAction, type ServerSetupResult } from "../lib/fleet";
 import { errorMessage, hostOs } from "../lib/format";
-import { isTauri, pickFolder } from "../lib/tauri";
+import { isDesktop, pickFolder } from "../lib/tauri";
 
 const folderKey = "desktop-analyser:fleet-registration-folder";
 const checkLabels = { passed: "Passed", warning: "Attention", failed: "Failed" };
@@ -107,7 +107,7 @@ export default function FleetSetup({ source, existing, wazuhEnabled, onRegistere
         <p className="muted small">Choose the Windows directory mounted at <code>/app/registered-servers</code> in the Fleet hub. Leave empty to use the configured default.</p>
         <div className="fleet-toolbar">
           <input aria-label="Windows registration folder" value={directory} maxLength={1000} readOnly={!!busy} onChange={event => setDirectory(event.target.value)} />
-          {isTauri && <button type="button" onClick={() => void browse()} disabled={!!busy}>Browse…</button>}
+          {isDesktop && <button type="button" onClick={() => void browse()} disabled={!!busy}>Browse…</button>}
         </div>
       </details>}
       <div className="fleet-toolbar">

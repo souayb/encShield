@@ -19,7 +19,8 @@ The safeguards below stop a *lock loop* (FaceLock repeatedly mistaking you for a
 | Layer | What it does |
 |---|---|
 | **Fast lock** | It checks every `check_interval_sec` (0.3 s) and locks after `strikes_to_lock` (2) stranger sightings in a row, so in about 1 s |
-| **Trust after sign-ins** | Signing back in (PIN, password or Hello) after a FaceLock lock proves it's you. After `trust_after_signins` (2) sign-ins within `trust_window_min` (10 min), FaceLock doesn't lock for `trust_minutes` (10 min), then resumes on its own. |
+| **Pause face checks after unlocks** | By default, two confirmed system unlocks after face-detection locks within 10 minutes pause the face rules for 10 minutes. The system reports an unlock for password, PIN, and supported biometric sign-ins. |
+| **Camera-loss protection** | Turn on **Lock if the camera goes offline** to require usable video whenever FaceLock is running and the session is unlocked. Five seconds without usable video triggers a camera-loss lock by default. Camera-loss protection stays active during a face-check pause. |
 | **Grace period** | Waits `unlock_grace_sec` (3 s) after each sign-in so the fading lock screen isn't misread |
 | **Ctrl+Alt+Shift+P** | Pauses or resumes from anywhere, with a pop-up confirming it. The pause survives reboots. |
 | **Desktop: "FaceLock Emergency Stop"** | Ends the monitor and disables the login task. Turn it back on with `install.ps1`. |
@@ -59,7 +60,12 @@ $py = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
 - **Newcomers with a covered or turned face lock too slowly or too fast:** change `unclear_strikes_to_lock`.
 - **Faces count as unclear too often:** only faces looking roughly at the camera are scored (`max_yaw`, `pitch_range`). `test` shows `y` (yaw) and `p` (pitch) for each face.
 
-In EncShield, open **Advanced → FaceLock → Detection rules**. Set the consecutive checks for a clearly unknown face and for a face that remains unrecognized. The second rule also catches faces that are turned or partly covered. You can turn either rule off. With both off, FaceLock can keep watching without locking. Match cutoff applies to the recognition model in use. Minimum face width and check interval apply to both rules.
+In EncShield, open **Advanced → FaceLock → Detection rules**. Set the consecutive checks for a clearly unknown face and for a face that remains unrecognized. The second rule also catches faces that are turned or partly covered. You can turn either rule off. Match cutoff applies to the recognition model in use. Minimum face width and check interval apply to both face rules.
+
+Manual pause releases the camera and suspends the automatic rules. In an unlocked session, camera-loss
+protection takes priority over a temporary face-check pause. A camera-loss lock appears in the recent lock
+history, and unlocking after one does not count toward another face-check pause. A closed shutter that
+produces a nearly black frame can trigger protection. Set a longer timeout if the camera takes time to start.
 
 The running monitor reloads saved rules automatically. Use **Update FaceLock** from EncShield when your installed monitor predates the rule editor.
 

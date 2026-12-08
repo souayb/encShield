@@ -157,6 +157,11 @@ assert cfg["lock_on_clear_face"] and cfg["lock_on_unverified_face"]
 invalid = rule_request(cfg, min_face_width=0, lock_on_clear_face=False)
 assert refused(fl.cmd_save_rules, cfg, invalid) and fl.load_config()["lock_on_clear_face"]
 assert refused(fl.cmd_save_rules, cfg, rule_request(cfg, check_interval_sec=float("nan")))
+assert refused(fl.cmd_save_rules, cfg, rule_request(cfg, trust_after_signins=1))
+assert refused(fl.cmd_save_rules, cfg, rule_request(cfg, camera_loss_sec=0))
+assert refused(fl.cmd_save_rules, cfg, rule_request(cfg, lock_on_camera_loss=1))
+assert not fl.usable_frame(None) and not fl.usable_frame(np.zeros((48, 64, 3), np.uint8))
+assert fl.usable_frame(np.full((48, 64, 3), 50, np.uint8))
 custom = dict(cfg, model="mine")
 save = rule_request(custom, threshold=0.44, min_face_width=110)
 fl.cmd_save_rules(custom, save)
@@ -199,7 +204,8 @@ def sim_face(x):
 
 
 ME, STRANGER = sim_face(50), sim_face(400)
-scene = {"faces": [ME], "locked": False, "locks": 0, "cameras": [], "notified": 0, "frames": True}
+scene = {"faces": [ME], "locked": False, "locks": 0, "cameras": [], "notified": 0, "frames": True,
+         "feed": "working", "active_camera": None}
 clock = {"t": time.time()}
 
 
@@ -230,6 +236,27 @@ class SimCamera:
         pass
 
 
+class SimFeed:
+    def __init__(self):
+        self.request(None)
+
+    def request(self, camera):
+        scene["active_camera"] = camera
+        if camera is not None:
+            scene["cameras"].append(camera)
+        self.frame, self.last_usable = None, None
+
+    def snapshot(self):
+        if scene["active_camera"] is None or scene["feed"] == "stalled":
+            return self.frame, self.last_usable
+        if scene["feed"] == "missing":
+            return None, self.last_usable
+        self.frame = np.full((48, 64, 3), 100 if scene["feed"] == "working" else 0, np.uint8)
+        if fl.usable_frame(self.frame):
+            self.last_usable = clock["t"]
+        return self.frame, self.last_usable
+
+
 def sim_open(index):
     scene["cameras"].append(index)
     return SimCamera()
@@ -243,6 +270,7 @@ def sim_grab(cap):
 def sim_lock():
     scene["locked"] = True
     scene["locks"] += 1
+    return True
 
 
 def sim_sleep(seconds):
@@ -253,8 +281,10 @@ def sim_sleep(seconds):
         raise Stop(repr(e))
 
 
-fl.time = SimpleNamespace(time=lambda: clock["t"], sleep=sim_sleep, strftime=time.strftime, localtime=time.localtime)
+fl.time = SimpleNamespace(time=lambda: clock["t"], monotonic=lambda: clock["t"], sleep=sim_sleep,
+                          strftime=time.strftime, localtime=time.localtime)
 fl.FaceEngine, fl.open_camera, fl.grab, fl.lock_workstation = SimEngine, sim_open, sim_grab, sim_lock
+fl.CameraFeed = SimFeed
 fl.is_session_locked = lambda: scene["locked"]
 fl.monitor_running = lambda: False
 fl.start_hotkey_listener = lambda: None
@@ -314,7 +344,8 @@ def monitor_script():
     unclear_face[8] += 25
     scene["faces"] = [ME, unclear_face]
     cfg = fl.load_config()
-    fl.cmd_save_rules(cfg, rule_request(cfg, lock_on_clear_face=False, lock_on_unverified_face=True, unclear_strikes_to_lock=4))
+    fl.cmd_save_rules(cfg, rule_request(cfg, lock_on_clear_face=False, lock_on_unverified_face=True,
+                                      unclear_strikes_to_lock=4, lock_on_camera_loss=True))
     configured_at = clock["t"]
     while scene["locks"] < 2:
         assert clock["t"] - configured_at < 5, "the unverified rule must work on its own"
@@ -325,8 +356,54 @@ def monitor_script():
     scene.update(locked=False, faces=[ME, STRANGER])
     for _ in range(40):
         yield
-    # Signed in twice after locks: trusted, so the stranger still in view does not lock again.
-    assert fl.read_json(fl.STATE_FILE, {})["state"] == "trusted" and scene["notified"] == 1 and scene["locks"] == 2
+    trusted = fl.read_json(fl.STATE_FILE, {})
+    assert trusted["state"] == "trusted" and scene["notified"] == 1 and scene["locks"] == 2
+    assert scene["active_camera"] == 1, "camera stays open during the face-check pause"
+    assert 589 < trusted["until"] - clock["t"] < 600
+
+    # A brief camera interruption is tolerated, then a stalled driver overrides trust.
+    scene["feed"] = "missing"
+    for _ in range(10):
+        yield
+    assert scene["locks"] == 2
+    scene["feed"] = "working"
+    yield
+    scene["feed"] = "stalled"
+    start = clock["t"]
+    while not scene["locked"]:
+        assert clock["t"] - start < 6
+        yield
+    event = fl.list_events()[0]
+    assert clock["t"] - start >= 4
+    assert event["kind"] == "camera" and not event["has_photo"] and not event["can_teach"]
+    assert refused(fl.cmd_label, cfg, ns(target=event["id"], stranger=True, person=None))
+    assert scene["active_camera"] is None
+    for _ in range(2):
+        yield
+    scene.update(locked=False, feed="working")
+    for _ in range(8):
+        yield
+    assert abs(fl.read_json(fl.STATE_FILE, {})["until"] - trusted["until"]) < 0.1
+    assert scene["locks"] == 3 and scene["notified"] == 1
+
+    # Camera-only locks do not renew trust. Manual pause releases the camera.
+    scene["feed"] = "black"
+    while scene["locks"] < 4:
+        assert clock["t"] < trusted["until"]
+        yield
+    for _ in range(2):
+        yield
+    scene["locked"] = False
+    fl.set_paused(True, "test")
+    for _ in range(10):
+        yield
+    assert scene["active_camera"] is None and scene["locks"] == 4 and scene["notified"] == 1
+    fl.set_paused(False, "test")
+    scene.update(faces=[ME], feed="working")
+    clock["t"] = trusted["until"] + 1
+    for _ in range(5):
+        yield
+    assert fl.read_json(fl.STATE_FILE, {})["state"] == "watching"
     raise Stop()
 
 

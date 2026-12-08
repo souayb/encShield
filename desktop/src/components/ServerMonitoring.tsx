@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useMemo, useState } from "react";
 import { fleetPortKey, FleetHubSetupResult, FleetServer, FleetSource, queryFleet, savedFleetPort, setupFleetHub } from "../lib/fleet";
 import { formatBytes, formatDuration, hostOs } from "../lib/format";
-import { isTauri } from "../lib/tauri";
+import { isDesktop } from "../lib/tauri";
 import { useFleetReading } from "../lib/useFleetReading";
 import FleetExplain from "./FleetExplain";
 import FleetFeedback from "./FleetFeedback";
@@ -46,7 +46,7 @@ export default function ServerMonitoring({ active, onAiSettings, onAlertConfigur
             <option value="live">Live</option>
             <option value="demo">Demo</option>
           </select></label>
-          {isTauri && !demo && <form className="fleet-toolbar" onSubmit={changePort}>
+          {isDesktop && !demo && <form className="fleet-toolbar" onSubmit={changePort}>
             <label>API port <input type="number" min={1} max={65535} step={1} required value={portDraft} onChange={(event) => setPortDraft(event.target.value)} /></label>
             <button type="submit">Apply</button>
           </form>}

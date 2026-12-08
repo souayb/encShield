@@ -4,6 +4,11 @@ import type { ConnectionView, IpScope, NetFlag, Severity, SignatureInfo } from "
 // "app X talked to host Y". Sockets come and go between polls, so a call that
 // lasted a second is still visible here after its socket closes.
 
+interface SocketStatus {
+  protocol: string;
+  state: string | null;
+}
+
 export interface FlowEntry {
   key: string;
   app: string;
@@ -22,10 +27,39 @@ export interface FlowEntry {
   flags: Map<string, NetFlag>;
   firstSeen: number;
   lastSeen: number;
+  /** Protocol and state pairs from the last sample containing this flow. Older history lacks these. */
+  socketStatuses?: SocketStatus[];
   /** Open sockets for this flow in the most recent snapshot. */
   liveCount: number;
   /** Highest socket count seen in any single snapshot. */
   peakCount: number;
+}
+
+const TCP_STATES: Record<string, string> = {
+  LISTEN: "Listening",
+  LISTENING: "Listening",
+  ABHÖREN: "Listening",
+  ESTABLISHED: "Established",
+  HERGESTELLT: "Established",
+  SYNSENT: "SYN sent",
+  SYNRECEIVED: "SYN received",
+  SYNRCVD: "SYN received",
+  FINWAIT1: "FIN wait 1",
+  FINWAIT2: "FIN wait 2",
+  CLOSEWAIT: "Close wait",
+  LASTACK: "Last ACK",
+  TIMEWAIT: "Time wait",
+  CLOSING: "Closing",
+  CLOSED: "Closed",
+  BOUND: "Bound",
+  DELETETCB: "Delete TCB",
+};
+
+export function socketStateLabel(protocol: string, state?: string): string | null {
+  if (protocol === "UDP") return "Datagram";
+  const raw = state?.trim();
+  if (!raw) return null;
+  return protocol === "TCP" ? TCP_STATES[raw.toUpperCase().replace(/[\s_-]+/g, "")] ?? raw : raw;
 }
 
 const SEVERITY_RANK: Record<Severity, number> = { info: 0, medium: 1, high: 2 };
@@ -61,14 +95,18 @@ export function hostKeyFor(c: ConnectionView): { key: string; label: string } {
 
 export function mergeSnapshot(flows: Map<string, FlowEntry>, connections: ConnectionView[], at: number): Map<string, FlowEntry> {
   const next = new Map(flows);
-  const liveNow = new Map<string, number>();
+  const liveNow = new Map<string, { count: number; statuses: Map<string, SocketStatus> }>();
 
   for (const c of connections) {
     const { key: hostKey, label: hostLabel } = hostKeyFor(c);
     // Keyed by IP, not host name: DNS names often arrive a poll or two after
     // the socket, and a name-based key would split one flow into two.
     const key = `${c.processName}|${c.remoteAddress}|${c.remotePort}`;
-    liveNow.set(key, (liveNow.get(key) ?? 0) + 1);
+    const sample = liveNow.get(key) ?? { count: 0, statuses: new Map<string, SocketStatus>() };
+    const state = socketStateLabel(c.protocol, c.state);
+    sample.count++;
+    sample.statuses.set(`${c.protocol}|${state ?? ""}`, { protocol: c.protocol, state });
+    liveNow.set(key, sample);
 
     const prev = next.get(key);
     const entry: FlowEntry = prev
@@ -118,9 +156,15 @@ export function mergeSnapshot(flows: Map<string, FlowEntry>, connections: Connec
   }
 
   for (const [key, entry] of next) {
-    const live = liveNow.get(key) ?? 0;
-    if (entry.liveCount !== live || live > entry.peakCount) {
-      next.set(key, { ...entry, liveCount: live, peakCount: Math.max(entry.peakCount, live) });
+    const sample = liveNow.get(key);
+    const live = sample?.count ?? 0;
+    if (sample || entry.liveCount !== live) {
+      next.set(key, {
+        ...entry,
+        socketStatuses: sample ? [...sample.statuses.values()] : entry.socketStatuses,
+        liveCount: live,
+        peakCount: Math.max(entry.peakCount, live),
+      });
     }
   }
   return next;
