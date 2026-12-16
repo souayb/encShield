@@ -101,7 +101,9 @@ async function start() {
     // Both the script and its data belong to this temporary test profile.
     const folder = join(app.getPath("userData"), "FaceLock");
     await mkdir(folder);
-    await writeFile(join(folder, "facelock.py"), await readFile(join(root, "facelock", "facelock.py")));
+    for (const file of ["metric_training.py", "facelock.py"]) {
+      await writeFile(join(folder, file), await readFile(join(root, "facelock", file)));
+    }
     process.env.FACELOCK_HOME = folder;
   }
   const { createDesktopCommand, recycleBinDialog, lockDialog } = await import("../dist-electron/backend.mjs");
@@ -299,6 +301,9 @@ async function testFaceLockPage(contents) {
         const toggle = document.querySelector('[name="lock_on_unverified_input"]');
         if (!toggle || toggle.matches(':disabled') || !toggle.form.querySelector('[type=submit]').disabled) return null;
         const fields = toggle.form.elements;
+        if (!document.querySelector('[data-train-facelock]')?.disabled) {
+          throw new Error("Local training must be visible and disabled without samples.");
+        }
         if (!fields.trust_enabled?.checked || fields.trust_after_signins?.valueAsNumber !== 2 ||
             fields.trust_window_min?.valueAsNumber !== 10 || fields.trust_minutes?.valueAsNumber !== 10) {
           throw new Error("The two-unlock override must survive keyboard rule changes and reloads.");

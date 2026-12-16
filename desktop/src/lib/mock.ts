@@ -503,6 +503,7 @@ function privacyReport(seconds: number): PrivacyReport {
 
 // FaceLock demo: one false lock to review, one stranger, a second model that isn't usable yet.
 const faceLockDemo = {
+  trained: false,
   paused: false,
   people: [{ name: "Owner", samples: { sface: 75, adaface: 0 } as Record<string, number>, crops: 0 }],
   events: [
@@ -525,7 +526,9 @@ function faceLockMock([command, target, value, extra]: string[]) {
   switch (command) {
     case "status":
       return {
-        ok: true, version: 8, monitor_version: 8, keyboard_supported: true,
+        ok: true, version: 9, monitor_version: 9, keyboard_supported: true,
+        training: { active: d.trained, saved: d.trained, min_person: 10, min_strangers: 3, strangers: 6,
+          smallest_group: Math.min(...d.people.map(p => p.samples.sface)) },
         keyboard_active: !d.paused && d.detectionRules.lock_on_unverified_input,
         home: "C:\\Users\\demo\\FaceLock", running: true, state: d.paused ? "paused" : "watching", paused: d.paused,
         model: "sface", threshold: d.settings.threshold, camera: d.settings.camera, keep_lock_photos: d.settings.keep_lock_photos, photo_days: d.settings.photo_days,
@@ -539,10 +542,17 @@ function faceLockMock([command, target, value, extra]: string[]) {
         score: { checks: 5210, typical: 0.612, lowest: 0.24 },
         hours: Array.from({ length: 30 }, (_, i) => ({ hour: String(i), checks: 200, average: 0.55 + 0.1 * Math.sin(i / 3), lowest: 0.3 })),
       };
+    case "train":
+      return { ok: true, token: "demo", eligible: true, cutoff: d.settings.threshold, allowed: 75, strangers: 6,
+        before: { rejected: 4, accepted: 0, gap: 0.06 }, after: { rejected: 2, accepted: 0, gap: 0.10 } };
+    case "apply-training":
+    case "reset-training":
+      d.trained = command === "apply-training";
+      return { ok: true };
     case "events":
       return { ok: true, events: d.events };
     case "evaluate":
-      return { ok: true, models: [{ id: "sface", threshold: d.settings.threshold, samples: 75, strangers: 1, suggested: null, you: { median: 0.914, worst5: 0.658, rejected: 0 }, others: { median: 0.08, highest5: 0.08, accepted: 0 } }] };
+      return { ok: true, models: [{ id: "sface", threshold: d.settings.threshold, samples: 75, strangers: 6, suggested: null, you: { median: 0.914, worst5: 0.658, rejected: 0 }, others: { median: 0.08, highest5: 0.08, accepted: 0 } }] };
     case "label":
       if (event) event.label = value === "--stranger" ? "stranger" : extra;
       return { ok: true };

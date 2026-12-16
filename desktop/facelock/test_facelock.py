@@ -287,8 +287,6 @@ class SimEngine:
     def embed(self, frame, f):
         return self.embed_crop(self.align(frame, f))
 
-    best_score = staticmethod(fl.FaceEngine.best_score)
-
 
 class SimCamera:
     def release(self):

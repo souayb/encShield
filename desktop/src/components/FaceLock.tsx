@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 import { confirmAction, faceLock, FaceLockEvent, FaceLockQuality, FaceLockStatus, faceLockUpdate, openPrivacyPane, pickFile, pickFolder } from "../lib/tauri";
 import { errorMessage, hostOs } from "../lib/format";
 import FaceLockRulesEditor from "./FaceLockRulesEditor";
+import FaceLockTraining from "./FaceLockTraining";
+import type { FaceLockComparison } from "../lib/tauri";
 
 const MAC = hostOs === "macos";
 const DEVICE = MAC ? "Mac" : "PC";
@@ -14,7 +16,8 @@ import LineChart from "./LineChart";
 const POLL_MS = 20_000;
 const FOLDER_KEY = "facelock.folder";
 /** The facelock.py VERSION this page was written for; an older install lacks commands the page uses. */
-const NEEDS_VERSION = 8;
+const NEEDS_VERSION = 9;
+const RULES_VERSION = 8;
 
 const STATE: Record<FaceLockStatus["state"], { label: Message; badge: string }> = {
   watching: { label: "Watching", badge: "badge-success" },
@@ -76,12 +79,13 @@ export default function FaceLock({ active }: { active: boolean }) {
   }, [active, refresh]);
 
   /** Runs one FaceLock command, then re-reads everything. */
-  async function act(label: string, args: string[], done?: string) {
+  async function act(label: string, args: string[], done?: string, onCompared?: (result: FaceLockComparison) => void) {
     setBusy(label);
     setNote(null);
     let failure: string | null = null;
     try {
-      await faceLock(folder, args);
+      const result = await faceLock<FaceLockComparison>(folder, args);
+      onCompared?.(result);
       if (done) setNote(done);
     } catch (err) {
       failure = errorMessage(err);
@@ -273,7 +277,7 @@ export default function FaceLock({ active }: { active: boolean }) {
       )}
       {status.version < NEEDS_VERSION && !busy && (
         <div className="alert alert-error alert-soft">
-          <Text message="Update FaceLock to edit detection rules." />{" "}
+          {ui(status.version < RULES_VERSION ? "Update FaceLock to edit detection rules." : "Update FaceLock to train locally.")}{" "}
           <button className="link link-primary" onClick={() => install(true)}>
             <Text message="Update FaceLock" />
           </button>
@@ -336,18 +340,18 @@ export default function FaceLock({ active }: { active: boolean }) {
             {ui(status.keyboard_active ? "Keyboard verification active" : "Keyboard verification is not active. Refresh or restart FaceLock.")}
           </div>
         )}
-      {status.version >= NEEDS_VERSION && status.detection_rules && (
+      {status.version >= RULES_VERSION && status.detection_rules && (
         <FaceLockRulesEditor
           key={`${folder}:${status.model}`}
           current={status.detection_rules}
           model={status.model}
           suggested={activeQuality?.suggested}
           keyboardSupported={!!status.keyboard_supported}
-          restartNeeded={restartNeeded}
+          restartNeeded={restartNeeded && status.version >= NEEDS_VERSION}
           busy={!!busy}
           onSave={async (changes) => {
             const saved = await act("Saving detection rules…", ["save-rules", JSON.stringify({ model: status.model, ...changes })], "Detection rules saved.");
-            if (saved && restartNeeded) {
+            if (saved && restartNeeded && status.version >= NEEDS_VERSION) {
               await act("Starting the monitor…", ["restart"]);
             }
             return saved;
@@ -355,6 +359,15 @@ export default function FaceLock({ active }: { active: boolean }) {
         />
       )}
 
+      {status.training && (
+        <FaceLockTraining
+          key={JSON.stringify([folder, status.model, status.threshold, status.training])}
+          model={status.model} training={status.training} busy={!!busy} restartNeeded={restartNeeded}
+          onCompare={callback => act(ui("Training locally…"), ["train", status.model], undefined, callback)}
+          onApply={token => act(ui("Saving…"), ["apply-training", status.model, token])}
+          onReset={() => act(ui("Saving…"), ["reset-training"])}
+        />
+      )}
       <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
         <div className={`stat ${status.locks.false_week > 0 ? "bg-error/10" : ""}`}>
           <span className="stat-title"><Text message="False locks, 7 days" /></span>

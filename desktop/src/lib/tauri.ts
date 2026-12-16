@@ -794,7 +794,28 @@ export interface FaceLockRules {
   trust_minutes: number;
 }
 
+export interface FaceLockTrainingStatus {
+  active: boolean;
+  saved: boolean;
+  min_person: number;
+  min_strangers: number;
+  smallest_group: number;
+  strangers: number;
+}
+
+type TrainingScores = { rejected: number; accepted: number; gap: number };
+export interface FaceLockComparison {
+  token: string;
+  eligible: boolean;
+  cutoff: number;
+  allowed: number;
+  strangers: number;
+  before: TrainingScores;
+  after: TrainingScores;
+}
+
 export interface FaceLockStatus {
+  training?: FaceLockTrainingStatus;
   version: number;
   monitor_version?: number | null;
   keyboard_supported?: boolean;

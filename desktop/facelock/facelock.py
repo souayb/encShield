@@ -17,6 +17,7 @@ Commands used by the EncShield app (each prints one JSON object):
   model-add PATH --name NAME | model-use NAME | model-remove NAME
   set KEY VALUE                                   threshold, keep_lock_photos, photo_days, strikes_to_lock, camera
   save-rules JSON                                 save the detection rules together
+  train | apply-training TOKEN | reset-training    compare, enable or remove local metric training
   restart                                         restart the login task's monitor
 
 Everything stays local, under the folder holding this file (or FACELOCK_HOME):
@@ -28,6 +29,7 @@ Everything stays local, under the folder holding this file (or FACELOCK_HOME):
 import argparse
 import base64
 import ctypes
+import hashlib
 import json
 import logging
 import os
@@ -40,9 +42,10 @@ import time
 
 import cv2
 import numpy as np
+import metric_training as metric
 
 # Raise with every change the app's page depends on, together with NEEDS_VERSION in src/components/FaceLock.tsx.
-VERSION = 8
+VERSION = 9
 CAMERA_STARTUP_SEC = 8
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Data folder. Tests point FACELOCK_HOME at a temporary folder.
@@ -61,6 +64,7 @@ PAUSE_FILE = P("PAUSED")
 LOG_FILE = P("facelock.log")
 STATE_FILE = P("state.json")
 STATS_FILE = P("stats.json")
+TRAINING_FILE = P("training.json")
 STAMP_FILE = P("people", ".stamp")  # touched whenever samples change, so the monitor reloads
 BUILTIN_MODEL = "sface"
 DEFAULT_PERSON = "Owner"
@@ -495,10 +499,6 @@ class FaceEngine:
     def embed(self, frame, face):
         return self.embed_crop(self.align(frame, face))
 
-    @staticmethod
-    def best_score(feat, owner):
-        return float(np.max(owner @ feat.ravel()))
-
 
 def pose(face):
     """(yaw, pitch) from YuNet landmarks; about (0, 0.55) when looking straight at the camera."""
@@ -526,7 +526,7 @@ def iou(a, b):
 def look(eng, owner, frame, cfg, include_distant=False):
     """Best allowed-person score for each relevant face. None means unverified."""
     faces = [f for f in eng.faces(frame) if include_distant or f[2] >= cfg["min_face_width"]]
-    return faces, [eng.best_score(eng.embed(frame, f), owner) if frontal(f, cfg) else None for f in faces]
+    return faces, [owner.score(eng.embed(frame, f)) if frontal(f, cfg) else None for f in faces]
 
 
 def pick_owner(faces, scores, track, cfg):
@@ -990,9 +990,105 @@ def cmd_enroll(cfg, args):
     out({"ok": True, "person": name, "added": len(crops), "samples": len(person_samples(name, active_model(cfg)))})
 
 
+def stranger_samples(model):
+    path = P("strangers", model + ".npy")
+    return np.load(path, allow_pickle=False) if os.path.exists(path) else np.zeros((0, 0), np.float32)
+
+
+def training_data(cfg):
+    """Bind the preview to the model, cutoff, labels and exact local sample data."""
+    model = active_model(cfg)
+    spec = model_specs(cfg)[model]
+    names = people()
+    groups = [person_samples(name, model) for name in names]
+    negatives = stranger_samples(model)
+    path = spec["path"]
+    stamp = os.stat(path).st_mtime_ns if os.path.isfile(path) else None
+    digest = hashlib.sha256(json.dumps([VERSION, model, spec, stamp, names], sort_keys=True).encode())
+    for rows in [*groups, negatives]:
+        digest.update(str((rows.shape, rows.dtype)).encode())
+        digest.update(rows.tobytes())
+    return groups, negatives, digest.hexdigest()
+
+
+def active_weights(cfg, token, dim):
+    """Invalid or obsolete profiles must fall back to the original matcher."""
+    profile = read_json(TRAINING_FILE, None)
+    if not isinstance(profile, dict) or profile.get("token") != token or profile.get("model") != active_model(cfg):
+        return None
+    try:
+        weights = np.asarray(profile["weights"], dtype=np.float32)
+    except (ValueError, KeyError, TypeError, OverflowError):
+        return None
+    if (weights.shape != (dim,) or not np.isfinite(weights).all()
+            or weights.min() < np.float32(metric.MIN_WEIGHT) or weights.max() > np.float32(metric.MAX_WEIGHT)):
+        return None
+    return weights
+
+
+def training_status(cfg):
+    groups, negatives, token = training_data(cfg)
+    try:
+        smallest = min((len(metric.distinct(group)) for group in groups), default=0)
+        count = len(metric.distinct(negatives))
+    except ValueError:
+        # A bad training sample should not prevent editing the other detection rules.
+        smallest = count = 0
+    active = bool(smallest and active_weights(cfg, token, groups[0].shape[1]) is not None)
+    return {"active": active, "saved": os.path.exists(TRAINING_FILE),
+            "min_person": metric.MIN_PERSON, "min_strangers": metric.MIN_STRANGERS,
+            "smallest_group": smallest, "strangers": count}
+
+
+def cmd_train(cfg, args):
+    groups, strangers, token = training_data(cfg)
+    if args.target != active_model(cfg):
+        fail("The active model changed. Refresh FaceLock and try again.")
+    if args.command == "apply-training" and args.value != token:
+        fail("Samples or settings changed. Train again to compare the new results.")
+    try:
+        weights, report = metric.compare([metric.distinct(g) for g in groups], metric.distinct(strangers),
+                                         model_specs(cfg)[active_model(cfg)]["threshold"])
+    except ValueError as exc:
+        fail(str(exc))
+    if args.command == "apply-training":
+        if not report["eligible"]:
+            fail("This result did not pass the comparison.")
+        if training_data(load_config())[2] != token:
+            fail("Samples or settings changed. Train again to compare the new results.")
+        # Never accept weights supplied by a client or alter the underlying embeddings.
+        write_json(TRAINING_FILE, {"model": active_model(cfg), "token": token, "weights": weights.tolist()})
+    out({"ok": True, "token": token, **report})
+
+
+def cmd_reset_training(cfg, args):
+    try:
+        os.remove(TRAINING_FILE)
+    except FileNotFoundError:
+        pass
+    out({"ok": True})
+
+
+class Gallery:
+    """Apply the same metric to saved templates and live queries, never to stored data."""
+    def __init__(self, cfg):
+        model = active_model(cfg)
+        samples, _ = allowed_samples(model)
+        self.weights = None
+        if len(samples) and os.path.exists(TRAINING_FILE):
+            self.weights = active_weights(cfg, training_data(cfg)[2], samples.shape[1])
+        self.rows = metric.project(samples, self.weights)
+
+    def __len__(self):
+        return len(self.rows)
+
+    def score(self, embedding):
+        return float(np.max(self.rows @ metric.project(embedding.ravel(), self.weights)))
+
+
 def load_allowed(cfg):
-    owner, _ = allowed_samples(active_model(cfg))
-    if not len(owner):
+    owner = Gallery(cfg)
+    if not owner:
         sys.exit("No enrolled face for this model. Run:  python facelock.py enroll")
     return owner
 
@@ -1036,7 +1132,8 @@ def cmd_test(cfg, args):
 
 def data_version():
     """Changes whenever the config or anybody's samples change: the monitor then reloads both."""
-    return tuple(os.path.getmtime(p) if os.path.exists(p) else 0 for p in (CONFIG_FILE, STAMP_FILE))
+    return tuple(os.stat(p).st_mtime_ns if os.path.exists(p) else 0
+                 for p in (CONFIG_FILE, STAMP_FILE, TRAINING_FILE))
 
 
 def request_lock(feed):
@@ -1099,14 +1196,16 @@ def cmd_run(cfg, args):
                 # The app changed the settings, the model, or somebody's samples: pick them up.
                 version = data_version()
                 new_cfg = runtime_config(load_config())
-                new_owner, _ = allowed_samples(active_model(new_cfg))
+                new_owner = Gallery(new_cfg)
                 if len(new_owner):
                     if active_model(new_cfg) != eng.model:
                         eng = FaceEngine(new_cfg)
                     if new_cfg["camera"] != cfg["camera"]:
                         camera = new_cfg["camera"]
-                    if detection_rules(new_cfg, new_cfg["match_threshold"]) != detection_rules(cfg, cfg["match_threshold"]):
+                    if (not np.array_equal(new_owner.weights, owner.weights)
+                            or detection_rules(new_cfg, new_cfg["match_threshold"]) != detection_rules(cfg, cfg["match_threshold"])):
                         strikes = unclear = 0
+                        track = None
                         next_check = tick
                     if any(new_cfg[key] != cfg[key] for key in TRUST_KEYS):
                         signins, trust_until = [], 0.0
@@ -1293,6 +1392,7 @@ def cmd_status(cfg, args):
         "photo_days": cfg["photo_days"],
         "strikes_to_lock": cfg["strikes_to_lock"],
         "detection_rules": detection_rules(cfg, specs[model]["threshold"]),
+        "training": training_status(cfg),
         "people": [{"name": n, "samples": {m: int(len(person_samples(n, m))) for m in specs}, "crops": len(person_crops(n))}
                    for n in people()],
         "models": [{"id": m, "builtin": s["builtin"], "path": s["path"], "exists": os.path.exists(s["path"]),
@@ -1341,6 +1441,7 @@ def cmd_label(cfg, args):
             path = P("strangers", event["model"] + ".npy")
             new = np.asarray([event["embedding"]], np.float32)
             np.save(path, np.vstack([np.load(path), new]) if os.path.exists(path) else new)
+            touch_samples()
     elif args.person:
         label = check_name(args.person)
         # Only a face that was looking at the camera makes a good sample.
@@ -1506,16 +1607,20 @@ def best_threshold(me, others):
 def evaluate_model(cfg, model):
     """How well `model` separates the allowed people from labelled strangers, from stored embeddings."""
     spec = model_specs(cfg)[model]
+    weights = Gallery(cfg).weights if model == active_model(cfg) else None
     genuine = []
     for name in people():
         s = person_samples(name, model)
         if len(s) >= 2:
+            s = metric.project(s, weights)
             sim = s @ s.T
             np.fill_diagonal(sim, -1)
             genuine += [float(x) for x in sim.max(axis=1)]  # each sample against the person's other samples
     allowed, _ = allowed_samples(model)
-    path = P("strangers", model + ".npy")
-    strangers = np.load(path) if os.path.exists(path) else np.zeros((0, 0), np.float32)
+    allowed = metric.project(allowed, weights)
+    strangers = stranger_samples(model)
+    if len(strangers):
+        strangers = metric.project(strangers, weights)
     impostor = [float(x) for x in (strangers @ allowed.T).max(axis=1)] if len(strangers) and len(allowed) else []
     t = spec["threshold"]
     result = {"id": model, "threshold": t, "samples": int(len(allowed)), "strangers": int(len(strangers)), "suggested": None}
@@ -1527,7 +1632,7 @@ def evaluate_model(cfg, model):
         i = np.asarray(impostor)
         result["others"] = {"median": round(float(np.median(i)), 3), "highest5": round(float(np.percentile(i, 95)), 3),
                             "accepted": round(float(np.mean(i >= t)), 4)}
-    if len(genuine) >= 10 and len(impostor) >= 5:
+    if weights is None and len(genuine) >= 10 and len(impostor) >= 5:
         result["suggested"] = round(best_threshold(genuine, impostor), 3)
     return result
 
@@ -1554,6 +1659,7 @@ def cmd_restart(cfg, args):
 
 
 COMMANDS = {
+    "train": cmd_train, "apply-training": cmd_train, "reset-training": cmd_reset_training,
     "cameras": cmd_cameras, "enroll": cmd_enroll, "test": cmd_test, "run": cmd_run,
     "status": cmd_status, "events": cmd_events, "photo": cmd_photo, "label": cmd_label,
     "person-remove": cmd_person_remove, "person-rename": cmd_person_rename, "model-add": cmd_model_add, "model-use": cmd_model_use,

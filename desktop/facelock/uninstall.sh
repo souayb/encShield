@@ -7,7 +7,7 @@ launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
 rm -f "$HOME/Library/LaunchAgents/$label.plist" "$HOME/Desktop/FaceLock Emergency Stop.command"
 pkill -f "$root/facelock.py run" 2>/dev/null || true
 if [ "${1:-}" = "--remove-face-data" ]; then
-  rm -rf "$root/people" "$root/owner.npy"
+  rm -rf "$root/people" "$root/owner.npy" "$root/training.json"
   echo "Face data deleted."
 fi
 echo "FaceLock removed from login and stopped."

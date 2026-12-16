@@ -15,7 +15,7 @@ const resources = [
   "dist", "dist-electron", "electron/main.mjs", "electron/preload.cjs", "electron/command-watch.ps1",
   "electron/process-audit.ps1",
   "live/system.ps1", "live/processes.ps1", "live/instances.ps1", "core/scripts",
-  "facelock/facelock.py", "facelock/install.ps1", "facelock/uninstall.ps1",
+  "facelock/facelock.py", "facelock/metric_training.py", "facelock/install.ps1", "facelock/uninstall.ps1",
   "facelock/emergency-stop.cmd", "facelock/requirements.txt",
   "facelock/install.sh", "facelock/uninstall.sh", "facelock/emergency-stop.command",
   "monitoring/setup-hub.ps1", "monitoring/setup-server.ps1", "monitoring/start-relay.ps1",

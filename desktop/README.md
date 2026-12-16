@@ -211,7 +211,9 @@ Run `npm run test:processes` to verify the read-only Windows scan and **Scan aga
 Run `npm run test:facelock` on Windows with the FaceLock Python dependencies installed to verify
 that **Require allowed faces when typing** starts off and can be saved, reloaded and disabled.
 The test uses a temporary folder and does not start the monitor. Run `python facelock/test_facelock.py`
-for simulated keyboard, camera and session checks.
+for simulated keyboard, camera and session checks. Run `python facelock/test_metric_training.py`
+for synthetic triplet training, validation, activation and reset tests. See
+[FaceLock local training](facelock/README.md#local-training) for sample requirements and limits.
 
 ### Windows command protection
 

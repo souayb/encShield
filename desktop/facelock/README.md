@@ -12,6 +12,44 @@ It needs no cloud service and no admin rights.
 - **Any other face is a newcomer.** A clearly unknown face locks after `strikes_to_lock` checks. A newcomer whose face can't be checked (covered, turned) locks after `unclear_strikes_to_lock` checks (about 3 s).
 - While the session is locked or the monitor is paused, the camera is released so Windows Hello, Teams and other apps can use it.
 
+## Local training
+
+Open **Advanced → FaceLock → Local training**. Version 9 adds optional training for the
+active recognition model. FaceLock keeps the original SFace or custom ONNX network and the
+enrollment samples intact. The comparison uses saved embeddings on this device. It does
+not open the camera, upload data, or change any lock settings.
+
+1. Use **Allowed people → Add samples** with different lighting, glasses and natural head
+   angles. Each person needs at least 10 distinct embeddings for the active model.
+2. In **Review locks**, label only clear faces you are sure about. A lock marked **A stranger**
+   contributes a negative example if it has an embedding for this model. Training needs at
+   least three distinct negative examples. Camera failures, typing timeouts, unverified
+   faces and unreviewed locks never supply negative examples.
+3. Choose **Train and compare**. Review the counts of rejected enrolled samples and accepted
+   stranger samples at the current cutoff. These counts refer to samples, not distinct people.
+   The score gap is the lowest genuine score minus the highest stranger score.
+4. **Apply trained weights** is a separate action. **Restore original model** removes the
+   local weights. The monitor reloads both changes. Training never resumes a paused monitor.
+
+The training step learns bounded per-coordinate weights for cosine similarity with a smooth
+triplet loss. Each anchor uses its least similar same-person training sample and the most
+similar reviewed stranger. Other allowed people never serve as strangers. Three contiguous
+folds hold out a block of each person's samples and of the stranger samples in turn.
+Held-out genuine samples are scored against the same person's remaining templates. Stranger
+samples are scored against all enrolled templates. Repeated frames from one session and
+multiple events from the same person can correlate across folds. A small or biased set of
+reviewed locks cannot establish real-world accuracy. Use varied samples from separate sessions.
+
+Application requires fewer errors or a score gap improvement over 0.001, no newly rejected
+enrolled samples and no accepted strangers in validation or the final fit. Applying recomputes
+the result and checks that the preview still matches the inputs. Only the active profile is
+stored in `training.json`. Treat it as sensitive local data. If the model, cutoff, labels or
+samples no longer match, the original matcher is used. Camera availability and face pose are
+checked separately, so training cannot fix missing frames or a covered face.
+
+Run `python test_metric_training.py` and `python test_facelock.py` from this folder for
+tests with synthetic embeddings and a simulated monitor.
+
 ## Require allowed faces when typing (Windows)
 
 In **Advanced → FaceLock → Detection rules**, enable **Require allowed faces when typing** and save.

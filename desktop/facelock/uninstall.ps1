@@ -7,5 +7,5 @@ Unregister-ScheduledTask -TaskName 'FaceLock' -Confirm:$false -ErrorAction Silen
 Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" |
   Where-Object { $_.CommandLine -like '*facelock.py*run*' } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-if ($RemoveFaceData) { Remove-Item "$root\owner.npy" -ErrorAction SilentlyContinue; Write-Host "Face data deleted." }
+if ($RemoveFaceData) { Remove-Item "$root\owner.npy", "$root\training.json" -ErrorAction SilentlyContinue; Write-Host "Legacy owner data and training weights removed." }
 Write-Host "FaceLock removed from login and stopped."
