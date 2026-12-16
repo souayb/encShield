@@ -1,3 +1,5 @@
+import ErrorDetails from "./ErrorDetails";
+import { Text, useLanguage } from "../lib/i18n";
 import { useEffect, useMemo, useState } from "react";
 import { confirmAction, InstalledApp, listInstalledApps, uninstallApp } from "../lib/tauri";
 import { errorMessage, formatBytes, hostOs } from "../lib/format";
@@ -15,6 +17,7 @@ function isRecent(app: InstalledApp): boolean {
 }
 
 export default function InstalledApps() {
+  const { t: ui } = useLanguage();
   const [apps, setApps] = useState<InstalledApp[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -103,53 +106,53 @@ export default function InstalledApps() {
     <div className="flex flex-col gap-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1>Installed Apps</h1>
+          <h1><Text message="Installed Apps" /></h1>
           <p className="text-base-content/60">
             {MAC
-              ? "Apps in Applications and ~/Applications, as Finder shows them. Uninstall moves the app to the Trash; apps that are part of macOS can't be removed."
-              : "Desktop programs registered with Windows, the same list as Settings › Apps. Uninstall runs each program's own uninstaller."}
+              ? ui("Apps in Applications and ~/Applications, as Finder shows them. Uninstall moves the app to the Trash; apps that are part of macOS can't be removed.")
+              : ui("Desktop programs registered with Windows, the same list as Settings › Apps. Uninstall runs each program's own uninstaller.")}
           </p>
         </div>
         <button className="btn btn-sm" onClick={refresh} disabled={loading}>
-          {loading ? "Loading…" : "Refresh"}
+          {loading ? ui("Loading…") : ui("Refresh")}
         </button>
       </header>
 
       <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
         <div className="stat">
-          <span className="stat-title">Programs</span>
+          <span className="stat-title"><Text message="Programs" /></span>
           <span className="stat-value text-2xl">{apps.length || "–"}</span>
         </div>
         <div className="stat">
-          <span className="stat-title">Reported size</span>
+          <span className="stat-title"><Text message="Reported size" /></span>
           <span className="stat-value text-2xl">{apps.length ? formatBytes(totalBytes) : "–"}</span>
-          <span className="stat-desc">as recorded by each installer</span>
+          <span className="stat-desc"><Text message="as recorded by each installer" /></span>
         </div>
         <div className={`stat ${recent ? "bg-error/10" : ""}`}>
-          <span className="stat-title">Installed or updated, last {RECENT_DAYS} days</span>
+          <span className="stat-title"><Text message="Installed or updated, last {count} days" values={{ count: RECENT_DAYS }} /></span>
           <span className="stat-value text-2xl">{apps.length ? recent : "–"}</span>
-          <span className="stat-desc">{recent ? "check you recognise them" : "nothing new"}</span>
+          <span className="stat-desc">{ui(recent ? "check you recognise them" : "nothing new")}</span>
         </div>
       </div>
 
-      {error && <div className="alert alert-error alert-soft whitespace-pre-line">{error}</div>}
+      {error && <div className="alert alert-error alert-soft whitespace-pre-line"><ErrorDetails error={error} /></div>}
       {notice && <div className="alert alert-info alert-soft">{notice}</div>}
 
       <section className="card card-border bg-base-100 p-4 gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2>{selected.size ? `${selected.size} selected` : "Programs"}</h2>
+          <h2>{selected.size ? `${selected.size} selected` : ui("Programs")}</h2>
           <div className="flex flex-wrap items-center gap-3">
             {selected.size > 0 && (
               <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => uninstall(selectedApps)}>
-                {busy ? "Starting…" : `Uninstall ${selected.size} app${selected.size > 1 ? "s" : ""}`}
+                {busy ? ui("Starting…") : `Uninstall ${selected.size} app${selected.size > 1 ? "s" : ""}`}
               </button>
             )}
-            <SearchField placeholder="Filter applications" value={search} onChange={setSearch} />
+            <SearchField placeholder={ui("Filter applications")} value={search} onChange={setSearch} />
           </div>
         </div>
-        {!isAdmin && !loading && <p className="text-base-content/60 text-xs">Programs installed for all users may ask for administrator rights when you uninstall them.</p>}
+        {!isAdmin && !loading && <p className="text-base-content/60 text-xs"><Text message="Programs installed for all users may ask for administrator rights when you uninstall them." /></p>}
         {loading && apps.length === 0 ? (
-          <p className="text-base-content/60">Reading the list of installed programs…</p>
+          <p className="text-base-content/60"><Text message="Reading the list of installed programs…" /></p>
         ) : searchExcludesEveryEntry(search, apps.length, visible.length) ? (
           <SearchEmptyNotice onClear={() => setSearch("")} />
         ) : (
@@ -158,11 +161,11 @@ export default function InstalledApps() {
               <thead>
                 <tr>
                   <th></th>
-                  <SortHeader label="Name" k="name" current={sortKey} onSort={setSortKey} />
-                  <SortHeader label="Publisher" k="publisher" current={sortKey} onSort={setSortKey} />
-                  <th>Version</th>
-                  <SortHeader label="Installed" k="installDate" current={sortKey} onSort={setSortKey} />
-                  <SortHeader label="Size" k="sizeBytes" current={sortKey} onSort={setSortKey} />
+                  <SortHeader label={ui("Name")} k="name" current={sortKey} onSort={setSortKey} />
+                  <SortHeader label={ui("Publisher")} k="publisher" current={sortKey} onSort={setSortKey} />
+                  <th><Text message="Version" /></th>
+                  <SortHeader label={ui("Installed")} k="installDate" current={sortKey} onSort={setSortKey} />
+                  <SortHeader label={ui("Size")} k="sizeBytes" current={sortKey} onSort={setSortKey} />
                   <th></th>
                 </tr>
               </thead>
@@ -181,11 +184,11 @@ export default function InstalledApps() {
                     <td title={app.location || undefined}>
                       {app.name}
                       {isRecent(app) && (
-                        <span className="badge badge-sm badge-soft badge-warning" title="Installed or updated in the last two weeks">
-                          Recent
+                        <span className="badge badge-sm badge-soft badge-warning" title={ui("Installed or updated in the last two weeks")}>
+                          <Text message="Recent" />
                         </span>
                       )}
-                      {app.scope === "user" && <span className="badge badge-sm badge-soft badge-info">Just you</span>}
+                      {app.scope === "user" && <span className="badge badge-sm badge-soft badge-info"><Text message="Just you" /></span>}
                     </td>
                     <td className={app.publisher ? "" : "text-base-content/60"}>{app.publisher || "No publisher"}</td>
                     <td className="text-base-content/60 text-xs">{app.version}</td>
@@ -194,10 +197,10 @@ export default function InstalledApps() {
                     <td className="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
                       {app.canUninstall ? (
                         <button className="link link-primary text-error" disabled={busy} onClick={() => uninstall([app])}>
-                          Uninstall
+                          <Text message="Uninstall" />
                         </button>
                       ) : (
-                        <span className="text-base-content/60 text-xs">{MAC ? "part of macOS" : "no uninstaller"}</span>
+                        <span className="text-base-content/60 text-xs">{MAC ? "part of macOS" : ui("no uninstaller")}</span>
                       )}
                     </td>
                   </tr>

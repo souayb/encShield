@@ -1,3 +1,6 @@
+import { translateKnown, type Message } from "../lib/messages";
+import ErrorDetails, { TechnicalDetails } from "./ErrorDetails";
+import { Text, useLanguage } from "../lib/i18n";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { AdminAccessReport, AdminEvent, getAdminAccess } from "../lib/tauri";
 import { errorMessage } from "../lib/format";
@@ -36,6 +39,7 @@ const KIND: Record<AdminEvent["kind"], { label: string; icon: IconName }> = {
 
 /** When administrator rights were used on this computer, by whom, and for what. */
 export default function AdminAccess({ active }: { active: boolean }) {
+  const { language, t: ui } = useLanguage();
   const [hours, setHours] = useState(24);
   const [report, setReport] = useState<AdminAccessReport | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -93,17 +97,16 @@ export default function AdminAccess({ active }: { active: boolean }) {
     <div className="flex flex-col gap-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-3xl">
-          <h1>Admin Access</h1>
+          <h1><Text message="Admin Access" /></h1>
           <p className="text-base-content/60">
-            Every time administrator rights were used on this computer: password prompts, commands run as root, remote sign-ins, and attempts that failed. Read
-            from the system's own logs; nothing is changed.
+            <Text message="Every time administrator rights were used on this computer: password prompts, commands run as root, remote sign-ins, and attempts that failed. Read from the system's own logs; nothing is changed." />
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <select className="select select-sm w-auto" value={hours} onChange={(e) => setHours(Number(e.target.value))} aria-label="History window">
+          <select className="select select-sm w-auto" value={hours} onChange={(e) => setHours(Number(e.target.value))} aria-label={ui("History window")}>
             {WINDOWS.map((w) => (
               <option key={w.hours} value={w.hours}>
-                {w.label}
+                {translateKnown(language, w.label)}
               </option>
             ))}
           </select>
@@ -114,8 +117,8 @@ export default function AdminAccess({ active }: { active: boolean }) {
               refreshAdminWatch();
             }}
             disabled={loading}
-            aria-label="Refresh"
-            title="Refresh"
+            aria-label={ui("Refresh")}
+            title={ui("Refresh")}
           >
             {loading ? <span className="loading loading-spinner loading-xs" /> : <Icon name="refresh" />}
           </button>
@@ -124,14 +127,14 @@ export default function AdminAccess({ active }: { active: boolean }) {
 
       {error && (
         <div role="alert" className="alert alert-error alert-soft">
-          {error}
+          <ErrorDetails error={error} />
         </div>
       )}
       {report?.error && <ReportError error={report.error} />}
 
       {!report && !error && (
         <div className="card card-border flex-row items-center gap-3 bg-base-100 p-4">
-          <span className="loading loading-spinner loading-sm" /> Reading the last three days of the system log… the first look takes about 10 seconds.
+          <span className="loading loading-spinner loading-sm" /> <Text message="Reading the last three days of the system log… the first look takes about 10 seconds." />
         </div>
       )}
 
@@ -139,16 +142,16 @@ export default function AdminAccess({ active }: { active: boolean }) {
         <>
           <div className="stats stats-vertical w-full border border-base-300 bg-base-100 lg:stats-horizontal">
             <div className="stat">
-              <span className="stat-title">Last admin access</span>
+              <span className="stat-title"><Text message="Last admin access" /></span>
               <span className="stat-value text-2xl">{last ? ago(last.atMs) : "None"}</span>
-              <span className="stat-desc truncate" title={last ? `${last.title}: ${last.detail}` : undefined}>
-                {last ? `${last.detail || last.title}${last.app ? ` · ${last.app}` : ""}` : `nothing since ${new Date(report.historySinceMs).toLocaleString()}`}
+              <span className="stat-desc truncate" >
+                {last ? (last.app ?? ui(last.success ? "Access succeeded" : "Access failed or was refused")) : ui("Nothing since {time}", { time: new Date(report.historySinceMs).toLocaleString(language) })}
               </span>
             </div>
-            <Stat title="Password prompts" value={counts.approvals} desc="admin password accepted" />
-            <Stat title="Commands as root" value={counts.commands} desc="sudo, su, pkexec" />
-            <Stat title="Remote sign-ins" value={counts.remote} desc="SSH or Remote Desktop" tone={counts.remote ? "warning" : undefined} />
-            <Stat title="Failed or refused" value={counts.failed} desc="wrong password, denied" tone={seriousFailures ? "error" : undefined} />
+            <Stat title={ui("Password prompts")} value={counts.approvals} desc="admin password accepted" />
+            <Stat title={ui("Commands as root")} value={counts.commands} desc="sudo, su, pkexec" />
+            <Stat title={ui("Remote sign-ins")} value={counts.remote} desc="SSH or Remote Desktop" tone={counts.remote ? "warning" : undefined} />
+            <Stat title={ui("Failed or refused")} value={counts.failed} desc="wrong password, denied" tone={seriousFailures ? "error" : undefined} />
           </div>
 
           <ActivityStrip events={events} hours={hours} />
@@ -157,11 +160,11 @@ export default function AdminAccess({ active }: { active: boolean }) {
             <section className="card card-border gap-3 bg-base-100 p-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2">
-                  <Icon name="alert" className="size-4 text-warning" /> Worth a look
+                  <Icon name="alert" className="size-4 text-warning" /> <Text message="Worth a look" />
                 </h2>
                 {counts.attention > attention.length && (
                   <button className="btn btn-ghost btn-xs" onClick={() => setFilter("attention")}>
-                    Show all {counts.attention}
+                    <Text message="Show all" /> {counts.attention}
                   </button>
                 )}
               </div>
@@ -170,10 +173,10 @@ export default function AdminAccess({ active }: { active: boolean }) {
                   <li key={eventKey(e)} className="list-row items-center">
                     <KindIcon e={e} />
                     <div className="min-w-0">
-                      <div className="font-medium">{e.title}</div>
-                      <div className="truncate text-xs text-base-content/60">{explain(e)}</div>
+                      <div className="font-medium">{translateKnown(language, KIND[e.kind]?.label ?? e.kind)}</div>
+                      <div className="truncate text-xs text-base-content/60">{ui(e.success ? "Access succeeded" : "Access failed or was refused")}</div>
                     </div>
-                    <span className="text-xs whitespace-nowrap text-base-content/60" title={new Date(e.atMs).toLocaleString()}>
+                    <span className="text-xs whitespace-nowrap text-base-content/60" title={new Date(e.atMs).toLocaleString(language)}>
                       {ago(e.atMs)}
                     </span>
                   </li>
@@ -184,35 +187,35 @@ export default function AdminAccess({ active }: { active: boolean }) {
 
           <section className="card card-border gap-3 bg-base-100 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2>Timeline</h2>
+              <h2><Text message="Timeline" /></h2>
               <div className="flex flex-wrap items-center gap-2">
-                <SearchField value={search} onChange={setSearch} placeholder="Filter: user, app, command, address" />
+                <SearchField value={search} onChange={setSearch} placeholder={ui("Filter: user, app, command, address")} />
                 <button className="btn btn-sm" onClick={() => download(`admin-access-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(shown))} disabled={shown.length === 0}>
-                  <Icon name="download" /> Export CSV
+                  <Icon name="download" /> <Text message="Export CSV" />
                 </button>
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
               {FILTERS.filter((f) => f.id !== "attention" || counts.attention > 0).map((f) => (
                 <button key={f.id} className={`btn btn-sm rounded-full ${filter === f.id ? "btn-active" : ""}`} onClick={() => setFilter(f.id)} aria-pressed={filter === f.id}>
-                  {f.label} <span className="text-base-content/60 tabular-nums">{counts[f.id]}</span>
+                  {translateKnown(language, f.label)} <span className="text-base-content/60 tabular-nums">{counts[f.id]}</span>
                 </button>
               ))}
             </div>
             {shown.length === 0 ? (
               <p className="py-6 text-center text-base-content/60">
-                {events.length === 0 ? `No administrator access recorded since ${new Date(report.historySinceMs).toLocaleString()}.` : "Nothing matches this filter."}
+                {events.length === 0 ? ui("No administrator access recorded since {time}.", { time: new Date(report.historySinceMs).toLocaleString(language) }) : ui("Nothing matches this filter.")}
               </p>
             ) : (
               <div className="max-h-[36rem] overflow-auto">
                 <table className="table table-sm table-pin-rows">
                   <thead>
                     <tr>
-                      <th>When</th>
-                      <th>Event</th>
-                      <th>What for</th>
-                      <th>Who</th>
-                      <th>From</th>
+                      <th><Text message="When" /></th>
+                      <th><Text message="Event" /></th>
+                      <th><Text message="What for" /></th>
+                      <th><Text message="Who" /></th>
+                      <th><Text message="From" /></th>
                       <th className="w-0" />
                     </tr>
                   </thead>
@@ -224,10 +227,10 @@ export default function AdminAccess({ active }: { active: boolean }) {
                         <Fragment key={key}>
                           <tr className={`cursor-pointer hover:bg-base-200/60 ${e.atMs > newSince ? "bg-primary/5" : ""}`} onClick={() => setOpen(expanded ? null : key)}>
                             <td className="whitespace-nowrap">
-                              <div className="text-xs tabular-nums">{new Date(e.atMs).toLocaleString()}</div>
+                              <div className="text-xs tabular-nums">{new Date(e.atMs).toLocaleString(language)}</div>
                               <div className="text-xs text-base-content/50">
                                 {ago(e.atMs)}
-                                {e.atMs > newSince && <span className="badge badge-primary badge-xs ml-1.5">new</span>}
+                                {e.atMs > newSince && <span className="badge badge-primary badge-xs ml-1.5"><Text message="new" /></span>}
                               </div>
                             </td>
                             <td>
@@ -236,7 +239,7 @@ export default function AdminAccess({ active }: { active: boolean }) {
                                 <div className="min-w-0">
                                   <div className="font-medium">{e.title}</div>
                                   <div className="flex gap-1">
-                                    <span className="badge badge-xs badge-ghost">{KIND[e.kind]?.label ?? e.kind}</span>
+                                    <span className="badge badge-xs badge-ghost">{ui(e.success ? "Access succeeded" : "Access failed or was refused")}</span>
                                     {e.severity !== "info" && <span className={`${sevBadge(e.severity)} badge-xs`}>{e.severity === "high" ? "high" : "check"}</span>}
                                   </div>
                                 </div>
@@ -248,7 +251,7 @@ export default function AdminAccess({ active }: { active: boolean }) {
                                   {e.command}
                                 </code>
                               ) : (
-                                <span className="text-sm">{e.detail}</span>
+                                <span className="text-sm"><Text message={e.success ? "Access succeeded" : "Access failed or was refused"} /></span>
                               )}
                             </td>
                             <td className="whitespace-nowrap text-sm">
@@ -276,7 +279,7 @@ export default function AdminAccess({ active }: { active: boolean }) {
                 </table>
               </div>
             )}
-            <p className="text-xs text-base-content/60">{sourceNote(report.platform)} History goes back to {new Date(report.historySinceMs).toLocaleString()}.</p>
+            <p className="text-xs text-base-content/60">{sourceNote(report.platform)} {ui("History goes back to {time}.", { time: new Date(report.historySinceMs).toLocaleString(language) })}</p>
           </section>
         </>
       )}
@@ -305,6 +308,7 @@ function KindIcon({ e }: { e: AdminEvent }) {
 
 /** Hour-by-hour bars for the window: shows at a glance when access happened (and at odd hours). */
 function ActivityStrip({ events, hours }: { events: AdminEvent[]; hours: number }) {
+  const { language, t: ui } = useLanguage();
   const bucketHours = hours > 24 ? 2 : 1;
   const buckets = hours / bucketHours;
   const now = Date.now();
@@ -318,22 +322,22 @@ function ActivityStrip({ events, hours }: { events: AdminEvent[]; hours: number 
   const max = Math.max(1, ...data.map((d) => d.ok + d.flagged));
   if (events.length === 0) return null;
   return (
-    <section className="card card-border gap-2 bg-base-100 p-4" aria-label="When administrator access happened">
+    <section className="card card-border gap-2 bg-base-100 p-4" aria-label={ui("When administrator access happened")}>
       <div className="flex items-center justify-between">
-        <h2>When</h2>
+        <h2><Text message="When" /></h2>
         <div className="flex items-center gap-3 text-xs text-base-content/60">
           <span className="flex items-center gap-1.5">
-            <span className="size-2 rounded-sm bg-primary" /> routine
+            <span className="size-2 rounded-sm bg-primary" /> <Text message="routine" />
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="size-2 rounded-sm bg-warning" /> worth a look
+            <span className="size-2 rounded-sm bg-warning" /> <Text message="worth a look" />
           </span>
         </div>
       </div>
       <div className="flex h-16 items-end gap-px">
         {data.map((d) => {
           const night = new Date(d.from).getHours() < 6;
-          const label = `${new Date(d.from).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}: ${d.ok + d.flagged} event${d.ok + d.flagged === 1 ? "" : "s"}`;
+          const label = `${new Date(d.from).toLocaleString(language, { weekday: "short", hour: "2-digit", minute: "2-digit" })}: ${d.ok + d.flagged} event${d.ok + d.flagged === 1 ? "" : "s"}`;
           return (
             <div key={d.from} className={`flex h-full flex-1 flex-col justify-end rounded-sm ${night ? "bg-base-content/[0.04]" : ""}`} title={label}>
               {d.flagged > 0 && <div className="rounded-t-sm bg-warning" style={{ height: `${(d.flagged / max) * 100}%` }} />}
@@ -343,36 +347,39 @@ function ActivityStrip({ events, hours }: { events: AdminEvent[]; hours: number 
         })}
       </div>
       <div className="flex justify-between text-[11px] text-base-content/50 tabular-nums">
-        <span>{new Date(start).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}</span>
-        <span>shaded: midnight to 6 am</span>
-        <span>now</span>
+        <span>{new Date(start).toLocaleString(language, { weekday: "short", hour: "2-digit", minute: "2-digit" })}</span>
+        <span><Text message="shaded: midnight to 6 am" /></span>
+        <span><Text message="now" /></span>
       </div>
     </section>
   );
 }
 
 function Details({ e }: { e: AdminEvent }) {
-  const rows: [string, string | null][] = [
-    ["What it means", explain(e)],
-    ["Time", new Date(e.atMs).toString()],
+  const { language, t: ui } = useLanguage();
+  const rows: [Message, string | null][] = [
+    ["Status", ui(e.success ? "Access succeeded" : "Access failed or was refused")],
+    ["Time", new Date(e.atMs).toLocaleString(language)],
     ["Account used", e.user],
     ["Ran as", e.targetUser],
     ["Program", e.appPath ?? e.app],
     ["Command", e.command],
     ["Remote address", e.remoteAddress],
-    [e.raw?.startsWith("Event ") ? "Windows event" : "System detail", e.raw],
   ];
   return (
+    <>
     <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 py-1 text-xs">
       {rows
         .filter(([, v]) => v)
         .map(([k, v]) => (
           <Fragment key={k}>
-            <dt className="text-base-content/60">{k}</dt>
+            <dt className="text-base-content/60">{ui(k)}</dt>
             <dd className="font-mono break-all">{v}</dd>
           </Fragment>
         ))}
     </dl>
+    <TechnicalDetails detail={[e.title, e.detail, explain(e), e.raw].filter(Boolean).join("\n")} />
+    </>
   );
 }
 
@@ -414,23 +421,23 @@ function ReportError({ error }: { error: string }) {
     return (
       <div role="note" className="alert alert-info alert-soft alert-vertical items-start gap-1 sm:alert-horizontal">
         <div className="flex flex-col gap-1">
-          <strong>Windows only lets administrators read its Security log.</strong>
-          <span className="text-sm">Close EncShield and open it with right-click › Run as administrator to see when administrator access was used.</span>
+          <strong><Text message="Windows only lets administrators read its Security log." /></strong>
+          <span className="text-sm"><Text message="Close EncShield and open it with right-click › Run as administrator to see when administrator access was used." /></span>
         </div>
       </div>
     );
   if (error === "needs-journal-group")
     return (
       <div role="note" className="alert alert-info alert-soft alert-vertical items-start gap-1">
-        <strong>The system journal isn't readable by your account.</strong>
+        <strong><Text message="The system journal isn't readable by your account." /></strong>
         <span className="text-sm">
-          Add yourself to the journal readers, then sign out and back in: <code className="font-mono">sudo usermod -aG systemd-journal $USER</code>
+          <Text message="Add yourself to the journal readers, then sign out and back in:" /> <code className="font-mono">sudo usermod -aG systemd-journal $USER</code>
         </span>
       </div>
     );
   return (
     <div role="alert" className="alert alert-warning alert-soft">
-      {error}
+      <ErrorDetails error={error} />
     </div>
   );
 }

@@ -5,12 +5,30 @@ Runs locally with OpenCV: **YuNet** for face detection and **SFace** for face re
 It needs no cloud service and no admin rights.
 
 ## How it works
-- About once per second, it grabs a frame and finds the faces in it.
+- The monitor samples frames and checks faces every 0.3 seconds by default.
 - Each face that is large enough (≥ `min_face_width` px, so people far away are ignored) is compared with the enrolled samples using cosine similarity.
 - If an unknown face appears in `strikes_to_lock` consecutive checks, the PC locks.
-- **Your face is followed.** Once you're recognised, or right after you sign in, FaceLock tracks your face by its position. Covering it with a hand or turning away doesn't lock, as long as it stays in view (gaps up to `track_timeout_sec`).
+- **Passive tracking.** Only a recognised face can start or renew a track. A brief turn can be tolerated for up to `track_timeout_sec`. A clear mismatch counts even at the same position.
 - **Any other face is a newcomer.** A clearly unknown face locks after `strikes_to_lock` checks. A newcomer whose face can't be checked (covered, turned) locks after `unclear_strikes_to_lock` checks (about 3 s).
 - While the session is locked or the monitor is paused, the camera is released so Windows Hello, Teams and other apps can use it.
+
+## Require allowed faces when typing (Windows)
+
+In **Advanced → FaceLock → Detection rules**, enable **Require allowed faces when typing** and save.
+The rule starts off for new and existing installations. If the running monitor needs to load the
+updated code, the button reads **Save and restart FaceLock**. Verify that the page reports
+**Keyboard verification active**.
+
+Keyboard activity starts a one-second check. A new frame must show at least one face, and every
+detected face must match an allowed person. This includes distant faces. Position tracking and a previous
+match cannot satisfy this check. More typing does not extend the
+deadline. Missing video, a covered camera or an unverified person can result in a Windows lock.
+The monitor only uses the keyboard activity signal. It never reads the key code or stores typed text.
+Keyboard verification locks are listed separately without face photos or embeddings.
+
+The check reacts after input. The first key can reach an application. Manual and automatic pauses suspend
+this rule. Enable the separate camera-loss rule to cover periods with no typing. Recognition can miss
+faces or reject an allowed person, for example when looking down or in poor lighting.
 
 ## Emergency path
 FaceLock only **locks** the PC. Your normal PIN, password or Windows Hello sign-in always unlocks it.
@@ -19,9 +37,9 @@ The safeguards below stop a *lock loop* (FaceLock repeatedly mistaking you for a
 | Layer | What it does |
 |---|---|
 | **Fast lock** | It checks every `check_interval_sec` (0.3 s) and locks after `strikes_to_lock` (2) stranger sightings in a row, so in about 1 s |
-| **Pause face checks after unlocks** | By default, two confirmed system unlocks after face-detection locks within 10 minutes pause the face rules for 10 minutes. The system reports an unlock for password, PIN, and supported biometric sign-ins. |
-| **Camera-loss protection** | Turn on **Lock if the camera goes offline** to require usable video whenever FaceLock is running and the session is unlocked. Five seconds without usable video triggers a camera-loss lock by default. Camera-loss protection stays active during a face-check pause. |
-| **Grace period** | Waits `unlock_grace_sec` (3 s) after each sign-in so the fading lock screen isn't misread |
+| **Pause all FaceLock rules after repeated unlocks** | By default, two successful unlocks within 10 minutes after FaceLock locks the device pause all its checks for 10 minutes. Password, PIN and Windows Hello unlocks all count. |
+| **Camera-loss protection** | Turn on **Lock if the camera goes offline** to require usable video while FaceLock is watching. Five seconds without usable video triggers a camera-loss lock by default. |
+| **Grace period** | Passive face checks wait `unlock_grace_sec` (3 s) after each sign-in so the fading lock screen isn't misread. |
 | **Ctrl+Alt+Shift+P** | Pauses or resumes from anywhere, with a pop-up confirming it. The pause survives reboots. |
 | **Desktop: "FaceLock Emergency Stop"** | Ends the monitor and disables the login task. Turn it back on with `install.ps1`. |
 | **Last resort** | Sign in, then run `schtasks /Change /TN FaceLock /DISABLE`, or delete the `FaceLock` task in Task Scheduler. Safe Mode doesn't start it either. |
@@ -62,10 +80,17 @@ $py = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
 
 In EncShield, open **Advanced → FaceLock → Detection rules**. Set the consecutive checks for a clearly unknown face and for a face that remains unrecognized. The second rule also catches faces that are turned or partly covered. You can turn either rule off. Match cutoff applies to the recognition model in use. Minimum face width and check interval apply to both face rules.
 
-Manual pause releases the camera and suspends the automatic rules. In an unlocked session, camera-loss
-protection takes priority over a temporary face-check pause. A camera-loss lock appears in the recent lock
-history, and unlocking after one does not count toward another face-check pause. A closed shutter that
-produces a nearly black frame can trigger protection. Set a longer timeout if the camera takes time to start.
+The unlock counter includes locks caused by any combination of face detection, camera loss and keyboard
+verification. Each confirmed FaceLock lock counts once when the system reports a successful unlock.
+Manual Windows locks and failed sign-ins do not count. The counter resets when the pause begins.
+Both automatic and manual pauses release the camera and stop keyboard monitoring. After the automatic
+pause, enabled rules resume with a fresh camera timeout. Manual pause stays in effect until you resume.
+
+When the camera starts, FaceLock allows up to 8 seconds for the first frame, or the configured timeout
+if longer. The first frame (even a dark one) or an open/read failure ends this allowance. The ordinary
+timeout runs from camera start or the last usable frame. Dark, nearly uniform and exactly repeated frames
+do not refresh it. Driver retries do not restart the allowance. The one-second typing check still applies
+during startup.
 
 The running monitor reloads saved rules automatically. Use **Update FaceLock** from EncShield when your installed monitor predates the rule editor.
 

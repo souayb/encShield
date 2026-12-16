@@ -1,3 +1,4 @@
+import { resolveLanguage, translate } from "./messages";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm as tauriConfirm, open as tauriOpen } from "@tauri-apps/plugin-dialog";
 
@@ -107,7 +108,9 @@ export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in
 
 interface ElectronBridge {
   invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
-  confirm(message: string, title: string): Promise<boolean>;
+  canElevateProcessAudit?(): Promise<boolean>;
+  elevateProcessAudit?(): Promise<void>;
+  confirm(message: string, title: string, labels: { cancel: string; accept: string }): Promise<boolean>;
   pickFolder(): Promise<string | null>;
   pickFile(name: string, extensions: string[]): Promise<string | null>;
   openExternal(url: string): Promise<void>;
@@ -182,8 +185,9 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   return mockInvoke<T>(command, args);
 }
 
+let readingSystem: Promise<SystemSnapshot> | undefined;
 export function getSystemSnapshot(): Promise<SystemSnapshot> {
-  return call("get_system_snapshot");
+  return readingSystem ??= call<SystemSnapshot>("get_system_snapshot").finally(() => { readingSystem = undefined; });
 }
 
 export function killProcess(pid: number): Promise<void> {
@@ -203,7 +207,7 @@ export function scanCleanerCandidates(): Promise<CleanerCandidate[]> {
 }
 
 export function cleanItems(paths: string[]): Promise<CleanResult[]> {
-  return call("clean_items", { request: { paths } });
+  return call("clean_items", { request: { paths }, ...(electronDesktop ? { language: document.documentElement.lang } : {}) });
 }
 
 export interface ProjectArtifact {
@@ -245,15 +249,18 @@ export function setStartupEntryEnabled(id: string, enabled: boolean): Promise<vo
 
 /** Native confirmation dialog in the app; falls back to `window.confirm` in a browser. */
 export async function confirmAction(message: string, title = "EncShield"): Promise<boolean> {
-  if (electronDesktop) return electronDesktop.confirm(message, title);
-  if (isTauri) return tauriConfirm(message, { title, kind: "warning" });
+  const language = resolveLanguage([document.documentElement.lang]);
+  const cancel = translate(language, "Cancel");
+  const accept = translate(language, "Continue");
+  if (electronDesktop) return electronDesktop.confirm(message, title, { cancel, accept });
+  if (isTauri) return tauriConfirm(message, { title, kind: "warning", cancelLabel: cancel, okLabel: accept });
   return window.confirm(message);
 }
 
 /** Native folder picker; `null` if cancelled or unavailable. */
 export async function pickFolder(): Promise<string | null> {
   if (electronDesktop) return electronDesktop.pickFolder();
-  if (!isTauri) return window.prompt("Folder to scan") || null;
+  if (!isTauri) return window.prompt(translate(resolveLanguage([document.documentElement.lang]), "Folder to scan")) || null;
   const result = await tauriOpen({ directory: true, multiple: false });
   return typeof result === "string" ? result : null;
 }
@@ -548,10 +555,6 @@ export function defenderScan(path: string): Promise<ScanResult> {
   return call("defender_scan", { path });
 }
 
-export function blockProgramNetwork(path: string): Promise<void> {
-  return call("block_program_network", { path });
-}
-
 export function disableProgramTask(path: string, taskPath: string, taskName: string): Promise<void> {
   return call("disable_program_task", { path, taskPath, taskName });
 }
@@ -773,14 +776,6 @@ export async function pickFile(name: string, extensions: string[]): Promise<stri
   return typeof result === "string" ? result : null;
 }
 
-/** Native picker for any file (or app bundle on macOS); `null` if cancelled or unavailable. */
-export async function pickAnyFile(prompt = "Full path of the program"): Promise<string | null> {
-  if (electronDesktop) return electronDesktop.pickFile("Program", []);
-  if (!isTauri) return window.prompt(prompt) || null;
-  const result = await tauriOpen({ multiple: false });
-  return typeof result === "string" ? result : null;
-}
-
 // FaceLock prints snake_case JSON (desktop/facelock/facelock.py); kept as is.
 export interface FaceLockRules {
   threshold: number;
@@ -790,6 +785,7 @@ export interface FaceLockRules {
   unclear_strikes_to_lock: number;
   lock_on_clear_face: boolean;
   lock_on_unverified_face: boolean;
+  lock_on_unverified_input: boolean;
   lock_on_camera_loss: boolean;
   camera_loss_sec: number;
   trust_enabled: boolean;
@@ -800,6 +796,9 @@ export interface FaceLockRules {
 
 export interface FaceLockStatus {
   version: number;
+  monitor_version?: number | null;
+  keyboard_supported?: boolean;
+  keyboard_active?: boolean;
   home: string;
   running: boolean;
   state: "watching" | "paused" | "locked" | "trusted" | "inactive" | "stopped";
@@ -824,7 +823,7 @@ export interface FaceLockEvent {
   id: string;
   /** Unix seconds. */
   time: number;
-  kind: "clear" | "unclear" | "camera";
+  kind: "clear" | "unclear" | "camera" | "keyboard";
   score: number | null;
   model: string;
   /** Seconds until someone signed back in; null if nobody has yet. */
@@ -929,6 +928,8 @@ export interface ProcessFinding {
 }
 
 export interface ProcessAudit {
+  /** Older native builds omit this field. */
+  method?: "native" | "windows-lists";
   supported: boolean;
   scannedAtMs: number;
   durationMs: number;
@@ -1021,6 +1022,7 @@ export interface LiveProcRef {
 }
 
 export interface LiveIncident {
+  commandAction?: "warning" | "stopped" | "allowed" | "expired" | "failed";
   id: string;
   startedAtMs: number;
   lastAtMs: number;
@@ -1045,7 +1047,18 @@ export interface LiveStats {
   lastSocketReadMs: number | null;
 }
 
+export type CommandMode = "off" | "warning" | "lock";
+export interface CommandStatus {
+  mode: CommandMode;
+  ready: boolean;
+  native: boolean;
+  error: string | null;
+  reviewable: string[];
+  approvals: { id: string; until: number }[];
+}
+
 export interface LiveReport {
+  commandStatus?: CommandStatus;
   supported: boolean;
   running: boolean;
   stats: LiveStats;
@@ -1058,82 +1071,23 @@ export function getLiveReport(): Promise<LiveReport> {
   return call("get_live_report");
 }
 
+export function setCommandMode(mode: CommandMode): Promise<CommandMode> {
+  return call("set_command_mode", { mode, language: document.documentElement.lang });
+}
+
+export function reviewCommand(id: string): Promise<{ command: string; executable: string; parent: string }> {
+  return call("review_command", { id });
+}
+
+export function allowCommand(id: string): Promise<void> {
+  return call("allow_command_once", { id });
+}
+
+export function revokeCommand(id: string): Promise<void> {
+  return call("revoke_command", { id });
+}
+
 /** Starts a harmless process that looks like a reverse shell, to see detection working. */
 export function runLiveSelfTest(): Promise<number> {
   return call("run_live_self_test");
-}
-
-export type FwLevel = "info" | "warn" | "risk";
-
-export interface FwFinding {
-  level: FwLevel;
-  message: string;
-}
-
-export interface FwSetting {
-  id: string;
-  label: string;
-  value: string;
-  level: FwLevel | null;
-  hint: string | null;
-  fixable: boolean;
-}
-
-export interface FwRule {
-  id: string;
-  name: string;
-  direction: "in" | "out";
-  action: "allow" | "block";
-  enabled: boolean;
-  program: string | null;
-  protocol: string | null;
-  ports: string | null;
-  remote: string | null;
-  profiles: string | null;
-  origin: "system" | "user" | "encshield";
-  findings: FwFinding[];
-}
-
-export interface FirewallReport {
-  os: string;
-  backend: string;
-  available: boolean;
-  enabled: boolean | null;
-  settings: FwSetting[];
-  rules: FwRule[];
-  rulesLoaded: boolean;
-  readNeedsAdmin: boolean;
-  canEdit: boolean;
-  capabilities: { byProgram: boolean; byPort: boolean; outbound: boolean; remote: boolean; programRequired: boolean };
-  note: string | null;
-  error: string | null;
-}
-
-export interface NewFirewallRule {
-  name: string;
-  direction: "in" | "out";
-  action: "allow" | "block";
-  program?: string | null;
-  protocol?: "tcp" | "udp" | "any" | null;
-  port?: string | null;
-  remote?: string | null;
-}
-
-/** The firewall's settings and rules, each rule checked. `elevated` reads ufw's rules on Linux (password prompt). */
-export function getFirewallReport(elevated = false): Promise<FirewallReport> {
-  return call("get_firewall_report", { elevated });
-}
-
-/** Adds a rule; the OS asks for an administrator password or UAC approval. */
-export function addFirewallRule(rule: NewFirewallRule): Promise<void> {
-  return call("add_firewall_rule", { rule });
-}
-
-export function removeFirewallRule(id: string): Promise<void> {
-  return call("remove_firewall_rule", { id });
-}
-
-/** Turns on a setting the report marked fixable (the firewall, macOS stealth mode). */
-export function fixFirewallSetting(id: string): Promise<void> {
-  return call("fix_firewall_setting", { id });
 }

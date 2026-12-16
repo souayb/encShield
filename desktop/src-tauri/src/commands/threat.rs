@@ -18,11 +18,6 @@ pub async fn defender_scan(path: String) -> Result<ScanResult, String> {
 }
 
 #[tauri::command]
-pub async fn block_program_network(path: String) -> Result<(), String> {
-    blocking(move || threat::block_network(&path)).await?
-}
-
-#[tauri::command]
 pub async fn disable_program_task(path: String, task_path: String, task_name: String) -> Result<(), String> {
     blocking(move || threat::disable_scheduled_task(&path, &task_path, &task_name)).await?
 }

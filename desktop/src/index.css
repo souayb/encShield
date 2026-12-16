@@ -1,4 +1,9 @@
 @import "tailwindcss";
+
+[data-monitor-load]:not([data-monitor-load="normal"]) * {
+  animation: none !important;
+  transition: none !important;
+}
 @plugin "daisyui" {
   themes: false;
 }

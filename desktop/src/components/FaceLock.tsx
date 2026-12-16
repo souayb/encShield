@@ -1,3 +1,6 @@
+import { translateKnown, type Message } from "../lib/messages";
+import ErrorDetails from "./ErrorDetails";
+import { Text, useLanguage } from "../lib/i18n";
 import { useCallback, useEffect, useState } from "react";
 import { confirmAction, faceLock, FaceLockEvent, FaceLockQuality, FaceLockStatus, faceLockUpdate, openPrivacyPane, pickFile, pickFolder } from "../lib/tauri";
 import { errorMessage, hostOs } from "../lib/format";
@@ -11,13 +14,13 @@ import LineChart from "./LineChart";
 const POLL_MS = 20_000;
 const FOLDER_KEY = "facelock.folder";
 /** The facelock.py VERSION this page was written for; an older install lacks commands the page uses. */
-const NEEDS_VERSION = 5;
+const NEEDS_VERSION = 8;
 
-const STATE: Record<FaceLockStatus["state"], { label: string; badge: string }> = {
+const STATE: Record<FaceLockStatus["state"], { label: Message; badge: string }> = {
   watching: { label: "Watching", badge: "badge-success" },
   paused: { label: "Paused", badge: "badge-warning" },
   trusted: { label: "Face checks paused", badge: "badge-warning" },
-  locked: { label: `${DEVICE} locked`, badge: "badge-info" },
+  locked: { label: "{device} locked", badge: "badge-info" },
   inactive: { label: "Waiting for an active session", badge: "badge-info" },
   stopped: { label: "Not running", badge: "badge-error" },
 };
@@ -33,6 +36,7 @@ function loadFolder(): string {
 }
 
 export default function FaceLock({ active }: { active: boolean }) {
+  const { language, t: ui } = useLanguage();
   const [folder, setFolder] = useState(loadFolder);
   const [folderDraft, setFolderDraft] = useState(folder);
   const [status, setStatus] = useState<FaceLockStatus | null>(null);
@@ -162,7 +166,7 @@ export default function FaceLock({ active }: { active: boolean }) {
     act(`A camera window is open: ${name}, look at the camera and slowly turn your head a little (Q cancels)…`, ["enroll", "--person", name, ...(add ? ["--add"] : [])], `Saved ${name}'s face samples.`);
 
   async function removePerson(name: string) {
-    if (await confirmAction(`Remove ${name}? FaceLock will lock the ${DEVICE} when it sees them.`, "FaceLock")) act("Removing…", ["person-remove", name]);
+    if (await confirmAction([ui("Remove {name} from FaceLock?", { name }), ui("FaceLock will lock this device when it sees this person.")].join(" "), "FaceLock")) act("Removing…", ["person-remove", name]);
   }
 
   async function addModel() {
@@ -171,28 +175,30 @@ export default function FaceLock({ active }: { active: boolean }) {
     setModelName("");
   }
 
+  const restartNeeded = !!status?.running && (status.monitor_version ?? 0) < NEEDS_VERSION;
+  const allRulesPaused = status?.state === "trusted" && (status.monitor_version ?? 0) >= 7;
   const header = (
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h1>FaceLock</h1>
-        <p className="text-base-content/60">Locks this {DEVICE} after an unknown face or camera loss, according to your rules. Faces, photos and models stay on this {DEVICE}.</p>
+        <h1><Text message="FaceLock" /></h1>
+        <p className="text-base-content/60">{ui("FaceLock locks this {device} when it detects an unknown face or loses the camera, according to your rules. Face data, photos, and models stay on this device.", { device: DEVICE })}</p>
       </div>
       {status && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className={`badge badge-sm badge-soft ${STATE[status.state].badge}`}>{STATE[status.state].label}</span>
+          <span className={`badge badge-sm badge-soft ${STATE[status.state].badge}`}>{ui(allRulesPaused ? "All FaceLock rules paused" : STATE[status.state].label, { device: DEVICE })}</span>
           {status.state === "trusted" && status.state_until != null && (
             <span className="text-sm text-base-content/65">
-              Resumes at {new Date(status.state_until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-              {status.detection_rules?.lock_on_camera_loss && " · Camera protection active"}
+              {ui("Resumes at {time}", { time: new Date(status.state_until * 1000).toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" }) })}
+              {!allRulesPaused && status.detection_rules?.lock_on_camera_loss && " · " + ui("Camera protection active")}
             </span>
           )}
           {status.running && (
             <button className="btn btn-sm" onClick={() => act(status.paused ? "Resuming…" : "Pausing…", [status.paused ? "resume" : "pause"])} disabled={!!busy}>
-              {status.paused ? "Resume" : "Pause"}
+              {ui(status.paused ? "Resume" : "Pause")}
             </button>
           )}
-          <button className="btn btn-sm" onClick={start} disabled={!!busy || status.people.length === 0} title={status.people.length === 0 ? "Add yourself under Allowed people first" : undefined}>
-            {status.running ? "Restart" : "Start"}
+          <button className="btn btn-sm" onClick={start} disabled={!!busy || status.people.length === 0} title={status.people.length === 0 ? ui("Add yourself under Allowed people first") : undefined}>
+            {ui(status.running ? "Restart" : "Start")}
           </button>
         </div>
       )}
@@ -202,29 +208,27 @@ export default function FaceLock({ active }: { active: boolean }) {
   const folderCard = (
     <section className="card card-border bg-base-100 p-4 gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2>FaceLock folder</h2>
+        <h2><Text message="FaceLock folder" /></h2>
         <button className="btn btn-sm" onClick={() => install(true)} disabled={!!busy}>
-          {error?.startsWith("MISSING") ? "Install FaceLock here" : "Update FaceLock"}
+          {error?.startsWith("MISSING") ? ui("Install FaceLock here") : ui("Update FaceLock")}
         </button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <input type="text" className="input input-sm grow" value={folderDraft} onChange={(e) => setFolderDraft(e.target.value)} placeholder={DEFAULT_FOLDER} aria-label="FaceLock folder" />
-        <button className="btn btn-sm" onClick={async () => setFolderDraft((await pickFolder()) ?? folderDraft)}>Browse…</button>
+        <input type="text" className="input input-sm grow" value={folderDraft} onChange={(e) => setFolderDraft(e.target.value)} placeholder={DEFAULT_FOLDER} aria-label={ui("FaceLock folder")} />
+        <button className="btn btn-sm" onClick={async () => setFolderDraft((await pickFolder()) ?? folderDraft)}><Text message="Browse…" /></button>
         <button className="btn btn-primary btn-sm" onClick={() => useFolder(folderDraft.trim())} disabled={folderDraft.trim() === folder}>
-          Use this folder
+          <Text message="Use this folder" />
         </button>
       </div>
       <p className="text-base-content/60 text-xs">
-        {status ? `Using ${status.home}. ` : ""}Installing or updating copies the FaceLock version this page needs and runs its installer: Python packages, the two face models and start at
-        sign-in.{" "}
+        {status ? ui("Using folder: {path}", { path: status.home }) + " " : ""}<Text message="Installing or updating copies the FaceLock version this page needs and runs its installer: Python packages, the two face models and start at sign-in." />{" "}
         {MAC ? (
           <>
-            It needs Python 3.9 or later (<code>xcode-select --install</code> or <code>brew install python</code>) and sets up its own environment in the folder. The first time
-            FaceLock starts, macOS asks whether Python may use the camera. On a Mac, pause it from this page; the Windows pause hotkey isn't available.
+            {ui("FaceLock needs Python 3.9 or later ({xcode} or {brew}) and creates its own environment in the selected folder. On first launch, allow Python to use the camera. Pause FaceLock from this page on a Mac.", { xcode: "xcode-select --install", brew: "brew install python" })}
           </>
         ) : (
           <>
-            It needs Python 3.12 (<code>winget install Python.Python.3.12 --scope user</code>).
+            {ui("FaceLock needs Python 3.12. Install it with {command}.", { command: "winget install Python.Python.3.12 --scope user" })}
           </>
         )}
       </p>
@@ -235,9 +239,9 @@ export default function FaceLock({ active }: { active: boolean }) {
     return (
       <div className="flex flex-col gap-4">
         {header}
-        {busy && <div className="alert alert-info alert-soft">{busy}</div>}
-        {note && <div className="alert alert-info alert-soft">{note}</div>}
-        {error ? <div className="alert alert-error alert-soft">{error.replace(/^(MISSING|OUTDATED): /, "")}</div> : <div className="alert alert-info alert-soft">Reading FaceLock…</div>}
+        {busy && <div className="alert alert-info alert-soft">{translateKnown(language, busy)}</div>}
+        {note && <div className="alert alert-info alert-soft">{translateKnown(language, note)}</div>}
+        {error ? <div className="alert alert-error alert-soft"><ErrorDetails error={error.replace(/^(MISSING|OUTDATED): /, "")} fallback={error.startsWith("MISSING") ? "FaceLock was not found in this folder." : error.startsWith("OUTDATED") ? "This version of FaceLock needs to be updated." : undefined} /></div> : <div className="alert alert-info alert-soft"><Text message="Reading FaceLock…" /></div>}
         {error && folderCard}
       </div>
     );
@@ -246,7 +250,8 @@ export default function FaceLock({ active }: { active: boolean }) {
   const nobody = status.people.length === 0;
 
   const names = status.people.map((p) => p.name);
-  const toReview = events.filter((e) => e.kind !== "camera" && !e.label);
+  const toReview = events.filter((e) => (e.kind === "clear" || e.kind === "unclear") && !e.label);
+  const keyboardLocks = events.filter((e) => e.kind === "keyboard").slice(0, 5);
   const cameraLocks = events.filter((e) => e.kind === "camera").slice(0, 5);
   const reviewed = events.filter((e) => e.label).slice(0, 10);
   const activeQuality = quality.find((q) => q.id === status.model);
@@ -254,39 +259,39 @@ export default function FaceLock({ active }: { active: boolean }) {
   return (
     <div className="flex flex-col gap-4">
       {header}
-      {busy && <div className="alert alert-info alert-soft">{busy}</div>}
-      {note && <div className="alert alert-info alert-soft">{note}</div>}
+      {busy && <div className="alert alert-info alert-soft">{translateKnown(language, busy)}</div>}
+      {note && <div className="alert alert-info alert-soft">{translateKnown(language, note)}</div>}
       {error && (
         <div role="alert" className="alert alert-error alert-soft alert-vertical items-start gap-2 sm:alert-horizontal">
-          <span>{error}</span>
+          <span><ErrorDetails error={error} /></span>
           {MAC && /Privacy & Security > Camera/.test(error) && (
             <button className="btn btn-sm btn-error" onClick={() => openPrivacyPane("camera").catch(() => undefined)}>
-              Open Camera settings
+              <Text message="Open Camera settings" />
             </button>
           )}
         </div>
       )}
       {status.version < NEEDS_VERSION && !busy && (
         <div className="alert alert-error alert-soft">
-          Update FaceLock to edit detection rules.{" "}
+          <Text message="Update FaceLock to edit detection rules." />{" "}
           <button className="link link-primary" onClick={() => install(true)}>
-            Update FaceLock
+            <Text message="Update FaceLock" />
           </button>
         </div>
       )}
       {!status.running && (
         <section className="card card-border bg-base-100 p-4 gap-4">
-          <h2>Set up FaceLock</h2>
+          <h2><Text message="Set up FaceLock" /></h2>
           <ul className="steps steps-vertical lg:steps-horizontal w-full">
-            <li className="step step-primary">Installed</li>
-            <li className={`step ${nobody ? "" : "step-primary"}`}>Add yourself</li>
-            <li className="step">Start</li>
+            <li className="step step-primary"><Text message="Installed" /></li>
+            <li className={`step ${nobody ? "" : "step-primary"}`}><Text message="Add yourself" /></li>
+            <li className="step"><Text message="Start" /></li>
           </ul>
           {nobody ? (
             <div className="flex flex-col gap-2">
               <p className="text-sm">
-                Add yourself first: a camera window opens and FaceLock takes about 25 pictures while you slowly turn your head a little.
-                {MAC && " The first time, macOS asks whether this app may use the camera: allow it."}
+                <Text message="Add yourself first: a camera window opens and FaceLock takes about 25 pictures while you slowly turn your head a little." />
+                {MAC && <>{" "}<Text message="If macOS asks for camera access on first use, allow it." /></>}
               </p>
               <div className="join w-full max-w-md">
                 <input
@@ -294,8 +299,8 @@ export default function FaceLock({ active }: { active: boolean }) {
                   className="input input-sm join-item grow"
                   value={newPerson}
                   onChange={(e) => setNewPerson(e.target.value)}
-                  placeholder="Your name"
-                  aria-label="Your name"
+                  placeholder={ui("Your name")}
+                  aria-label={ui("Your name")}
                   maxLength={40}
                 />
                 <button
@@ -303,60 +308,79 @@ export default function FaceLock({ active }: { active: boolean }) {
                   disabled={!!busy || !newPerson.trim()}
                   onClick={() => enroll(newPerson.trim(), false).then(() => setNewPerson(""))}
                 >
-                  Add me (opens the camera)
+                  <Text message="Add me (opens the camera)" />
                 </button>
               </div>
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-3">
               <p className="text-sm">
-                {status.people.length} allowed {status.people.length === 1 ? "person" : "people"}. Start FaceLock: it runs in the background from now on and at every sign-in.
-                {MAC && " macOS may ask whether Python may use the camera: allow it, because the background monitor runs as Python."}
+                {ui("Allowed people: {count}", { count: status.people.length })}{" "}<Text message="Start FaceLock to monitor in the background now and each time you sign in." />
+                {MAC && <>{" "}<Text message="If macOS asks for camera access, allow it for Python. FaceLock uses Python to monitor in the background." /></>}
               </p>
               <button className="btn btn-primary btn-sm" onClick={start} disabled={!!busy}>
-                Start FaceLock
+                <Text message="Start FaceLock" />
               </button>
             </div>
           )}
         </section>
       )}
+      {status.version >= NEEDS_VERSION && restartNeeded && (
+        <div role="status" className="alert alert-warning alert-soft text-sm">
+          <Text message="Restart FaceLock to apply the updated detection rules." />
+        </div>
+      )}
+      {!allRulesPaused && status.keyboard_supported && status.detection_rules?.lock_on_unverified_input &&
+        (status.state === "watching" || status.state === "trusted") && (
+          <div role="status" className={`alert alert-soft text-sm ${status.keyboard_active ? "alert-success" : "alert-warning"}`}>
+            {ui(status.keyboard_active ? "Keyboard verification active" : "Keyboard verification is not active. Refresh or restart FaceLock.")}
+          </div>
+        )}
       {status.version >= NEEDS_VERSION && status.detection_rules && (
         <FaceLockRulesEditor
           key={`${folder}:${status.model}`}
           current={status.detection_rules}
           model={status.model}
           suggested={activeQuality?.suggested}
+          keyboardSupported={!!status.keyboard_supported}
+          restartNeeded={restartNeeded}
           busy={!!busy}
-          onSave={(changes) => act("Saving detection rules…", ["save-rules", JSON.stringify({ model: status.model, ...changes })], "Detection rules saved.")}
+          onSave={async (changes) => {
+            const saved = await act("Saving detection rules…", ["save-rules", JSON.stringify({ model: status.model, ...changes })], "Detection rules saved.");
+            if (saved && restartNeeded) {
+              await act("Starting the monitor…", ["restart"]);
+            }
+            return saved;
+          }}
         />
       )}
 
       <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
         <div className={`stat ${status.locks.false_week > 0 ? "bg-error/10" : ""}`}>
-          <span className="stat-title">False locks, 7 days</span>
+          <span className="stat-title"><Text message="False locks, 7 days" /></span>
           <span className="stat-value text-2xl">
-            {status.locks.false_week} <span className="text-base-content/60 text-xs">of {status.locks.week} locks</span>
+            {ui("{count} of {total} locks", { count: status.locks.false_week, total: status.locks.week })}
           </span>
-          <span className="text-base-content/60 text-xs">an allowed person was locked out (marked by you, or signed back in within 30 s)</span>
+          <span className="text-base-content/60 text-xs"><Text message="an allowed person was locked out (marked by you, or signed back in within 30 s)" /></span>
         </div>
         <div className="stat">
-          <span className="stat-title">Locks to review</span>
+          <span className="stat-title"><Text message="Locks to review" /></span>
           <span className="stat-value text-2xl">{status.locks.to_review}</span>
-          <span className="stat-desc">say who it was below: that is how FaceLock improves</span>
+          <span className="stat-desc"><Text message="say who it was below: that is how FaceLock improves" /></span>
         </div>
         <div className="stat">
-          <span className="stat-title">Your typical match</span>
+          <span className="stat-title"><Text message="Your typical match" /></span>
           <span className="stat-value text-2xl">{status.score.typical?.toFixed(2) ?? "–"}</span>
           <span className="stat-desc">
-            {status.score.checks ? `lowest ${status.score.lowest?.toFixed(2)} in ${status.score.checks.toLocaleString()} checks · ` : "no checks recorded yet · "}
-            match cutoff {status.threshold.toFixed(3)}
+            {status.score.checks && status.score.lowest != null ? ui("Lowest: {score} across {count} checks", { score: status.score.lowest.toLocaleString(language, { maximumFractionDigits: 2 }), count: status.score.checks }) : ui("No checks recorded yet.")}
+            {" · "}{ui("Match cutoff: {score}", { score: status.threshold.toLocaleString(language, { maximumFractionDigits: 3 }) })}
           </span>
         </div>
         <div className="stat">
-          <span className="stat-title">Model in use</span>
+          <span className="stat-title"><Text message="Model in use" /></span>
           <span className="stat-value text-2xl">{status.model}</span>
           <span className="stat-desc">
-            {status.people.length} allowed {status.people.length === 1 ? "person" : "people"} · {status.models.find((m) => m.active)?.samples ?? 0} face samples
+            {ui("Allowed people: {count}", { count: status.people.length })} · {status.models.find((m) => m.active)?.samples ?? 0} <Text message="face samples" />
           </span>
         </div>
       </div>
@@ -364,61 +388,71 @@ export default function FaceLock({ active }: { active: boolean }) {
       {status.hours.length > 1 && (
         <section className="card card-border bg-base-100 p-4 gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2>Match score of the person in view, per hour</h2>
-            <span className="text-base-content/60 text-xs">Match cutoff {status.threshold.toFixed(3)}</span>
+            <h2><Text message="Match score of the person in view, per hour" /></h2>
+            <span className="text-base-content/60 text-xs"><Text message="Match cutoff" /> {status.threshold.toFixed(3)}</span>
           </div>
-          <LineChart values={status.hours.map((h) => h.average)} max={1} capacity={48} intervalMs={3_600_000} format={(v) => v.toFixed(2)} label="Average match score" />
+          <LineChart values={status.hours.map((h) => h.average)} max={1} capacity={48} intervalMs={3_600_000} format={(v) => v.toFixed(2)} label={ui("Average match score")} />
         </section>
       )}
 
       <section className="card card-border bg-base-100 p-4 gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2>Review locks</h2>
+          <h2><Text message="Review locks" /></h2>
           <span className="text-base-content/60 text-xs">
-            {status.keep_lock_photos ? `Photos are deleted after ${status.photo_days} days, or as soon as you answer.` : "Photos are off: you review from the time and score only."}
+            {status.keep_lock_photos ? ui("Photos are deleted after {days} days, or as soon as you answer.", { days: status.photo_days }) : ui("Photos are off: you review from the time and score only.")}
           </span>
         </div>
+        {keyboardLocks.length > 0 && (
+          <div className="text-sm">
+            <h3 className="font-medium"><Text message="Recent keyboard verification locks" /></h3>
+            <ul className="list-disc pl-5 text-base-content/65">
+              {keyboardLocks.map((event) => (
+                <li key={event.id}>{new Date(event.time * 1000).toLocaleString(language)}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         {cameraLocks.length > 0 && (
           <div className="text-sm">
-            <h3 className="font-medium">Recent camera-loss locks</h3>
+            <h3 className="font-medium"><Text message="Recent camera-loss locks" /></h3>
             <ul className="list-disc pl-5 text-base-content/65">
               {cameraLocks.map((event) => (
-                <li key={event.id}>{new Date(event.time * 1000).toLocaleString()} · Camera stopped sending usable video</li>
+                <li key={event.id}>{new Date(event.time * 1000).toLocaleString(language)} <Text message="· Camera stopped sending usable video" /></li>
               ))}
             </ul>
           </div>
         )}
         {toReview.length === 0 ? (
-          <div className="alert alert-info alert-soft">Nothing to review.</div>
+          <div className="alert alert-info alert-soft"><Text message="Nothing to review." /></div>
         ) : (
           <div className="overflow-x-auto max-h-72 overflow-y-auto">
             <table className="table table-sm">
               <thead>
                 <tr>
-                  <th>When</th>
-                  <th>Face</th>
-                  <th>Why it locked</th>
-                  <th>Signed back in</th>
-                  <th>Who was it?</th>
+                  <th><Text message="When" /></th>
+                  <th><Text message="Face" /></th>
+                  <th><Text message="Why it locked" /></th>
+                  <th><Text message="Signed back in" /></th>
+                  <th><Text message="Who was it?" /></th>
                 </tr>
               </thead>
               <tbody>
                 {toReview.map((e) => (
                   <tr key={e.id}>
-                    <td className="whitespace-nowrap">{new Date(e.time * 1000).toLocaleString()}</td>
+                    <td className="whitespace-nowrap">{new Date(e.time * 1000).toLocaleString(language)}</td>
                     <td>
                       {photos[e.id] ? (
-                        <img className="size-20 rounded-box object-cover" src={photos[e.id]} alt="Face that triggered this lock" />
+                        <img className="size-20 rounded-box object-cover" src={photos[e.id]} alt={ui("Face that triggered this lock")} />
                       ) : e.has_photo ? (
                         <button className="link link-primary" onClick={() => showPhoto(e.id)}>
-                          Show photo
+                          <Text message="Show photo" />
                         </button>
                       ) : (
-                        <span className="text-base-content/60 text-xs">no photo</span>
+                        <span className="text-base-content/60 text-xs"><Text message="no photo" /></span>
                       )}
                     </td>
-                    <td>{e.kind === "clear" ? `Match ${e.score?.toFixed(2)} with ${e.model}` : "A face that couldn't be checked (covered or turned away)"}</td>
-                    <td className="text-base-content/60">{e.signin_after === null ? "–" : `after ${e.signin_after.toFixed(0)} s`}</td>
+                    <td>{e.kind === "clear" ? ui("Match {score} with {model}", { score: e.score?.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? "–", model: e.model ?? "–" }) : ui("A face that couldn't be checked (covered or turned away)")}</td>
+                    <td className="text-base-content/60">{e.signin_after === null ? "–" : ui("After {seconds} s", { seconds: Math.round(e.signin_after) })}</td>
                     <td className="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
                       {names.map((n) => (
                         <button key={n} className="link link-primary" disabled={!!busy} onClick={() => act("Saving…", ["label", e.id, "--person", n], e.kind === "clear" && e.can_teach ? `Added that face to ${n}'s samples.` : undefined)}>
@@ -426,7 +460,7 @@ export default function FaceLock({ active }: { active: boolean }) {
                         </button>
                       ))}
                       <button className="link link-primary text-error" disabled={!!busy} onClick={() => act("Saving…", ["label", e.id, "--stranger"])}>
-                        A stranger
+                        <Text message="A stranger" />
                       </button>
                     </td>
                   </tr>
@@ -437,21 +471,21 @@ export default function FaceLock({ active }: { active: boolean }) {
         )}
         {reviewed.length > 0 && (
           <p className="text-base-content/60 text-xs">
-            Reviewed: {reviewed.map((e) => `${new Date(e.time * 1000).toLocaleDateString()} ${e.label === "stranger" ? "stranger" : e.label}`).join(" · ")}
+            {ui("Reviewed: {items}", { items: reviewed.map((e) => `${new Date(e.time * 1000).toLocaleDateString(language)} ${e.label === "stranger" ? ui("A stranger") : e.label}`).join(" · ") })}
           </p>
         )}
       </section>
 
       <section className="card card-border bg-base-100 p-4 gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2>Allowed people</h2>
+          <h2><Text message="Allowed people" /></h2>
         </div>
         <table className="table table-sm">
           <thead>
             <tr>
-              <th>Name</th>
-              <th>Face samples ({status.model})</th>
-              <th>Kept face crops</th>
+              <th><Text message="Name" /></th>
+              <th>{ui("Face samples ({count})", { count: status.model })}</th>
+              <th><Text message="Kept face crops" /></th>
               <th />
             </tr>
           </thead>
@@ -466,27 +500,27 @@ export default function FaceLock({ active }: { active: boolean }) {
                   )}
                 </td>
                 <td>{p.samples[status.model] ?? 0}</td>
-                <td className="text-base-content/60">{p.crops || "none (enrolled before crops were kept)"}</td>
+                <td className="text-base-content/60">{p.crops || ui("No stored face crops")}</td>
                 <td className="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
                   {renaming?.from === p.name ? (
                     <>
                       <button className="link link-primary" disabled={!!busy || !renaming.to.trim() || renaming.to.trim() === p.name} onClick={rename}>
-                        Save name
+                        <Text message="Save name" />
                       </button>
                       <button className="link link-primary" onClick={() => setRenaming(null)}>
-                        Cancel
+                        <Text message="Cancel" />
                       </button>
                     </>
                   ) : (
                     <button className="link link-primary" disabled={!!busy} onClick={() => setRenaming({ from: p.name, to: p.name })}>
-                      Rename
+                      <Text message="Rename" />
                     </button>
                   )}
                   <button className="link link-primary" disabled={!!busy} onClick={() => enroll(p.name, true)}>
-                    Add samples
+                    <Text message="Add samples" />
                   </button>
                   <button className="link link-primary text-error" disabled={!!busy} onClick={() => removePerson(p.name)}>
-                    Remove
+                    <Text message="Remove" />
                   </button>
                 </td>
               </tr>
@@ -494,27 +528,27 @@ export default function FaceLock({ active }: { active: boolean }) {
           </tbody>
         </table>
         <div className="flex flex-wrap items-center gap-2">
-          <input className="input input-sm" type="text" value={newPerson} onChange={(e) => setNewPerson(e.target.value)} placeholder="Name" aria-label="New person's name" maxLength={40} />
+          <input className="input input-sm" type="text" value={newPerson} onChange={(e) => setNewPerson(e.target.value)} placeholder={ui("Name")} aria-label={ui("New person's name")} maxLength={40} />
           <button className="btn btn-primary btn-sm" disabled={!!busy || !newPerson.trim() || names.includes(newPerson.trim())} onClick={() => enroll(newPerson.trim(), false).then(() => setNewPerson(""))}>
-            Add person (opens the camera)
+            <Text message="Add person (opens the camera)" />
           </button>
         </div>
-        <p className="text-base-content/60 text-xs">The person sits in front of the webcam for about ten seconds. Kept crops let a model you add later recognise them without doing this again.</p>
+        <p className="text-base-content/60 text-xs"><Text message="The person sits in front of the webcam for about ten seconds. Kept crops let a model you add later recognise them without doing this again." /></p>
       </section>
 
       <section className="card card-border bg-base-100 p-4 gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2>Models</h2>
-          <span className="text-base-content/60 text-xs">Quality is measured on the stored samples and on locks you marked as strangers.</span>
+          <h2><Text message="Models" /></h2>
+          <span className="text-base-content/60 text-xs"><Text message="Quality is measured on the stored samples and on locks you marked as strangers." /></span>
         </div>
         <table className="table table-sm">
           <thead>
             <tr>
-              <th>Model</th>
-              <th>Samples</th>
-              <th>Locks below</th>
-              <th>Allowed people rejected</th>
-              <th>Strangers accepted</th>
+              <th><Text message="Model" /></th>
+              <th><Text message="Samples" /></th>
+              <th><Text message="Locks below" /></th>
+              <th><Text message="Allowed people rejected" /></th>
+              <th><Text message="Strangers accepted" /></th>
               <th />
             </tr>
           </thead>
@@ -524,22 +558,22 @@ export default function FaceLock({ active }: { active: boolean }) {
               return (
                 <tr key={m.id} className={m.active ? "bg-base-200" : ""}>
                   <td>
-                    {m.id} {m.active && <span className="badge badge-sm badge-soft badge-success">in use</span>} {!m.exists && <span className="badge badge-sm badge-soft badge-error">file missing</span>}
-                    <div className="text-base-content/60 text-xs">{m.builtin ? "built in (SFace)" : `${m.path} · ${m.dim} numbers per face`}</div>
+                    {m.id} {m.active && <span className="badge badge-sm badge-soft badge-success"><Text message="in use" /></span>} {!m.exists && <span className="badge badge-sm badge-soft badge-error"><Text message="file missing" /></span>}
+                    <div className="text-base-content/60 text-xs">{m.builtin ? ui("Built in (SFace)") : `${m.path} · ${m.dim} numbers per face`}</div>
                   </td>
                   <td>{m.samples}</td>
                   <td>{m.threshold.toFixed(2)}</td>
                   <td>{q?.you ? `${pct(q.you.rejected)} (typical match ${q.you.median.toFixed(2)})` : "–"}</td>
-                  <td>{q?.others ? `${pct(q.others.accepted)} of ${q.strangers}` : <span className="text-base-content/60 text-xs">mark strangers to measure</span>}</td>
+                  <td>{q?.others ? `${pct(q.others.accepted)} of ${q.strangers}` : <span className="text-base-content/60 text-xs"><Text message="mark strangers to measure" /></span>}</td>
                   <td className="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
                     {!m.active && (
                       <button className="link link-primary" disabled={!!busy} onClick={() => act("Switching model…", ["model-use", m.id], `FaceLock now uses ${m.id}.`)}>
-                        Use
+                        <Text message="Use" />
                       </button>
                     )}
                     {!m.builtin && !m.active && (
                       <button className="link link-primary text-error" disabled={!!busy} onClick={() => act("Removing…", ["model-remove", m.id])}>
-                        Remove
+                        <Text message="Remove" />
                       </button>
                     )}
                   </td>
@@ -549,49 +583,46 @@ export default function FaceLock({ active }: { active: boolean }) {
           </tbody>
         </table>
         <div className="flex flex-wrap items-center gap-2">
-          <input type="text" className="input input-sm grow" value={modelPath} onChange={(e) => setModelPath(e.target.value)} placeholder="Path of your .onnx face model" aria-label="Model file" />
-          <button className="btn btn-sm" onClick={async () => setModelPath((await pickFile("ONNX model", ["onnx"])) ?? modelPath)}>Browse…</button>
-          <input className="input input-sm" type="text" value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder="Name" aria-label="Model name" maxLength={40} />
+          <input type="text" className="input input-sm grow" value={modelPath} onChange={(e) => setModelPath(e.target.value)} placeholder={ui("Path of your .onnx face model")} aria-label={ui("Model file")} />
+          <button className="btn btn-sm" onClick={async () => setModelPath((await pickFile(ui("ONNX model"), ["onnx"])) ?? modelPath)}><Text message="Browse…" /></button>
+          <input className="input input-sm" type="text" value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder={ui("Name")} aria-label={ui("Model name")} maxLength={40} />
           <button className="btn btn-primary btn-sm" disabled={!!busy || !modelPath.trim() || !modelName.trim()} onClick={addModel}>
-            Add model
+            <Text message="Add model" />
           </button>
         </div>
         <p className="text-base-content/60 text-xs">
-          Any ONNX face-embedding model that takes a 112×112 aligned face (RGB, scaled to −1…1), such as ArcFace or AdaFace. It runs on this {DEVICE} with OpenCV. A model only becomes usable once allowed people
-          have at least 10 samples for it.
+          <Text message="Use an ONNX face-embedding model for aligned 112×112 faces (RGB, scaled to −1…1), such as ArcFace or AdaFace. It runs locally with OpenCV. Each allowed person needs at least 10 samples for the model." />
         </p>
       </section>
 
       <section className="card card-border bg-base-100 p-4 gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2>Settings</h2>
+          <h2><Text message="Settings" /></h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <label className="label cursor-pointer gap-2 text-sm text-base-content">
             <input className="checkbox checkbox-sm" type="checkbox" checked={status.keep_lock_photos} disabled={!!busy} onChange={(e) => act("Saving…", ["set", "keep_lock_photos", String(e.target.checked)])} />
-            Keep a small photo of the face that triggered each lock
+            <Text message="Keep a small photo of the face that triggered each lock" />
           </label>
-          <label className="flex items-center gap-2 text-sm text-base-content/60">
-            for
+          <label className="flex items-center gap-2 text-sm text-base-content/60"><Text message="Photo retention" />
             <select className="select select-sm w-auto" value={status.photo_days} disabled={!!busy || !status.keep_lock_photos} onChange={(e) => act("Saving…", ["set", "photo_days", e.target.value])}>
               {[...new Set([1, 3, 7, 14, 30, status.photo_days])].sort((a, b) => a - b).map((d) => (
                 <option key={d} value={d}>
-                  {d} {d === 1 ? "day" : "days"}
+                  {ui("{count} days", { count: d })}
                 </option>
               ))}
             </select>
           </label>
         </div>
-        <p className="text-base-content/60 text-xs">The photo may show someone else. It stays in the FaceLock folder; turning this off deletes the photos kept so far.</p>
+        <p className="text-base-content/60 text-xs"><Text message="The photo may show someone else. It stays in the FaceLock folder; turning this off deletes the photos kept so far." /></p>
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-2 text-sm text-base-content/60">
-            Camera
+            <Text message="Camera" />
             <select className="select select-sm w-auto" value={status.camera} disabled={!!busy || !cameras} onChange={(e) => act("Switching camera…", ["set", "camera", e.target.value])}>
               {[...new Set([status.camera, ...(cameras ?? []).map((c) => c.index)])].sort((a, b) => a - b).map((i) => {
                 const found = cameras?.find((c) => c.index === i);
                 return (
-                  <option key={i} value={i}>
-                    Camera {i}
+                  <option key={i} value={i}>{ui("Camera")}{i}
                     {found ? (found.size ? ` (${found.size})` : " (no picture)") : cameras ? " (not found)" : ""}
                   </option>
                 );
@@ -599,10 +630,10 @@ export default function FaceLock({ active }: { active: boolean }) {
             </select>
           </label>
           <button className="btn btn-sm" onClick={findCameras} disabled={!!busy}>
-            Find cameras
+            <Text message="Find cameras" />
           </button>
         </div>
-        <p className="text-base-content/60 text-xs">The monitor switches to the chosen camera within a second; enrolling uses it too.</p>
+        <p className="text-base-content/60 text-xs"><Text message="The monitor switches to the chosen camera within a second; enrolling uses it too." /></p>
       </section>
 
       {folderCard}

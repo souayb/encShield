@@ -1,3 +1,4 @@
+import { resolveLanguage, translate } from "./messages";
 // Live Detection in the background, on every tab: polls the core's watch (which checks for new
 // programs about ten times a second), keeps incidents across restarts, counts the ones not yet
 // looked at (the menu badge), and raises a toast and a desktop notification for new or worsening
@@ -62,7 +63,7 @@ function notify(list: LiveIncident[]) {
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   for (const i of list.slice(0, 2)) {
     try {
-      new Notification(`Possible intrusion: ${i.title}`, { body: i.summary, tag: i.id });
+      new Notification(translate(resolveLanguage([document.documentElement.lang]), "Possible intrusion"), { body: i.suspect.name, tag: i.id });
     } catch {
       // Some webviews expose Notification but refuse to construct it.
     }
@@ -70,10 +71,17 @@ function notify(list: LiveIncident[]) {
 }
 
 let lastSaved = "";
+let polling = false;
+let nextRead = 0;
+let retryMs = POLL_MS;
 
 async function poll() {
+  if (polling || Date.now() < nextRead) return;
+  polling = true;
   try {
     const report = await getLiveReport();
+    retryMs = POLL_MS;
+    nextRead = 0;
     const byId = new Map(state.incidents.map((i) => [i.id, i]));
     const fresh: LiveIncident[] = [];
     for (const i of report.incidents) {
@@ -92,8 +100,17 @@ async function poll() {
     if (fresh.length) notify(fresh);
     set({ report, incidents, error: report.error, fresh: fresh.length ? [...fresh, ...state.fresh.filter((f) => !fresh.some((n) => n.id === f.id))].slice(0, 5) : state.fresh });
   } catch (e) {
-    set({ error: e instanceof Error ? e.message : String(e) });
+    nextRead = Date.now() + retryMs;
+    retryMs = Math.min(30_000, retryMs * 2);
+    set({ report: null, error: e instanceof Error ? e.message : String(e) });
+  } finally {
+    polling = false;
   }
+}
+
+export async function refreshLiveWatch() {
+  nextRead = 0;
+  await poll();
 }
 
 let started = false;

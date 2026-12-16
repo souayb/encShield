@@ -1,3 +1,5 @@
+import ErrorDetails from "./ErrorDetails";
+import { Text, useLanguage } from "../lib/i18n";
 import { useMemo, useRef, useState } from "react";
 import { errorMessage, formatBytes } from "../lib/format";
 import {
@@ -12,6 +14,7 @@ function artifactSize(item: ProjectArtifact) {
 }
 
 export default function ProjectCleaner() {
+  const { language, t: ui } = useLanguage();
   const [folder, setFolder] = useState("");
   const [scan, setScan] = useState<ProjectScan>();
   const [requested, setRequested] = useState<Set<number>>(new Set());
@@ -82,7 +85,7 @@ export default function ProjectCleaner() {
     setError("");
     try {
       const confirmed = await confirmAction(
-        `Move ${selection.length} selected artifact folder(s) totaling ${selectedIncomplete ? "at least " : ""}${formatBytes(selectedBytes)} to the system Trash? You may need to rebuild the projects or reinstall dependencies.`,
+        `Move ${ui("{count} selected · {size}", { count: selection.length, size: selectedIncomplete ? ui("At least {size}", { size: formatBytes(selectedBytes) }) : formatBytes(selectedBytes) })} to the system Trash? You may need to rebuild the projects or reinstall dependencies.`,
         "Clean project artifacts",
       );
       if (!confirmed) return;
@@ -105,57 +108,57 @@ export default function ProjectCleaner() {
   return <div className="flex flex-col gap-4">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h2>Project artifacts</h2>
-        <p className="text-base-content/70">Find generated build folders and dependencies in the projects under a folder you choose.</p>
+        <h2><Text message="Project artifacts" /></h2>
+        <p className="text-base-content/70"><Text message="Find generated build folders and dependencies in the projects under a folder you choose." /></p>
       </div>
-      <button className="btn btn-primary btn-sm" disabled={!isDesktop || !!pending} onClick={() => void findArtifacts(true)}>Choose folder</button>
+      <button className="btn btn-primary btn-sm" disabled={!isDesktop || !!pending} onClick={() => void findArtifacts(true)}><Text message="Choose folder" /></button>
     </header>
-    {!isDesktop && <p className="text-base-content/70">Project cleanup is available in the desktop app.</p>}
+    {!isDesktop && <p className="text-base-content/70"><Text message="Project cleanup is available in the desktop app." /></p>}
     {folder && <div className="flex flex-wrap items-center gap-2">
       <span className="font-mono wrap-anywhere" title={scan?.root ?? folder}>{scan?.root ?? folder}</span>
-      <button className="btn btn-sm" disabled={!!pending} onClick={() => void findArtifacts(false)}>Rescan</button>
+      <button className="btn btn-sm" disabled={!!pending} onClick={() => void findArtifacts(false)}><Text message="Rescan" /></button>
     </div>}
-    {pending === "scan" && <p role="status" className="text-base-content/70">Finding projects and measuring artifact folders…</p>}
-    {error && <p role="alert" className="alert alert-error alert-soft">{error}</p>}
+    {pending === "scan" && <p role="status" className="text-base-content/70"><Text message="Finding projects and measuring artifact folders…" /></p>}
+    {error && <p role="alert" className="alert alert-error alert-soft"><ErrorDetails error={error} /></p>}
     {results && <section className={`alert alert-soft alert-vertical items-start ${failures.length ? "alert-warning" : "alert-info"}`} role="status">
-      <p>Moved {successCount} folder(s) to Trash{failures.length ? ` · ${failures.length} skipped` : ""}.</p>
-      {failures.length > 0 && <ul>{failures.map((item, index) => <li key={index}>{item.path ? `${item.path} · ` : ""}{item.error}</li>)}</ul>}
+      <p>{ui("Moved {count} folders to Trash.", { count: successCount ?? 0 })}{failures.length > 0 && " · " + ui("Skipped: {count}", { count: failures.length })}</p>
+      {failures.length > 0 && <ul>{failures.map((item, index) => <li key={index}>{item.path ? `${item.path} · ` : ""}<ErrorDetails error={item.error} /></li>)}</ul>}
     </section>}
-    {scan && !scan.discoveryComplete && <p className="text-base-content/70">Scan stopped early. Choose a smaller folder to look for additional projects.</p>}
-    {scan && scan.items.length === 0 && <p className="text-base-content/70">No recognized artifact folders remain in this scan.</p>}
+    {scan && !scan.discoveryComplete && <p className="text-base-content/70"><Text message="Scan stopped early. Choose a smaller folder to look for additional projects." /></p>}
+    {scan && scan.items.length === 0 && <p className="text-base-content/70"><Text message="No recognized artifact folders remain in this scan." /></p>}
     {scan && scan.items.length > 0 && <section className="card card-border bg-base-100 gap-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span>{selection.length} selected · {selectedIncomplete ? "at least " : ""}{formatBytes(selectedBytes)}
-          {selection.length > 0 && shown.filter((item) => requested.has(item.id)).length !== selection.length ? " · Includes items outside this filter" : ""}</span>
+          {selection.length > 0 && shown.filter((item) => requested.has(item.id)).length !== selection.length ? " · " + ui("Includes items outside this filter") : ""}</span>
         <div className="flex flex-wrap gap-2">
-          {selection.length > 0 && <button className="btn btn-sm" disabled={!!pending} onClick={() => setRequested(new Set())}>Clear selection</button>}
+          {selection.length > 0 && <button className="btn btn-sm" disabled={!!pending} onClick={() => setRequested(new Set())}><Text message="Clear selection" /></button>}
           <button className="btn btn-primary btn-sm" disabled={!selection.length || !!pending} onClick={() => void clean()}>
-            {pending === "clean" ? "Cleaning…" : "Move selected to Trash"}
+            {pending === "clean" ? ui("Cleaning…") : ui("Move selected to Trash")}
           </button>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <label>Find <input className="input input-sm" type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-        <label>Project type <select className="select select-sm w-auto" value={kind} onChange={(event) => setKind(event.target.value)}>
-          <option value="">All</option>
+        <label><Text message="Find" /> <input className="input input-sm" type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <label><Text message="Project type" /> <select className="select select-sm w-auto" value={kind} onChange={(event) => setKind(event.target.value)}>
+          <option value="">{ui("All")}</option>
           {kinds.map((type) => <option key={type}>{type}</option>)}
         </select></label>
-        <label>Folder age <select className="select select-sm w-auto" value={age} onChange={(event) => setAge(Number(event.target.value))}>
-          <option value={0}>Any</option>
-          <option value={7}>7+ days</option>
-          <option value={30}>30+ days</option>
-          <option value={90}>90+ days</option>
+        <label><Text message="Folder age" /> <select className="select select-sm w-auto" value={age} onChange={(event) => setAge(Number(event.target.value))}>
+          <option value={0}>{ui("Any")}</option>
+          <option value={7}>{ui("7+ days")}</option>
+          <option value={30}>{ui("30+ days")}</option>
+          <option value={90}>{ui("90+ days")}</option>
         </select></label>
-        <label>Sort <select className="select select-sm w-auto" value={sort} onChange={(event) => setSort(event.target.value as "size" | "age")}>
-          <option value="size">Largest first</option>
-          <option value="age">Oldest first</option>
+        <label><Text message="Sort" /> <select className="select select-sm w-auto" value={sort} onChange={(event) => setSort(event.target.value as "size" | "age")}>
+          <option value="size">{ui("Largest first")}</option>
+          <option value="age">{ui("Oldest first")}</option>
         </select></label>
       </div>
-      {shown.length === 0 ? <p className="text-base-content/70">No artifacts match these filters.</p> : <div className="overflow-x-auto">
+      {shown.length === 0 ? <p className="text-base-content/70"><Text message="No artifacts match these filters." /></p> : <div className="overflow-x-auto">
         <table className="table table-sm">
           <thead><tr>
-            <th><input className="checkbox checkbox-sm" type="checkbox" aria-label="Select all matching artifact folders" disabled={!!pending} checked={allShown} onChange={() => toggle(shown, !allShown)} /></th>
-            <th>Project folder</th><th>Type</th><th>Artifact</th><th>Folder modified</th><th>Size</th>
+            <th><input className="checkbox checkbox-sm" type="checkbox" aria-label={ui("Select all matching artifact folders")} disabled={!!pending} checked={allShown} onChange={() => toggle(shown, !allShown)} /></th>
+            <th><Text message="Project folder" /></th><th><Text message="Type" /></th><th><Text message="Artifact" /></th><th><Text message="Folder modified" /></th><th><Text message="Size" /></th>
           </tr></thead>
           <tbody>{shown.map((item) => <tr key={item.id}>
             <td><input className="checkbox checkbox-sm" type="checkbox" aria-label={`Select ${item.folder}`} disabled={!!pending}
@@ -163,12 +166,12 @@ export default function ProjectCleaner() {
             <td className="max-w-72 truncate" title={item.project}>{item.project}</td>
             <td className="whitespace-nowrap">{item.kind}</td>
             <td title={item.folder}>{item.folder.slice(item.project.length).replace(/^[/\\]/, "")}</td>
-            <td className="whitespace-nowrap">{item.modifiedMs === null ? "—" : new Date(item.modifiedMs).toLocaleDateString()}</td>
+            <td className="whitespace-nowrap">{item.modifiedMs === null ? "—" : new Date(item.modifiedMs).toLocaleDateString(language)}</td>
             <td className="whitespace-nowrap">{artifactSize(item)}</td>
           </tr>)}</tbody>
         </table>
       </div>}
-      <p className="text-xs text-base-content/70">Space is reclaimed when these items are emptied from the system Trash. The app checks for Git-tracked files before moving a folder.</p>
+      <p className="text-xs text-base-content/70"><Text message="Space is reclaimed when these items are emptied from the system Trash. The app checks for Git-tracked files before moving a folder." /></p>
     </section>}
   </div>;
 }

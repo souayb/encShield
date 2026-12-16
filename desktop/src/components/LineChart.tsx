@@ -1,3 +1,4 @@
+import { Text } from "../lib/i18n";
 import { useState } from "react";
 
 /**
@@ -66,7 +67,7 @@ export default function LineChart({
       {hover !== null && (
         <div className="pointer-events-none absolute top-1.5 -translate-x-1/2 whitespace-nowrap rounded-field border border-base-300 bg-base-100 px-2 py-0.5 text-xs shadow" style={{ left: `${x(hover)}%` }}>
           <strong>{format(values[hover])}</strong>
-          <span className="text-base-content/60"> {Math.round(((values.length - 1 - hover) * intervalMs) / 1000)}s ago</span>
+          <span className="text-base-content/60"><Text message="{count} seconds ago" values={{ count: Math.round(((values.length - 1 - hover) * intervalMs) / 1000) }} /></span>
         </div>
       )}
     </div>

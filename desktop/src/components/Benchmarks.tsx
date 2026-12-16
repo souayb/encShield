@@ -1,3 +1,5 @@
+import ErrorDetails from "./ErrorDetails";
+import { Text, useLanguage } from "../lib/i18n";
 import { useState } from "react";
 import type { BenchKind, BenchResult } from "../lib/bench.worker";
 
@@ -60,6 +62,7 @@ function runInWorkers(kind: BenchKind, workers: number): Promise<number> {
 const fmt = (v: number) => (v >= 100 ? v.toFixed(0) : v.toFixed(1));
 
 export default function Benchmarks() {
+  const { language, t: ui } = useLanguage();
   const [runs, setRuns] = useState<Run[]>(loadRuns);
   const [running, setRunning] = useState<TestId | null>(null);
   const [partial, setPartial] = useState<Partial<Results>>({});
@@ -108,33 +111,32 @@ export default function Benchmarks() {
     <div className="flex flex-col gap-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1>Benchmarks</h1>
+          <h1><Text message="Benchmarks" /></h1>
           <p className="text-base-content/60">
-            Three short tests, about {Math.round((TESTS.length * TEST_MS) / 1000)} seconds in all. Close heavy apps and plug in first; results drop on
-            battery or when the PC is hot.
+            <Text message="Tests take about {seconds} seconds in total. Close heavy apps and plug in first. Results drop on battery or when the PC is hot." values={{ seconds: Math.round((TESTS.length * TEST_MS) / 1000) }} />
           </p>
         </div>
         <button className="btn btn-primary btn-sm" onClick={start} disabled={running !== null}>
-          {running ? `Running ${TESTS.find((t) => t.id === running)?.label}…` : latest ? "Run again" : "Start benchmark"}
+          {running ? ui("Running {test}…", { test: ui(TESTS.find((test) => test.id === running)?.label ?? "Benchmarks") }) : latest ? ui("Run again") : ui("Start benchmark")}
         </button>
       </header>
 
-      {error && <div className="alert alert-error alert-soft">{error}</div>}
+      {error && <div className="alert alert-error alert-soft"><ErrorDetails error={error} /></div>}
 
       <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
         <div className="stat">
-          <span className="stat-title">Score</span>
+          <span className="stat-title"><Text message="Score" /></span>
           <span className="stat-value text-2xl">{running ? "…" : latest ? latest.score : "–"}</span>
-          <span className="stat-desc">{best ? `best ${best.score} · 1000 = Ryzen 7 250 laptop` : "1000 = Ryzen 7 250 laptop"}</span>
+          <span className="stat-desc">{best ? `best ${best.score} · 1000 = Ryzen 7 250 laptop` : ui("1000 = Ryzen 7 250 laptop")}</span>
         </div>
         {TESTS.map((t) => {
           const v = shown[t.id];
           const bestV = best?.results[t.id];
           return (
             <div key={t.id} className="stat">
-              <span className="stat-title">{t.label}</span>
+              <span className="stat-title">{ui(t.label)}</span>
               <span className="stat-value text-2xl">{running === t.id ? "…" : v === undefined ? "–" : `${fmt(v)} ${t.unit}`}</span>
-              <span className="stat-desc">{t.id === "multi" ? `${threads} threads · ${t.note}` : t.note}</span>
+              <span className="stat-desc">{t.id === "multi" ? `${threads} threads · ${ui(t.note)}` : ui(t.note)}</span>
               {v !== undefined && bestV !== undefined && (
                 <progress
                   className="progress progress-primary mt-2 h-1.5 w-full"
@@ -150,21 +152,21 @@ export default function Benchmarks() {
 
       <section className="card card-border bg-base-100 p-4 gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2>History</h2>
+          <h2><Text message="History" /></h2>
           {runs.length > 0 && (
             <button className="link link-primary" onClick={clearHistory} disabled={running !== null}>
-              Clear history
+              <Text message="Clear history" />
             </button>
           )}
         </div>
         {runs.length === 0 ? (
-          <p className="text-base-content/60">Benchmark runs will appear here as they complete.</p>
+          <p className="text-base-content/60"><Text message="Benchmark runs will appear here as they complete." /></p>
         ) : (
           <table className="table table-sm">
             <thead>
               <tr>
-                <th>When</th>
-                <th>Score</th>
+                <th><Text message="When" /></th>
+                <th><Text message="Score" /></th>
                 {TESTS.map((t) => (
                   <th key={t.id}>
                     {t.label} <span className="text-base-content/60 text-xs">{t.unit}</span>
@@ -175,10 +177,10 @@ export default function Benchmarks() {
             <tbody>
               {runs.map((r) => (
                 <tr key={r.at}>
-                  <td className="text-base-content/60 text-xs whitespace-nowrap">{new Date(r.at).toLocaleString()}</td>
+                  <td className="text-base-content/60 text-xs whitespace-nowrap">{new Date(r.at).toLocaleString(language)}</td>
                   <td>
                     <strong>{r.score}</strong>
-                    {r === best && runs.length > 1 && <span className="badge badge-sm badge-soft badge-success">Best</span>}
+                    {r === best && runs.length > 1 && <span className="badge badge-sm badge-soft badge-success"><Text message="Best" /></span>}
                   </td>
                   {TESTS.map((t) => (
                     <td key={t.id}>{fmt(r.results[t.id])}</td>
@@ -189,8 +191,7 @@ export default function Benchmarks() {
           </table>
         )}
         <p className="text-base-content/60 text-xs">
-          The tests run inside EncShield's JavaScript engine, so scores compare this PC over time, or against other PCs running EncShield.
-          They aren't comparable with native benchmarks.
+          <Text message="The tests run inside EncShield's JavaScript engine, so scores compare this PC over time, or against other PCs running EncShield. They aren't comparable with native benchmarks." />
         </p>
       </section>
     </div>

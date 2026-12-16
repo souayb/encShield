@@ -395,7 +395,31 @@ impl Tracker {
         if p.cmd.contains(SELF_TEST_MARKER) {
             return false;
         }
-        self.me != 0 && (p.pid == self.me || self.ancestors(p).iter().any(|a| a.pid == self.me))
+        self.me != 0 && (p.pid == self.me || self.ancestors(p).iter().any(|a| a.pid == self.me) || self.sibling_probe(p))
+    }
+
+    // Electron runs the samplers in a separate helper. Recognize only the
+    // built-in read-only probes from a direct sibling of this exact executable.
+    fn sibling_probe(&self, p: &ProcLite) -> bool {
+        if !p.name.eq_ignore_ascii_case("powershell.exe") {
+            return false;
+        }
+        let Some(me) = self.procs.get(&self.me) else { return false };
+        let Some(parent) = p.ppid.and_then(|pid| self.procs.get(&pid)) else { return false };
+        if me.ppid.is_none() || me.ppid != parent.ppid || me.exe.is_none() || me.exe != parent.exe
+            || !me.name.eq_ignore_ascii_case("live_bridge.exe")
+        {
+            return false;
+        }
+        let Some((_, arg)) = p.cmd.split_once(" -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ") else {
+            return false;
+        };
+        static PROBES: std::sync::OnceLock<[String; 3]> = std::sync::OnceLock::new();
+        PROBES.get_or_init(|| [
+            include_str!("../scripts/dns-cache.ps1"),
+            include_str!("../scripts/signatures.ps1"),
+            crate::admin_access::WINDOWS_SCRIPT,
+        ].map(crate::powershell::probe_argument)).iter().any(|probe| probe == arg)
     }
 
     /// Records a process without judging it (what was running when the watch started).
@@ -1285,6 +1309,19 @@ mod tests {
         let v6 = "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
            0: 00000000000000000000000000000000:0050 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 5555 1 0 100 0 0 10 0\n";
         assert_eq!(parse_proc_net_tcp(v6)[0], ("::".parse().unwrap(), 80, None, true, 5555));
+    }
+
+    #[test]
+    fn only_known_probes_from_our_sibling_sampler_are_ours() {
+        let mut t = Tracker::new(Ctx { os: "windows", home: None }, 4000);
+        t.add_existing(p(4000, 100, "live_bridge.exe", "live_bridge.exe"));
+        t.add_existing(p(4001, 100, "live_bridge.exe", "live_bridge.exe"));
+        t.add_existing(p(4002, 200, "live_bridge.exe", "live_bridge.exe"));
+        let arg = crate::powershell::probe_argument(include_str!("../scripts/dns-cache.ps1"));
+        let cmd = format!("powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {arg}");
+        assert!(t.is_mine(&p(4003, 4001, "powershell.exe", &cmd)));
+        assert!(!t.is_mine(&p(4003, 4002, "powershell.exe", &cmd)));
+        assert!(!t.is_mine(&p(4003, 4001, "powershell.exe", &format!("{cmd}x"))));
     }
 
     #[test]

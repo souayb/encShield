@@ -4,7 +4,6 @@ pub mod ai;
 pub mod cleaner;
 pub mod disk_analyzer;
 pub mod facelock;
-pub mod firewall;
 pub mod live_watch;
 pub mod network;
 pub mod privacy;

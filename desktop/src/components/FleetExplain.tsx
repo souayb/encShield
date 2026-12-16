@@ -1,3 +1,6 @@
+import { translateKnown } from "../lib/messages";
+import ErrorDetails from "./ErrorDetails";
+import { useLanguage, Text } from "../lib/i18n";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { isDesktop } from "../lib/tauri";
 
@@ -12,6 +15,7 @@ export default function FleetExplain({ explanation, onAiSettings }: {
   explanation: FleetExplanation;
   onAiSettings: () => void;
 }) {
+  const { language, t: ui } = useLanguage();
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<{ text: string; at: number }>();
   const [error, setError] = useState("");
@@ -39,7 +43,7 @@ export default function FleetExplain({ explanation, onAiSettings }: {
       if (controller.signal.aborted) return;
       const settings = ai.loadSettings();
       try {
-        const text = await ai.explainMonitoring(settings, context, question.trim() || "What should I take away from this view?", controller.signal);
+        const text = await ai.explainMonitoring(settings, context, question.trim() || "What should I take away from this view?", controller.signal, language);
         if (!controller.signal.aborted) setAnswer({ text, at });
       } catch (failure) {
         if (!controller.signal.aborted) setError(ai.describeError(failure, settings.secret));
@@ -54,36 +58,37 @@ export default function FleetExplain({ explanation, onAiSettings }: {
     }
   }
 
-  return <aside className="fleet-explain" aria-label={`Explain ${explanation.title}`}>
+  const title = translateKnown(language, explanation.title);
+  return <aside className="fleet-explain" aria-label={ui("Explain {metric}", { metric: title })}>
     <div className="fleet-plain">
-      <h3>Understanding {explanation.title === "CPU" ? explanation.title : explanation.title.toLowerCase()}</h3>
-      <p>{explanation.description}</p>
+      <h3>{ui("Understanding {metric}", { metric: title })}</h3>
+      <p>{translateKnown(language, explanation.description)}</p>
       {explanation.observation && <p className="fleet-observation">{explanation.observation}</p>}
     </div>
     {aiAvailable ? <form className="fleet-ai" onSubmit={ask}>
       <div className="fleet-heading-row">
-        <h3>Ask AI about this view</h3>
-        <button className="link" type="button" onClick={onAiSettings}>AI settings</button>
+        <h3><Text message="Ask AI about this view" /></h3>
+        <button className="link" type="button" onClick={onAiSettings}><Text message="AI settings" /></button>
       </div>
       <label>
-        <span className="fleet-sr-only">Question about {explanation.title}</span>
+        <span className="fleet-sr-only">{ui("Question about {metric}", { metric: title })}</span>
         <input value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={400}
-          placeholder="What should I pay attention to?" />
+          placeholder={ui("What should I pay attention to?")} />
       </label>
       <div className="fleet-heading-row">
-        <span className="muted small">Sends this view’s summary to your AI provider.</span>
-        <button className="fleet-primary" type="submit" disabled={busy}>{busy ? "Explaining…" : "Explain"}</button>
+        <span className="muted small"><Text message="Sends this view’s summary to your AI provider." /></span>
+        <button className="fleet-primary" type="submit" disabled={busy}>{busy ? ui("Explaining…") : ui("Explain")}</button>
       </div>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && <p className="error" role="alert"><ErrorDetails error={error} /></p>}
       <div aria-live="polite">
         {answer && <div className="fleet-answer">
-          <p className="muted small">AI explanation · {new Date(answer.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p>
+          <p className="muted small">{ui("AI explanation · {time}", { time: new Date(answer.at).toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" }) })}</p>
           <p>{answer.text}</p>
         </div>}
       </div>
     </form> : <div className="fleet-ai">
-      <h3>Ask AI about this view</h3>
-      <p className="muted">The AI explainer is available in the desktop app.</p>
+      <h3><Text message="Ask AI about this view" /></h3>
+      <p className="muted"><Text message="The AI explainer is available in the desktop app." /></p>
     </div>}
   </aside>;
 }

@@ -1,3 +1,5 @@
+import type { Language, Message } from "../lib/messages";
+import { Text, useLanguage } from "../lib/i18n";
 import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
 import { FleetDashboardData, FleetPanel, FleetPoint, FleetServer, FleetSource, queryFleet } from "../lib/fleet";
 import { formatBytes } from "../lib/format";
@@ -8,14 +10,14 @@ import FleetFeedback from "./FleetFeedback";
 type Unit = "percent" | "bytes" | "bytes/sec" | "packets/sec" | "count";
 interface Chart {
   id: string;
-  name: string;
+  name: Message;
   unit: Unit;
-  meaning: string;
+  meaning: Message;
 }
 
 type PlotSeries = FleetPanel["series"][number] & { color: string; peak: number };
 
-const groups: { name: string; charts: Chart[] }[] = [
+const groups: { name: Message; charts: Chart[] }[] = [
   { name: "Compute", charts: [
     { id: "cpu", name: "CPU utilization", unit: "percent", meaning: "How busy the whole processor has been. Brief peaks are common. Sustained high use can mean work is waiting." },
     { id: "memory", name: "Memory utilization", unit: "percent", meaning: "The share of working memory in use. Linux counts memory it can quickly free as available." },
@@ -41,13 +43,11 @@ const groups: { name: string; charts: Chart[] }[] = [
 const chartColors = ["info", "secondary", "accent", "warning", "error", "primary", "success"]
   .map((color) => `color-mix(in srgb, var(--color-${color}) 84%, var(--color-base-content))`);
 const emptyPanel: FleetPanel = { series: [], partial: false };
-const timeLabel = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
-const exactTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
-function display(value: number, unit: Unit, axis = false) {
-  if (unit === "percent") return `${axis ? Math.round(value) : value.toFixed(1)}%`;
+function display(value: number, unit: Unit, language: Language, axis = false) {
+  if (unit === "percent") return `${axis ? Math.round(value) : value.toLocaleString(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
   if (unit === "bytes" || unit === "bytes/sec") return `${formatBytes(Math.max(0, Math.round(value)))}${unit === "bytes/sec" ? "/s" : ""}`;
-  const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 3 }).format(value);
+  const number = new Intl.NumberFormat(language, { maximumSignificantDigits: 3 }).format(value);
   return unit === "packets/sec" && !axis ? `${number} pkt/s` : number;
 }
 
@@ -78,6 +78,7 @@ interface MetricsProps {
 }
 
 export default function FleetMetrics({ source, active, refresh, interval, minutes, end, server, onAiSettings, onLogs }: MetricsProps) {
+  const { t: ui } = useLanguage();
   const [focus, setFocus] = useState<string>();
   const [choices, setChoices] = useState<Record<string, string[]>>({});
   const id = server.id;
@@ -89,7 +90,7 @@ export default function FleetMetrics({ source, active, refresh, interval, minute
   return <div className="fleet-panels">
     <FleetFeedback reading={reading} />
     {reading.data && groups.map((group) => <details className="fleet-chart-group" key={group.name} open>
-      <summary>{group.name}</summary>
+      <summary>{ui(group.name)}</summary>
       <div className="fleet-chart-grid">
         {group.charts.map((chart) => {
           const panel = reading.data?.panels[chart.id] ?? emptyPanel;
@@ -103,11 +104,11 @@ export default function FleetMetrics({ source, active, refresh, interval, minute
           const displayed = { ...panel, series: visible };
           return <article className={`fleet-graph${focus === chart.id ? " fleet-graph-selected" : ""}`} key={chart.id}>
             <div className="fleet-heading-row">
-              <h3>{chart.name}</h3>
+              <h3>{ui(chart.name)}</h3>
               <div className="fleet-toolbar">
-                {chart.id === "journal" && <button className="fleet-quiet" onClick={onLogs}>View logs</button>}
-                <button className="fleet-quiet" aria-label={`Explain ${chart.name}`} aria-expanded={focus === chart.id}
-                  onClick={() => setFocus(focus === chart.id ? undefined : chart.id)}>Explain</button>
+                {chart.id === "journal" && <button className="fleet-quiet" onClick={onLogs}><Text message="View logs" /></button>}
+                <button className="fleet-quiet" aria-label={ui("Explain {metric}", { metric: ui(chart.name) })} aria-expanded={focus === chart.id}
+                  onClick={() => setFocus(focus === chart.id ? undefined : chart.id)}><Text message="Explain" /></button>
               </div>
             </div>
             <Plot chart={chart} all={all} visible={visible} partial={panel.partial} window={reading.data!}
@@ -122,7 +123,7 @@ export default function FleetMetrics({ source, active, refresh, interval, minute
                 onAiSettings={onAiSettings}
               />
               <button className="fleet-quiet" disabled={!visible.length}
-                onClick={() => exportSeries(id, chart, displayed, reading.data!)}>Export graph data</button>
+                onClick={() => exportSeries(id, chart, displayed, reading.data!)}><Text message="Export graph data" /></button>
             </div>}
           </article>;
         })}
@@ -146,6 +147,7 @@ function exportSeries(id: string, chart: Chart, panel: FleetPanel, window: Fleet
 function ChartExplain({ chart, panel, window, simulated, onAiSettings }: {
   chart: Chart; panel: FleetPanel; window: FleetDashboardData; simulated: boolean; onAiSettings: () => void;
 }) {
+  const { language, t: ui } = useLanguage();
   const series = panel.series.map((item) => {
     const values = item.points.map((point) => point[1]);
     return {
@@ -162,7 +164,7 @@ function ChartExplain({ chart, panel, window, simulated, onAiSettings }: {
     title: chart.name,
     description: chart.meaning,
     observation: series.length === 1 && first.latest
-      ? `Latest ${display(first.latest[1], chart.unit)} · range ${display(first.minimum, chart.unit)} to ${display(first.maximum, chart.unit)}.`
+      ? ui("Latest {value} · range {min} to {max}.", { value: display(first.latest[1], chart.unit, language), min: display(first.minimum, chart.unit, language), max: display(first.maximum, chart.unit, language) })
       : series.length ? `${series.length} series reported in this window.` : "No samples are available in this window.",
     readings: {
       simulated, start: window.start, end: window.end, unit: chart.unit, partial: panel.partial,
@@ -180,6 +182,9 @@ function Plot({ chart, all, visible, partial, window, onSeriesChange }: {
   window: FleetDashboardData;
   onSeriesChange: (names: string[]) => void;
 }) {
+  const { language, t: ui } = useLanguage();
+  const timeLabel = new Intl.DateTimeFormat(language, { hour: "2-digit", minute: "2-digit" });
+  const exactTime = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "medium" });
   const [cursor, setCursor] = useState<number>();
   const peak = Math.max(0, ...visible.map((item) => item.peak));
   const maximum = chart.unit === "percent" ? 100 : peak === 0 ? 1 : 2 ** Math.ceil(Math.log2(peak));
@@ -208,14 +213,14 @@ function Plot({ chart, all, visible, partial, window, onSeriesChange }: {
   }
 
   return <>
-    {partial && all.length > 0 && <p className="fleet-warn small">Some series could not be loaded.</p>}
-    {!all.length ? <p className="fleet-plot-empty muted">{partial ? "This data source is unavailable." : "No samples in this window."}</p> : <>
+    {partial && all.length > 0 && <p className="fleet-warn small"><Text message="Some series could not be loaded." /></p>}
+    {!all.length ? <p className="fleet-plot-empty muted">{partial ? ui("This data source is unavailable.") : ui("No samples in this window.")}</p> : <>
       <div className="fleet-plot">
         <svg viewBox="0 0 480 157" role="img" aria-label={`${chart.name}. Use arrow keys to inspect readings.`}
           tabIndex={0} onKeyDown={focusTime} onPointerMove={followPointer} onPointerLeave={() => setCursor(undefined)} onBlur={() => setCursor(undefined)}>
           {[0, 0.25, 0.5, 0.75, 1].map((tick) => <g key={tick}>
             <line x1={left} y1={y(tick * maximum)} x2={right} y2={y(tick * maximum)} className="fleet-grid-line" />
-            {tick % 0.5 === 0 && <text x={left - 6} y={y(tick * maximum) + 3} textAnchor="end">{display(tick * maximum, chart.unit, true)}</text>}
+            {tick % 0.5 === 0 && <text x={left - 6} y={y(tick * maximum) + 3} textAnchor="end">{display(tick * maximum, chart.unit, language, true)}</text>}
           </g>)}
           {[0, 0.25, 0.5, 0.75, 1].map((tick) => {
             const time = window.start + tick * span;
@@ -238,17 +243,17 @@ function Plot({ chart, all, visible, partial, window, onSeriesChange }: {
         {at !== undefined && <div className="fleet-tooltip" role="status">
           <time>{exactTime.format(at * 1000)}</time>
           {peek.slice(0, 6).map(({ name, point, color }) => <span key={name}>
-            <i style={{ background: color }} />{name}<b>{point ? display(point[1], chart.unit) : "—"}</b>
+            <i style={{ background: color }} />{name}<b>{point ? display(point[1], chart.unit, language) : "—"}</b>
           </span>)}
-          {peek.length > 6 && <small>+{peek.length - 6} more series</small>}
+          {peek.length > 6 && <small>{ui("{count} more series", { count: peek.length - 6 })}</small>}
         </div>}
       </div>
       <div className="fleet-legend">
-        {visible.map(({ name, points, color }) => <span key={name}><i style={{ background: color }} />{name} <strong>{display(points[points.length - 1][1], chart.unit)}</strong></span>)}
-        {!visible.length && <span>No series selected.</span>}
+        {visible.map(({ name, points, color }) => <span key={name}><i style={{ background: color }} />{name} <strong>{display(points[points.length - 1][1], chart.unit, language)}</strong></span>)}
+        {!visible.length && <span><Text message="No series selected." /></span>}
       </div>
       {all.length > 1 && <details className="fleet-series">
-        <summary>Series · {visible.length}/{all.length}</summary>
+        <summary><Text message="Series" /> · {visible.length}/{all.length}</summary>
         <div className="fleet-series-options">
           {all.map(({ name, color }) => <label key={name}>
             <input type="checkbox" checked={visible.some((series) => series.name === name)} onChange={(event) => {

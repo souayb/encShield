@@ -53,13 +53,6 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
         "get_live_report" => to_json(state.live.get_or_init(desktop_core::live_watch::LiveWatch::start).report()),
         // Harmless: a shell that sleeps, with a reverse-shell-looking comment.
         "run_live_self_test" => desktop_core::live_watch::self_test().and_then(to_json),
-        "get_firewall_report" => to_json(desktop_core::firewall::report(args.get("elevated").and_then(Value::as_bool).unwrap_or(false))),
-        "add_firewall_rule" => serde_json::from_value::<desktop_core::firewall::NewRule>(args.get("rule").cloned().unwrap_or(Value::Null))
-            .map_err(|e| e.to_string())
-            .and_then(|rule| desktop_core::firewall::add_rule(&rule))
-            .and_then(to_json),
-        "remove_firewall_rule" => desktop_core::firewall::remove_rule(args.get("id").and_then(Value::as_str).unwrap_or("")).and_then(to_json),
-        "fix_firewall_setting" => desktop_core::firewall::fix_setting(args.get("id").and_then(Value::as_str).unwrap_or("")).and_then(to_json),
         "get_site_visits" => {
             let since = args.get("sinceMs").and_then(Value::as_u64).unwrap_or(0);
             to_json(state.history.lock().unwrap_or_else(|p| p.into_inner()).visits_since(since))
@@ -127,7 +120,6 @@ fn run_desktop(state: &State, command: &str, args: &Value) -> Result<Value, Stri
         "set_startup_entry_enabled" => startup::set_startup_entry_enabled(&text("id")?, required(args, "enabled")?).and_then(to_json),
         "stop_program" => threat::stop_program(&text("path")?).and_then(to_json),
         "defender_scan" => threat::defender_scan(&text("path")?).and_then(to_json),
-        "block_program_network" => threat::block_network(&text("path")?).and_then(to_json),
         "disable_program_task" => threat::disable_scheduled_task(&text("path")?, &text("taskPath")?, &text("taskName")?).and_then(to_json),
         "quarantine_program" => threat::quarantine(&text("path")?).and_then(to_json),
         "restore_quarantined" => threat::restore_quarantined(&text("id")?).and_then(to_json),

@@ -1,449 +1,225 @@
-import { useEffect, useMemo, useState } from "react";
-import {
-  addFirewallRule,
-  confirmAction,
-  FirewallReport,
-  fixFirewallSetting,
-  FwLevel,
-  FwRule,
-  getFirewallReport,
-  NewFirewallRule,
-  pickAnyFile,
-  removeFirewallRule,
-} from "../lib/tauri";
+import ErrorDetails from "./ErrorDetails";
+import { Text, useLanguage } from "../lib/i18n";
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
+import { queryFleet, savedFleetPort, type FleetServer } from "../lib/fleet";
+import { firewallRuleDescription, serverFirewall, type ServerFirewallChange, type ServerFirewallReport, type ServerFirewallRule } from "../lib/fleetFirewall";
 import { errorMessage } from "../lib/format";
-import Icon from "./Icon";
+import { confirmAction, electronDesktop } from "../lib/tauri";
 
-type View = "attention" | "allowIn" | "added" | "all";
+type Change = Exclude<ServerFirewallChange, { action: "list" }>;
+const initialRule: ServerFirewallRule = { action: "deny", direction: "in", protocol: "tcp", port: 0, peer: "" };
+const FirewallAssistant = lazy(() => import("./FirewallAssistant"));
 
-const LEVEL_ORDER: Record<FwLevel, number> = { risk: 0, warn: 1, info: 2 };
-const LEVEL_BADGE: Record<FwLevel, string> = { risk: "badge-error", warn: "badge-warning", info: "badge-info" };
-const LEVEL_TEXT: Record<FwLevel, string> = { risk: "text-error", warn: "text-warning", info: "text-info" };
-const LEVEL_LABEL: Record<FwLevel, string> = { risk: "Risk", warn: "Check", info: "Note" };
-const PAGE = 100;
-
-function worst(r: FwRule): FwLevel | null {
-  return r.findings.reduce<FwLevel | null>((w, f) => (w === null || LEVEL_ORDER[f.level] < LEVEL_ORDER[w] ? f.level : w), null);
-}
-
-export default function Firewall() {
-  const [report, setReport] = useState<FirewallReport | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
-  const [view, setView] = useState<View>("attention");
-  const [query, setQuery] = useState("");
-  const [showDisabled, setShowDisabled] = useState(false);
-  const [limit, setLimit] = useState(PAGE);
-  const [adding, setAdding] = useState(false);
-  const [elevated, setElevated] = useState(false);
-
-  async function load(withAdmin = elevated) {
-    setLoading(true);
-    setError(null);
-    try {
-      setReport(await getFirewallReport(withAdmin));
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setLoading(false);
-    }
-  }
+export default function Firewall({ active, initialServerId, onAiSettings }: {
+  active: boolean; initialServerId: string; onAiSettings: () => void;
+}) {
+  const { t: ui } = useLanguage();
+  const [inventory, setInventory] = useState<FleetServer[]>([]);
+  const [serverId, setServerId] = useState(initialServerId);
+  const [port, setPort] = useState(savedFleetPort);
+  const [reload, setReload] = useState(0);
+  const [loadingServers, setLoadingServers] = useState(true);
+  const [report, setReport] = useState<ServerFirewallReport | null>(null);
+  const [rule, setRule] = useState(initialRule);
+  const [aiRuleIndex, setAiRuleIndex] = useState<number | null>(null);
+  const assistant = useRef<HTMLDivElement>(null);
+  const ruleEditor = useRef<HTMLFormElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState<{ adding: boolean; server: string; enabled?: boolean }>();
+  const server = inventory.find(item => item.id === serverId);
 
   useEffect(() => {
-    load(false);
-  }, []);
+    if (!active || !electronDesktop) return;
+    let activeRequest = true;
+    const port = savedFleetPort();
+    setPort(port);
+    setLoadingServers(true);
+    setReport(null);
+    setAiRuleIndex(null);
+    setError("");
+    setNotice(undefined);
+    queryFleet({ demo: false, port }, { kind: "servers" }).then(servers => {
+      if (!activeRequest) return;
+      setInventory(servers);
+      setServerId(id => servers.some(server => server.id === id && server.ssh_host) ? id : "");
+    }).catch(error => {
+      if (!activeRequest) return;
+      setInventory([]);
+      setError(errorMessage(error));
+    }).finally(() => { if (activeRequest) setLoadingServers(false); });
+    return () => { activeRequest = false; };
+  }, [active, reload]);
 
-  async function act(key: string, work: () => Promise<void>, message: string) {
-    setBusy(key);
-    setError(null);
-    setDone(null);
+  async function loadRules() {
+    if (!server?.ssh_host) return;
+    setBusy(true);
+    setReport(null);
+    setAiRuleIndex(null);
+    setError("");
+    setNotice(undefined);
+    try { setReport(await serverFirewall(port, server, { action: "list" })); }
+    catch (error) { setError(errorMessage(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function changeRules(change: Change) {
+    if (!server?.ssh_host) return;
+    const details = firewallRuleDescription(change.rule);
+    const destination = `${server.name} (${server.ssh_host})`;
+    setBusy(true);
+    setError("");
+    setNotice(undefined);
     try {
-      await work();
-      setDone(message);
-      await load();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(null);
-    }
+      const adding = change.action === "add";
+      const effect = report?.enabled
+        ? ui("New rules are placed above existing UFW user rules.")
+        : ui("UFW was inactive at the last check. This rule takes effect once UFW is active.");
+      if (!(await confirmAction(
+        `${ui(adding ? "Add this rule on {server}?" : "Remove this rule from {server}?", { server: destination })}\n\n${details}${adding ? `\n\n${effect}` : ""}`,
+        ui(adding ? "Add server firewall rule" : "Remove server firewall rule"),
+      ))) return;
+      await serverFirewall(port, server, change);
+      setNotice({ adding, server: destination });
+      setReport(null);
+      setAiRuleIndex(null);
+      const updated = await serverFirewall(port, server, { action: "list" });
+      setReport(updated);
+      if (adding) setNotice({ adding, server: destination, enabled: updated.enabled });
+    } catch (error) { setError(errorMessage(error)); }
+    finally { setBusy(false); }
   }
 
-  async function remove(r: FwRule) {
-    const system = r.origin === "system";
-    const ok = await confirmAction(
-      `Remove the firewall rule "${r.name}"?${system ? "\n\nThis rule came with the system or an installed app. Removing it can stop a feature from working; it can't be restored from here." : ""}`,
-      "Remove firewall rule",
-    );
-    if (ok) await act(`rm:${r.id}`, () => removeFirewallRule(r.id), `Removed "${r.name}".`);
+  function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void changeRules({ action: "add", rule });
   }
 
-  const rules = report?.rules ?? [];
-  const attention = useMemo(() => rules.filter((r) => r.findings.some((f) => f.level !== "info")), [rules]);
-  const counts = {
-    attention: attention.length,
-    allowIn: rules.filter((r) => r.enabled && r.direction === "in" && r.action === "allow").length,
-    added: rules.filter((r) => r.origin !== "system").length,
-    all: rules.length,
-  };
-
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return rules
-      .filter((r) => {
-        if (view === "attention" && !r.findings.some((f) => f.level !== "info")) return false;
-        if (view === "allowIn" && !(r.direction === "in" && r.action === "allow")) return false;
-        if (view === "added" && r.origin === "system") return false;
-        if (!showDisabled && !r.enabled && view !== "attention") return false;
-        if (!q) return true;
-        return [r.name, r.program, r.ports, r.remote, r.protocol].some((v) => v?.toLowerCase().includes(q));
-      })
-      .sort((a, b) => {
-        const wa = worst(a), wb = worst(b);
-        const la = wa ? LEVEL_ORDER[wa] : 9, lb = wb ? LEVEL_ORDER[wb] : 9;
-        return la - lb || Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name);
-      });
-  }, [rules, view, query, showDisabled]);
-
-  useEffect(() => setLimit(PAGE), [view, query, showDisabled]);
-  useEffect(() => {
-    if (report?.rulesLoaded && view === "attention" && counts.attention === 0 && rules.length > 0) setView(report.os === "windows" ? "added" : "all");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [report]);
-
-  const settingIssues = report?.settings.filter((s) => s.level === "risk" || s.level === "warn").length ?? 0;
+  function reviewDraft(draft: ServerFirewallRule) {
+    setRule({ ...draft, peer: draft.peer === "any" ? "" : draft.peer });
+    ruleEditor.current?.focus();
+    ruleEditor.current?.scrollIntoView({ block: "nearest" });
+  }
 
   return (
     <div className="flex flex-col gap-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1>Firewall Rules</h1>
-          <p className="text-base-content/60 mt-1 max-w-3xl">
-            See what your firewall lets in and out, with each rule checked: leftovers for programs that are gone, programs in download or temporary folders,
-            and services opened to everyone. Add or remove rules here; your system asks for an administrator password first.
-          </p>
-        </div>
-        <div className="flex gap-2">
-          {report?.canEdit && report.rulesLoaded && (
-            <button className="btn btn-sm btn-primary" onClick={() => setAdding(true)}>
-              Add rule
-            </button>
-          )}
-          <button className="btn btn-sm" onClick={() => load()} disabled={loading}>
-            {loading ? <span className="loading loading-spinner loading-xs" /> : <Icon name="refresh" />} Check again
-          </button>
-        </div>
+      <header>
+        <h1><Text message="Server Firewall" /></h1>
+        <p className="mt-1 text-base-content/65"><Text message="View UFW rules and manage EncShield rules on a registered Linux server over SSH." /></p>
       </header>
-
-      {error && <div className="alert alert-soft alert-error text-sm whitespace-pre-wrap">{error}</div>}
-      {done && <div className="alert alert-soft alert-success text-sm">{done}</div>}
-      {report?.error && <div className="alert alert-soft alert-error text-sm">{report.error}</div>}
-
-      {loading && !report && (
-        <div className="card card-border bg-base-100 p-4 gap-3 flex-row items-center">
-          <span className="loading loading-spinner loading-sm" />
-          Reading the firewall's settings and rules…
-        </div>
-      )}
-
-      {report && (
+      {!electronDesktop ? (
+        <p className="alert alert-info alert-soft"><Text message="Open EncShield with Electron to manage server firewalls." /></p>
+      ) : (
         <>
-          <section className="stats stats-vertical lg:stats-horizontal card-border bg-base-100">
-            <div className="stat">
-              <div className="stat-title">{report.backend || "Firewall"}</div>
-              <div className={`stat-value text-2xl ${report.enabled ? "text-success" : report.enabled === false ? "text-error" : ""}`}>
-                {report.enabled ? "On" : report.enabled === false ? "Off" : report.available ? "Unknown" : "Unavailable"}
-              </div>
-              <div className="stat-desc">{settingIssues ? `${settingIssues} setting${settingIssues > 1 ? "s" : ""} to look at` : "settings look fine"}</div>
-            </div>
-            <div className="stat">
-              <div className="stat-title">Rules</div>
-              <div className="stat-value text-2xl">{report.rulesLoaded ? rules.length.toLocaleString() : "–"}</div>
-              <div className="stat-desc">{report.rulesLoaded ? `${counts.allowIn} let connections in` : "not loaded yet"}</div>
-            </div>
-            <div className={`stat ${attention.some((r) => worst(r) === "risk") ? "bg-error/10" : ""}`}>
-              <div className="stat-title">Need attention</div>
-              <div className="stat-value text-2xl">{report.rulesLoaded ? attention.length : "–"}</div>
-              <div className="stat-desc">rules that weaken the firewall</div>
-            </div>
-          </section>
-
-          {report.settings.length > 0 && (
-            <section className="card card-border bg-base-100">
-              <ul className="divide-base-200 divide-y">
-                {report.settings.map((s) => (
-                  <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 p-3 px-4">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium">{s.label}</span>
-                        <span className={`badge badge-sm badge-soft ${s.level ? LEVEL_BADGE[s.level] : "badge-success"}`}>{s.value}</span>
-                      </div>
-                      {s.hint && <p className={`mt-0.5 text-sm ${s.level === "risk" ? "text-error" : "text-base-content/60"}`}>{s.hint}</p>}
-                    </div>
-                    {s.fixable && (
-                      <button className="btn btn-sm" disabled={busy !== null} onClick={() => act(`fix:${s.id}`, () => fixFirewallSetting(s.id), `${s.label} turned on.`)}>
-                        {busy === `fix:${s.id}` && <span className="loading loading-spinner loading-xs" />}
-                        Turn on
-                      </button>
-                    )}
-                  </li>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="flex flex-col gap-1 text-sm">
+              <Text message="Server" />
+              <select className="select select-sm min-w-56" value={serverId} disabled={loadingServers || busy}
+                onChange={event => {
+                  setServerId(event.target.value);
+                  setReport(null);
+                  setAiRuleIndex(null);
+                  setError("");
+                  setNotice(undefined);
+                  setRule(initialRule);
+                }}>
+                <option value="">{loadingServers ? ui("Loading servers…") : ui("Select a server")}</option>
+                {inventory.map(item => (
+                  <option key={item.id} value={item.id} disabled={!item.ssh_host}>
+                    {item.name} · {item.ssh_host || ui("SSH setup required")}
+                  </option>
                 ))}
-              </ul>
-            </section>
+              </select>
+            </label>
+            <button type="button" className="btn btn-sm btn-primary" onClick={loadRules} disabled={!server?.ssh_host || loadingServers || busy}>
+              {busy && <span className="loading loading-spinner loading-xs" />}
+              {report ? ui("Refresh rules") : ui("Load rules")}
+            </button>
+            <button type="button" className="btn btn-sm" disabled={busy || loadingServers} onClick={() => {
+              setReport(null);
+              setNotice(undefined);
+              setReload(count => count + 1);
+            }}><Text message="Reload servers" /></button>
+          </div>
+          {!loadingServers && !error && !inventory.some(item => item.ssh_host) && (
+            <p className="text-sm text-base-content/65"><Text message="Add a server with an SSH destination in Server Monitoring." /></p>
           )}
-
-          {report.available && !report.rulesLoaded && report.readNeedsAdmin && (
-            <div className="card card-border bg-base-100 p-6 text-center">
-              <Icon name="key" className="mx-auto size-8 text-base-content/50" />
-              <div className="mt-2 font-medium">Load the rules</div>
-              <p className="text-base-content/60 mt-1 text-sm">{report.note}</p>
-              <button
-                className="btn btn-sm btn-primary mt-3 self-center"
-                disabled={loading}
-                onClick={() => {
-                  setElevated(true);
-                  load(true);
-                }}
-              >
-                Load rules (asks for your password)
-              </button>
-            </div>
-          )}
-
-          {!report.available && report.note && <div className="alert alert-soft alert-info text-sm">{report.note}</div>}
-
-          {report.rulesLoaded && (
-            <section className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div role="tablist" className="tabs tabs-box tabs-sm">
-                  {(
-                    [
-                      ["attention", "Needs attention"],
-                      ["allowIn", "Let in"],
-                      ["added", report.os === "windows" ? "Not built-in" : "Added by you"],
-                      ["all", "All"],
-                    ] as [View, string][]
-                  ).map(([id, label]) => (
-                    <button key={id} role="tab" className={`tab ${view === id ? "tab-active" : ""}`} onClick={() => setView(id)}>
-                      {label} <span className="text-base-content/50 ms-1">{counts[id]}</span>
-                    </button>
-                  ))}
-                </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  {rules.some((r) => !r.enabled) && (
-                    <label className="flex cursor-pointer items-center gap-2 text-sm">
-                      <input type="checkbox" className="toggle toggle-xs" checked={showDisabled} onChange={(e) => setShowDisabled(e.target.checked)} />
-                      Show disabled
-                    </label>
-                  )}
-                  <input className="input input-sm w-56" placeholder="Search name, program, port…" value={query} onChange={(e) => setQuery(e.target.value)} />
-                </div>
+          {error && <div role="alert" className="alert alert-error alert-soft text-sm whitespace-pre-wrap"><ErrorDetails error={error} /></div>}
+          {notice && <div role="status" className="alert alert-success alert-soft text-sm">{ui(notice.adding ? "Rule added on {server}." : "Rule removed from {server}.", { server: notice.server })}{notice.enabled !== undefined && " " + ui(notice.enabled ? "UFW is active." : "UFW is inactive.")}</div>}
+          {report && server && (
+            <section className="card card-border bg-base-100 gap-3 p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2>{server.name}</h2>
+                <span className="text-sm text-base-content/65">{server.ssh_host}</span>
+                <span className={`badge badge-soft ${report.enabled ? "badge-success" : "badge-warning"}`}>{ui(report.enabled ? "UFW is active." : "UFW is inactive.")}</span>
               </div>
-
-              {shown.length === 0 ? (
-                <div className="card card-border bg-base-100 p-6 text-center">
-                  <Icon name="shield" className="mx-auto size-8 text-success" />
-                  <div className="mt-2 font-medium">{view === "attention" ? "No rule weakens the firewall" : "No rules here"}</div>
-                  <p className="text-base-content/60 mt-1 text-sm">{rules.length === 0 ? "The firewall has no rules of its own yet." : "Try another tab or clear the search."}</p>
-                </div>
-              ) : (
-                <div className="card card-border bg-base-100 overflow-hidden">
-                  <ul className="divide-base-200 divide-y">
-                    {shown.slice(0, limit).map((r) => (
-                      <RuleRow key={r.id} rule={r} canEdit={report.canEdit} busy={busy === `rm:${r.id}`} disabled={busy !== null} onRemove={() => remove(r)} />
-                    ))}
-                  </ul>
-                  {shown.length > limit && (
-                    <button className="btn btn-ghost btn-sm m-2" onClick={() => setLimit((l) => l + PAGE)}>
-                      Show more ({shown.length - limit} left)
-                    </button>
-                  )}
-                </div>
-              )}
-              {report.note && <p className="text-base-content/50 text-xs">{report.note}</p>}
+              {report.defaults && <p className="text-sm text-base-content/65">{ui("Default policy")} · {report.defaults}</p>}
+              {!report.enabled && <p className="text-sm"><Text message="Configured rules take effect when UFW is enabled on the server." /></p>}
+              {report.rules.length ? (
+                <ul className="divide-y divide-base-300">
+                  {report.rules.map((entry, index) => (
+                    <li key={entry.managed?.id ?? `${index}:${entry.text}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                      <code className="text-xs break-all">{entry.text}</code>
+                      <div className="flex flex-wrap gap-1">
+                        <button type="button" className="btn btn-xs btn-ghost text-primary" disabled={busy}
+                          aria-label={`Explain rule ${index + 1} with AI`} onClick={() => {
+                            setAiRuleIndex(index);
+                            assistant.current?.focus();
+                            assistant.current?.scrollIntoView({ block: "nearest" });
+                          }}><Text message="Explain with AI" /></button>
+                        {entry.managed && (
+                          <button type="button" className="btn btn-xs btn-ghost text-error" disabled={busy} onClick={() => {
+                            if (entry.managed) void changeRules({ action: "remove", rule: entry.managed });
+                          }}><Text message="Remove" /></button>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-sm text-base-content/65"><Text message="This server has no configured UFW rules." /></p>}
             </section>
+          )}
+          {active && server?.ssh_host && <div ref={assistant} tabIndex={-1}>
+            <Suspense fallback={<p role="status" className="text-sm text-base-content/65">Loading firewall assistant…</p>}>
+              <FirewallAssistant key={`${server.id}:${server.ssh_host}:${report ? aiRuleIndex ?? "policy" : "setup"}`}
+                report={report} selectedRule={aiRuleIndex} disabled={busy || loadingServers}
+                onClearRule={() => setAiRuleIndex(null)} onAiSettings={onAiSettings} onReview={reviewDraft} />
+            </Suspense>
+          </div>}
+          {report && server && (
+            <form ref={ruleEditor} tabIndex={-1} aria-labelledby="firewall-editor-title" className="card card-border bg-base-100 gap-3 p-4" onSubmit={add}>
+              <h2 id="firewall-editor-title"><Text message="Add rule" /></h2>
+              <fieldset className="flex flex-wrap items-end gap-3" disabled={busy}>
+                <label className="flex flex-col gap-1 text-sm"><Text message="Action" />
+                  <select className="select select-sm" value={rule.action} onChange={event => setRule({ ...rule, action: event.target.value === "allow" ? "allow" : "deny" })}>
+                    <option value="deny">{ui("Deny")}</option><option value="allow">{ui("Allow")}</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1 text-sm"><Text message="Direction" />
+                  <select className="select select-sm" value={rule.direction} onChange={event => setRule({ ...rule, direction: event.target.value === "out" ? "out" : "in" })}>
+                    <option value="in">{ui("Incoming")}</option><option value="out">{ui("Outgoing")}</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1 text-sm"><Text message="Protocol" />
+                  <select className="select select-sm" value={rule.protocol} onChange={event => setRule({ ...rule, protocol: event.target.value === "udp" ? "udp" : "tcp" })}>
+                    <option value="tcp">TCP</option><option value="udp">UDP</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1 text-sm"><Text message="Port" />
+                  <input className="input input-sm w-24" type="number" min={1} max={65535} step={1} required value={rule.port || ""}
+                    onChange={event => setRule({ ...rule, port: event.target.valueAsNumber })} />
+                </label>
+                <label className="flex flex-col gap-1 text-sm">{rule.direction === "in" ? ui("Source") : ui("Destination")} <Text message="IP or network" />
+                  <input className="input input-sm" placeholder={ui("Anywhere")} maxLength={49} value={rule.peer}
+                    onChange={event => setRule({ ...rule, peer: event.target.value })} />
+                </label>
+                <button type="submit" className="btn btn-sm btn-primary"><Text message="Review rule" /></button>
+              </fieldset>
+              <p className="text-sm text-base-content/65"><Text message="EncShield protects the active SSH port. Manage SSH access from the server console." /></p>
+            </form>
           )}
         </>
       )}
-
-      {adding && report && (
-        <AddRuleDialog
-          report={report}
-          onClose={() => setAdding(false)}
-          onAdd={async (rule) => {
-            await addFirewallRule(rule);
-            setAdding(false);
-            setDone(`Added "${rule.name}".`);
-            await load();
-          }}
-        />
-      )}
     </div>
-  );
-}
-
-function RuleRow({ rule: r, canEdit, busy, disabled, onRemove }: { rule: FwRule; canEdit: boolean; busy: boolean; disabled: boolean; onRemove: () => void }) {
-  const allow = r.action === "allow";
-  const details = [
-    r.protocol && r.protocol.toUpperCase(),
-    r.ports && `port ${r.ports}`,
-    r.remote && `${r.direction === "in" ? "from" : "to"} ${r.remote}`,
-    r.profiles && r.profiles !== "Any" && `${r.profiles} networks`,
-  ].filter(Boolean);
-  return (
-    <li className={`flex flex-wrap items-start justify-between gap-3 p-3 px-4 ${r.enabled ? "" : "opacity-60"}`}>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className={`badge badge-sm ${allow ? "badge-success" : "badge-error"} badge-soft`}>{allow ? "Allow" : "Block"}</span>
-          <span className="badge badge-sm badge-ghost">{r.direction === "in" ? "Incoming" : "Outgoing"}</span>
-          <span className="font-medium break-all">{r.name}</span>
-          {!r.enabled && <span className="badge badge-sm badge-ghost">disabled</span>}
-          {r.origin === "encshield" && <span className="badge badge-sm badge-primary badge-soft">added here</span>}
-          {r.origin === "system" && <span className="badge badge-sm badge-ghost">built-in</span>}
-        </div>
-        {r.program && (
-          <code className="text-base-content/70 block truncate text-xs" title={r.program}>
-            {r.program}
-          </code>
-        )}
-        <div className="text-base-content/60 text-xs">{details.length ? details.join(" · ") : r.program ? "any port, anywhere" : "all traffic"}</div>
-        {r.findings.map((f, i) => (
-          <div key={i} className={`flex items-start gap-1.5 text-xs ${LEVEL_TEXT[f.level]}`}>
-            <span className={`badge badge-xs ${LEVEL_BADGE[f.level]} badge-soft mt-px`}>{LEVEL_LABEL[f.level]}</span>
-            <span>{f.message}</span>
-          </div>
-        ))}
-      </div>
-      {canEdit && (
-        <button className="btn btn-ghost btn-sm" disabled={disabled} onClick={onRemove}>
-          {busy && <span className="loading loading-spinner loading-xs" />}
-          Remove
-        </button>
-      )}
-    </li>
-  );
-}
-
-function AddRuleDialog({ report, onClose, onAdd }: { report: FirewallReport; onClose: () => void; onAdd: (rule: NewFirewallRule) => Promise<void> }) {
-  const cap = report.capabilities;
-  const [rule, setRule] = useState<NewFirewallRule>({ name: "", direction: "in", action: "block", program: "", protocol: cap.byPort ? "tcp" : null, port: "", remote: "" });
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const set = (patch: Partial<NewFirewallRule>) => setRule((r) => ({ ...r, ...patch }));
-
-  async function choose() {
-    const path = await pickAnyFile();
-    if (!path) return;
-    const base = path.split(/[\\/]/).filter(Boolean).pop()?.replace(/\.(app|exe)$/i, "") ?? "";
-    set({ program: path, name: rule.name || base });
-  }
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    setError(null);
-    try {
-      await onAdd({
-        ...rule,
-        name: rule.name.trim(),
-        program: rule.program?.trim() || null,
-        port: rule.port?.trim() || null,
-        remote: rule.remote?.trim() || null,
-        protocol: cap.byPort ? rule.protocol : null,
-      });
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const needsSomething = !cap.programRequired && !rule.program?.trim() && !rule.port?.trim() && !rule.remote?.trim();
-  const invalid = !rule.name.trim() || (cap.programRequired && !rule.program?.trim()) || needsSomething;
-
-  return (
-    <dialog className="modal modal-open" onClose={onClose}>
-      <form className="modal-box flex max-w-lg flex-col gap-3" onSubmit={submit}>
-        <h3 className="text-lg font-semibold">Add a firewall rule</h3>
-        <p className="text-base-content/60 text-sm">
-          {cap.programRequired
-            ? "On macOS a rule is for one program: allow or block the connections other machines start to it."
-            : "Match a program, a port, an address, or a mix. Rules that match everything aren't allowed."}
-        </p>
-
-        <div className="grid grid-cols-2 gap-3">
-          <label className="flex flex-col gap-1 text-sm">
-            Action
-            <select className="select select-sm" value={rule.action} onChange={(e) => set({ action: e.target.value as "allow" | "block" })}>
-              <option value="block">Block</option>
-              <option value="allow">Allow</option>
-            </select>
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            Direction
-            <select className="select select-sm" value={rule.direction} disabled={!cap.outbound} onChange={(e) => set({ direction: e.target.value as "in" | "out" })}>
-              <option value="in">Incoming</option>
-              {cap.outbound && <option value="out">Outgoing</option>}
-            </select>
-          </label>
-        </div>
-
-        {cap.byProgram && (
-          <label className="flex flex-col gap-1 text-sm">
-            Program{cap.programRequired ? "" : " (optional)"}
-            <div className="join">
-              <input className="input input-sm join-item flex-1" placeholder={report.os === "windows" ? "C:\\Program Files\\App\\app.exe" : "/Applications/App.app"} value={rule.program ?? ""} onChange={(e) => set({ program: e.target.value })} />
-              <button type="button" className="btn btn-sm join-item" onClick={choose}>
-                Browse…
-              </button>
-            </div>
-          </label>
-        )}
-
-        {cap.byPort && (
-          <div className="grid grid-cols-[7rem_1fr] gap-3">
-            <label className="flex flex-col gap-1 text-sm">
-              Protocol
-              <select className="select select-sm" value={rule.protocol ?? "any"} onChange={(e) => set({ protocol: e.target.value as "tcp" | "udp" | "any" })}>
-                <option value="tcp">TCP</option>
-                <option value="udp">UDP</option>
-                <option value="any">Any</option>
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              {rule.direction === "in" ? "Port on this computer" : "Port on the other side"} (optional)
-              <input className="input input-sm" placeholder="22, 443 or 8000-8080" value={rule.port ?? ""} onChange={(e) => set({ port: e.target.value })} />
-            </label>
-          </div>
-        )}
-
-        {cap.remote && (
-          <label className="flex flex-col gap-1 text-sm">
-            {rule.direction === "in" ? "From address" : "To address"} (optional)
-            <input className="input input-sm" placeholder="Anywhere, or 192.168.1.0/24, 203.0.113.7" value={rule.remote ?? ""} onChange={(e) => set({ remote: e.target.value })} />
-          </label>
-        )}
-
-        <label className="flex flex-col gap-1 text-sm">
-          Name
-          <input className="input input-sm" maxLength={80} placeholder="What this rule is for" value={rule.name} onChange={(e) => set({ name: e.target.value })} />
-        </label>
-
-        {needsSomething && rule.name.trim() && <p className="text-warning text-xs">Give a program, a port or an address.</p>}
-        {error && <div className="alert alert-soft alert-error text-sm whitespace-pre-wrap">{error}</div>}
-
-        <div className="modal-action mt-1">
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose} disabled={saving}>
-            Cancel
-          </button>
-          <button type="submit" className="btn btn-sm btn-primary" disabled={invalid || saving}>
-            {saving && <span className="loading loading-spinner loading-xs" />}
-            Add rule
-          </button>
-        </div>
-      </form>
-      <button type="button" className="modal-backdrop" aria-label="Close" onClick={onClose} />
-    </dialog>
   );
 }

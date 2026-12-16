@@ -42,7 +42,8 @@ import cv2
 import numpy as np
 
 # Raise with every change the app's page depends on, together with NEEDS_VERSION in src/components/FaceLock.tsx.
-VERSION = 5
+VERSION = 8
+CAMERA_STARTUP_SEC = 8
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Data folder. Tests point FACELOCK_HOME at a temporary folder.
 HOME = os.environ.get("FACELOCK_HOME") or HERE
@@ -81,8 +82,7 @@ DEFAULTS = {
     # Tune with "test", which shows y(aw) and p(itch) for each face.
     "max_yaw": 0.3,
     "pitch_range": [0.35, 0.75],
-    # Once you are recognised (or have just signed in), your face is followed by its position,
-    # so covering it with a hand or turning away does not lock. Lost for this long = forgotten.
+    # Only a verified match can start or renew a track for the passive face rules.
     "track_timeout_sec": 2,
     # Any OTHER face that cannot be checked (covered, turned) locks after this many checks (~3 s).
     "unclear_strikes_to_lock": 10,
@@ -90,14 +90,16 @@ DEFAULTS = {
     # --- Emergency path ---
     # Short pause after you sign back in, so the lock screen fading out is not misread.
     "unlock_grace_sec": 3,
-    # A confirmed sign-in after a face lock can pause the face rules temporarily.
+    # Repeated confirmed unlocks after FaceLock locks can pause every automatic rule.
     "trust_enabled": True,
     "trust_after_signins": 2,
     "trust_window_min": 10,
     "trust_minutes": 10,
-    # While the session is unlocked, the camera can be required even during face-rule trust.
+    # Require usable video while watching an unlocked session.
     "lock_on_camera_loss": False,
     "camera_loss_sec": 5,
+    # Opt in to verifying the person at the keyboard on Windows.
+    "lock_on_unverified_input": False,
     # --- Models ---
     # The recognition model in use: "sface" (built in) or a name registered with model-add.
     "model": BUILTIN_MODEL,
@@ -119,12 +121,14 @@ RULE_LIMITS = {
     "unclear_strikes_to_lock": ("Unverified face checks", 1, 60, (int,)),
     "trust_after_signins": ("Successful unlocks", 2, 10, (int,)),
     "trust_window_min": ("Unlock window", 1, 60, (int,)),
-    "trust_minutes": ("Face-check pause", 1, 60, (int,)),
+    "trust_minutes": ("FaceLock pause", 1, 60, (int,)),
     "camera_loss_sec": ("Camera timeout", 3, 30, (int,)),
 }
 TRUST_KEYS = ("trust_enabled", "trust_after_signins", "trust_window_min", "trust_minutes")
-RULE_SWITCHES = ("lock_on_clear_face", "lock_on_unverified_face", "trust_enabled", "lock_on_camera_loss")
+RULE_SWITCHES = ("lock_on_clear_face", "lock_on_unverified_face", "trust_enabled", "lock_on_camera_loss",
+                 "lock_on_unverified_input")
 RULE_KEYS = (*RULE_LIMITS, *RULE_SWITCHES)
+FACE_EVENTS = ("clear", "unclear")
 
 
 def load_config():
@@ -211,6 +215,81 @@ if IS_WINDOWS:
 
     class SessionInfoEx(ctypes.Structure):
         _fields_ = [("level", wintypes.DWORD), ("data", SessionInfoData)]
+
+    class InputDevice(ctypes.Structure):
+        _fields_ = [("page", wintypes.USHORT), ("usage", wintypes.USHORT),
+                    ("flags", wintypes.DWORD), ("target", wintypes.HWND)]
+
+    user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                     ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                     wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, ctypes.c_void_p]
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.RegisterRawInputDevices.argtypes = [ctypes.POINTER(InputDevice), wintypes.UINT, wintypes.UINT]
+    user32.RegisterRawInputDevices.restype = wintypes.BOOL
+    user32.PeekMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT]
+    user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.DefWindowProcW.restype = ctypes.c_ssize_t
+    user32.DestroyWindow.argtypes = [wintypes.HWND]
+
+
+class KeyboardActivity:
+    """A presence signal only. Never fetch the input payload, key codes or text."""
+    def __init__(self):
+        self.window = None
+
+    def enable(self, enabled):
+        if not enabled:
+            if self.window:
+                remove = InputDevice(1, 6, 1, None)  # RIDEV_REMOVE
+                user32.RegisterRawInputDevices(ctypes.byref(remove), 1, ctypes.sizeof(remove))
+                user32.DestroyWindow(self.window)
+                self.window = None
+            return False
+        if not IS_WINDOWS:
+            return False
+        if not self.window:
+            # Use a message-only window on the monitor thread. Register the keyboard
+            # usage alone. Mouse motion must not trigger the typing rule.
+            window = user32.CreateWindowExW(0, "STATIC", "", 0, 0, 0, 0, 0, -3, None, None, None)
+            if not window:
+                return False
+            keyboard = InputDevice(1, 6, 0x100, window)  # RIDEV_INPUTSINK
+            if not user32.RegisterRawInputDevices(ctypes.byref(keyboard), 1, ctypes.sizeof(keyboard)):
+                user32.DestroyWindow(window)
+                return False
+            self.window = window
+        return True
+
+    def activity(self):
+        if not self.window:
+            return False
+        msg = wintypes.MSG()
+        active = False
+        while user32.PeekMessageW(ctypes.byref(msg), self.window, 0xFF, 0xFF, 1):  # WM_INPUT, PM_REMOVE
+            if msg.message == 0xFF:
+                active = True
+                user32.DefWindowProcW(msg.hWnd, msg.message, msg.wParam, msg.lParam)
+        return active
+
+
+class TypingCheck:
+    """Require a new verified frame after activity. Repeated input never extends a deadline."""
+    TIMEOUT = 1.0
+
+    def __init__(self):
+        self.since = None
+
+    def start(self, tick):
+        if self.since is None:
+            self.since = tick
+
+    def expired(self, tick):
+        return self.since is not None and tick - self.since >= self.TIMEOUT
+
+    def verify(self, captured, scores, cfg):
+        if (self.since is not None and captured is not None and captured > self.since and scores
+                and all(s is not None and s >= cfg["match_threshold"] for s in scores)):
+            self.since = None
 
 
 def lock_workstation():
@@ -444,10 +523,10 @@ def iou(a, b):
     return float(inter / (aw * ah + bw * bh - inter))
 
 
-def look(eng, owner, frame, cfg):
-    """Near faces and their best scores against the allowed people (None = not facing the camera, cannot be checked)."""
-    near = [f for f in eng.faces(frame) if f[2] >= cfg["min_face_width"]]
-    return near, [eng.best_score(eng.embed(frame, f), owner) if frontal(f, cfg) else None for f in near]
+def look(eng, owner, frame, cfg, include_distant=False):
+    """Best allowed-person score for each relevant face. None means unverified."""
+    faces = [f for f in eng.faces(frame) if include_distant or f[2] >= cfg["min_face_width"]]
+    return faces, [eng.best_score(eng.embed(frame, f), owner) if frontal(f, cfg) else None for f in faces]
 
 
 def pick_owner(faces, scores, track, cfg):
@@ -458,7 +537,7 @@ def pick_owner(faces, scores, track, cfg):
     if track is None or not faces:
         return None
     best = max(range(len(faces)), key=lambda i: iou(faces[i], track))
-    return best if iou(faces[best], track) >= 0.3 else None
+    return best if scores[best] is None and iou(faces[best], track) >= 0.3 else None
 
 
 def newcomers(scores, me, cfg):
@@ -475,7 +554,7 @@ def offender(scores, me, cfg):
     return others[0] if others else None
 
 
-def open_camera(index, attempts=3):
+def open_camera(index, attempts=3, *, warmup=True):
     """Opens a camera, retrying briefly: a camera that's waking up (or was just released by
     another app) can fail the first open on macOS, then work a second later."""
     backend = cv2.CAP_DSHOW if IS_WINDOWS else cv2.CAP_AVFOUNDATION if IS_MAC else cv2.CAP_ANY
@@ -492,8 +571,9 @@ def open_camera(index, attempts=3):
         return None
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-    for _ in range(5):  # let auto-exposure settle
-        cap.read()
+    if warmup:  # Enrollment and previews can discard frames while auto-exposure settles.
+        for _ in range(5):
+            cap.read()
     return cap
 
 
@@ -516,8 +596,14 @@ def grab(cap):
 
 
 def usable_frame(frame):
-    """A missing or nearly black image cannot be used to protect an unlocked session."""
-    return frame is not None and frame.size != 0 and bool(np.any(frame[::12, ::12] > 8))
+    """Reject missing, dark and near-uniform images, including bright shutter covers."""
+    if frame is None or not frame.size:
+        return False
+    sample = frame[::8, ::8]
+    if sample.ndim == 3:
+        sample = cv2.cvtColor(sample, cv2.COLOR_BGR2GRAY)
+    dark, bright = np.percentile(sample, (5, 95))
+    return bool(bright > 8 and bright - dark >= 6)
 
 
 class CameraFeed:
@@ -528,6 +614,7 @@ class CameraFeed:
         self._generation = 0
         self._frame = None
         self._last_usable = None
+        self._status = "off"
         threading.Thread(target=self._capture, name="FaceLock camera", daemon=True).start()
 
     def request(self, camera):
@@ -536,11 +623,12 @@ class CameraFeed:
                 self._camera = camera
                 self._generation += 1
                 self._frame = self._last_usable = None
+                self._status = "starting" if camera is not None else "off"
                 self._changed.notify()
 
     def snapshot(self):
         with self._changed:
-            return self._frame, self._last_usable
+            return self._frame, self._last_usable, self._status
 
     def _capture(self):
         while True:
@@ -549,7 +637,8 @@ class CameraFeed:
                 camera, generation = self._camera, self._generation
             cap = None
             try:
-                cap = open_camera(camera)
+                # The very first frame, even a black one, ends the startup allowance.
+                cap = open_camera(camera, attempts=1, warmup=False)
                 while cap is not None:
                     with self._changed:
                         if self._generation != generation:
@@ -561,13 +650,26 @@ class CameraFeed:
                     with self._changed:
                         if self._generation != generation:
                             break
-                        self._frame = frame
-                        if available:
+                        # Some drivers return the last valid image indefinitely.
+                        # A duplicate frame cannot refresh either verification timer.
+                        if not available:
+                            self._status = "dark or uniform"
+                            self._frame = None
+                        elif not np.array_equal(frame, self._frame):
+                            self._status = "live"
+                            self._frame = frame
                             self._last_usable = time.monotonic()
+                        else:
+                            self._status = "repeated frame"
                         self._changed.wait_for(lambda: self._generation != generation, timeout=0.1)
             except Exception:
                 logging.exception("Camera capture failed")
             finally:
+                # Reopening after an error must never restart the startup timer.
+                with self._changed:
+                    if self._generation == generation:
+                        self._status = "open or read failed"
+                        self._frame = None
                 if cap is not None:
                     try:
                         cap.release()
@@ -746,7 +848,7 @@ def purge_events(cfg, now=None):
 
 def is_false_lock(event):
     """A lock of an allowed person: labelled as one, or (unlabelled) signed back in within 30 s."""
-    if event.get("kind") == "camera":
+    if event.get("kind", "clear") not in FACE_EVENTS:
         return False
     if event.get("label"):
         return event["label"] != "stranger"
@@ -795,9 +897,10 @@ class Stats:
             pass
 
 
-def set_state(state, until=None):
+def set_state(state, until=None, keyboard=False):
     try:
-        write_json(STATE_FILE, {"state": state, "until": until, "time": time.time()})
+        write_json(STATE_FILE, {"state": state, "until": until, "time": time.time(),
+                                "version": VERSION, "keyboard_active": keyboard})
     except OSError:
         pass
 
@@ -911,7 +1014,7 @@ def cmd_test(cfg, args):
             track = None
         near, scores = look(eng, owner, frame, cfg)
         me = pick_owner(near, scores, track, cfg)
-        if me is not None:
+        if me is not None and scores[me] is not None:
             track, track_time = near[me], now
         for i, (f, s) in enumerate(zip(near, scores)):
             x, y, w, h = map(int, f[:4])
@@ -976,11 +1079,13 @@ def cmd_run(cfg, args):
     stats, version, last_purge = Stats(), data_version(), time.time()
     camera = args.camera
     feed = CameraFeed()
+    keyboard = KeyboardActivity()
+    typing = TypingCheck()
+    keyboard_active = False
     camera_started, active_camera, last_frame = None, None, None
     next_check = 0.0
     strikes = unclear = 0
     track, track_time = None, 0.0   # last box of the allowed person's face, followed across frames
-    seed_until = time.time() + 10   # just after login: the person in front is the owner
     was_locked = False
     pending_lock = None       # (lock id, time, reason) for an observed FaceLock lock
     signins = []
@@ -1017,7 +1122,6 @@ def cmd_run(cfg, args):
 
             locked, paused = is_session_locked(), is_paused()
             if was_locked and locked is False:
-                seed_until = now + cfg["unlock_grace_sec"] + 10
                 grace_until = tick + cfg["unlock_grace_sec"]
             if locked is not None:
                 was_locked = locked
@@ -1030,75 +1134,105 @@ def cmd_run(cfg, args):
                         update_event(lock_id, signin_after=round(tick - locked_at, 1))
                     except (OSError, SystemExit):
                         logging.warning("Could not update FaceLock event %s", lock_id)
-                if cfg["trust_enabled"] and reason != "camera" and not paused:
+                # Only a lock requested and confirmed by this monitor sets pending_lock.
+                # Consume it once, regardless of which automatic rule caused the lock.
+                if cfg["trust_enabled"] and not paused:
                     window = cfg["trust_window_min"] * 60
                     signins = [t for t in signins if tick - t < window] + [tick]
-                    logging.info("Session unlocked after a face lock (%d of %d)", len(signins), cfg["trust_after_signins"])
+                    logging.info("Session unlocked after FaceLock (%s, %d of %d)", reason, len(signins), cfg["trust_after_signins"])
                     if len(signins) >= cfg["trust_after_signins"]:
                         trust_until = tick + cfg["trust_minutes"] * 60
                         signins = []
-                        logging.info("Face checks paused for %d min", cfg["trust_minutes"])
-                        camera_notice = "\n\nCamera-loss protection is still active." if cfg["lock_on_camera_loss"] else ""
-                        notify(f"Face checks will resume in {cfg['trust_minutes']} minutes.{camera_notice}")
+                        logging.info("All FaceLock rules paused for %d min", cfg["trust_minutes"])
+                        notify(f"All FaceLock rules are paused. Checks will resume in {cfg['trust_minutes']} minutes.")
 
             if trust_until and tick >= trust_until:
                 trust_until = 0.0
-                logging.info("Face checks resumed")
+                logging.info("FaceLock automatic pause ended")
 
             new_state = ("paused" if paused else "inactive" if locked is None else "locked" if locked else
                          "trusted" if tick < trust_until else "watching")
-            if new_state != state:
+            watching = new_state == "watching"
+            want_keyboard = cfg["lock_on_unverified_input"] and watching
+            ready = keyboard.enable(want_keyboard)
+            if new_state != state or ready != keyboard_active:
                 state = new_state
-                set_state(state, now + trust_until - tick if state == "trusted" else None)
+                keyboard_active = ready
+                set_state(state, now + trust_until - tick if state == "trusted" else None, keyboard_active)
+            if not want_keyboard:
+                typing.since = None
+            elif keyboard.activity():
+                typing.start(tick)
 
-            watch_camera = state == "watching" or (state == "trusted" and cfg["lock_on_camera_loss"])
-            desired_camera = camera if watch_camera else None
+            desired_camera = camera if watching else None
             if desired_camera != active_camera:
                 feed.request(desired_camera)
                 active_camera = desired_camera
-                camera_started = tick if watch_camera else None
+                camera_started = tick if watching else None
                 last_frame = None
-            if not watch_camera:
+            if not watching:
                 strikes = unclear = 0
                 track = None
                 time.sleep(1)
                 continue
 
-            frame, last_usable = feed.snapshot()
+            frame, last_usable, camera_status = feed.snapshot()
             healthy_since = max(camera_started, last_usable or camera_started)
-            camera_lost = cfg["lock_on_camera_loss"] and tick - healthy_since >= cfg["camera_loss_sec"]
-            if camera_lost:
-                logging.info("Camera %s gave no usable frames for %d s - locking workstation", camera, cfg["camera_loss_sec"])
-                pending_lock = log_observed_lock(cfg, feed, "camera", None, eng.model)
+            timeout = cfg["camera_loss_sec"]
+            if camera_status == "starting":
+                timeout = max(timeout, CAMERA_STARTUP_SEC)
+            camera_lost = cfg["lock_on_camera_loss"] and tick - healthy_since >= timeout
+            if camera_lost or typing.expired(tick):
+                reason = "camera" if camera_lost else "keyboard"
+                logging.info("Unable to verify presence (%s) - locking workstation (camera %s, %s, %.1fs since usable video or start)",
+                             reason, camera, camera_status, tick - healthy_since)
+                pending_lock = log_observed_lock(cfg, feed, reason, None, eng.model)
                 if pending_lock:
                     was_locked, active_camera = True, None
+                    typing.since = None
+                    keyboard.enable(False)
                 strikes = unclear = 0
                 track = None
                 time.sleep(0.2)
                 continue
-            if state != "watching" or tick < grace_until:
+            delay = 0.05 if want_keyboard else 0.2
+            face_checks = tick >= grace_until
+            if not face_checks:
                 strikes = unclear = 0
                 track = None
-                time.sleep(0.2)
-                continue
-            if tick < next_check:
-                time.sleep(min(0.2, next_check - tick))
+            scheduled = face_checks and tick >= next_check
+            # A single tap must survive until a fresh frame or the deadline, even
+            # during the unlock grace period or with a long passive interval.
+            if not scheduled and typing.since is None:
+                time.sleep(min(delay, next_check - tick) if face_checks else delay)
                 continue
             if frame is None or frame is last_frame:
-                time.sleep(0.2)
+                time.sleep(delay)
                 continue
             last_frame = frame
+            try:
+                checking_typing = typing.since is not None
+                near, scores = look(eng, owner, frame, cfg, include_distant=checking_typing)
+            except Exception:
+                logging.exception("Could not verify a camera frame")
+                time.sleep(delay)
+                continue
+            if not typing.expired(time.monotonic()):
+                typing.verify(last_usable, scores, cfg)
+            if not scheduled:
+                time.sleep(delay)
+                continue
+            if checking_typing:
+                # The passive rules still use their own distance and timing settings.
+                nearby = [(f, s) for f, s in zip(near, scores) if f[2] >= cfg["min_face_width"]]
+                near, scores = [f for f, _ in nearby], [s for _, s in nearby]
             next_check = tick + cfg["check_interval_sec"]
             if track is not None and now - track_time > cfg["track_timeout_sec"]:
                 track = None
-            near, scores = look(eng, owner, frame, cfg)
-            if track is None and near and now < seed_until:
-                track = max(near, key=lambda f: f[2])
             me = pick_owner(near, scores, track, cfg)
-            if me is not None:
+            if me is not None and scores[me] is not None:
                 track, track_time = near[me], now
-                if scores[me] is not None:
-                    stats.add(scores[me], now)
+                stats.add(scores[me], now)
             others = newcomers(scores, me, cfg)
             clear = [s for s in others if s is not None]
             strikes = strikes + 1 if clear else 0
@@ -1119,13 +1253,15 @@ def cmd_run(cfg, args):
                 track = None
                 if pending_lock:
                     was_locked, active_camera = True, None
+                    typing.since = None
+                    keyboard.enable(False)
                 else:
                     time.sleep(0.3)
                 continue
-            time.sleep(min(0.2, cfg["check_interval_sec"]))
+            time.sleep(min(delay, cfg["check_interval_sec"]))
         except Exception:
             logging.exception("error in monitor loop")
-            time.sleep(5)
+            time.sleep(0.2 if cfg["lock_on_unverified_input"] or cfg["lock_on_camera_loss"] else 5)
 
 
 # ---------- Commands for the app ----------
@@ -1144,6 +1280,9 @@ def cmd_status(cfg, args):
         "version": VERSION,
         "home": HOME,
         "running": running,
+        "keyboard_active": bool(running and state.get("keyboard_active")),
+        "keyboard_supported": IS_WINDOWS,
+        "monitor_version": state.get("version") if running else None,
         "state": (state.get("state") if running else "stopped") or "watching",
         "state_until": state.get("until") if running else None,
         "paused": is_paused(),
@@ -1163,7 +1302,7 @@ def cmd_status(cfg, args):
             "day": sum(1 for e in events if now - e["time"] < 86400),
             "week": len(week),
             "false_week": sum(1 for e in week if is_false_lock(e)),
-            "to_review": sum(1 for e in events if e.get("kind") != "camera" and not e.get("label")),
+            "to_review": sum(1 for e in events if e.get("kind", "clear") in FACE_EVENTS and not e.get("label")),
         },
         # The allowed person's match scores while in view, last 24 recorded hours.
         "score": {"checks": checks, "typical": round(sum(h["sum"] for h in recent) / checks, 3) if checks else None,
@@ -1187,8 +1326,8 @@ def cmd_photo(cfg, args):
 
 def cmd_label(cfg, args):
     event = read_event(args.target)
-    if event["kind"] == "camera":
-        fail("Camera-loss locks do not have a face to review.")
+    if event["kind"] not in FACE_EVENTS:
+        fail("This lock has no face to review.")
     if event.get("label"):
         fail(f"That lock is already marked as {event['label']}.")
     photo = event_path(args.target, "jpg")
@@ -1340,6 +1479,8 @@ def cmd_save_rules(cfg, args):
             fail(f"{label} must be {'a whole number' if types == (int,) else 'a number'} from {low} to {high}.")
     if any(type(rules[key]) is not bool for key in RULE_SWITCHES):
         fail("Each locking rule must be either enabled or disabled.")
+    if rules["lock_on_unverified_input"] and not IS_WINDOWS:
+        fail("Keyboard verification requires Windows.")
 
     active = active_model(cfg)
     current = detection_rules(cfg, model_specs(cfg)[active]["threshold"])
