@@ -23,7 +23,7 @@ Linux, the tabs that aren't implemented yet say so plainly.
 | Privacy (ISP view) | ✓ `pktmon` + UAC | ✓ `tcpdump` + password prompt; also records VM bridges, per virtual machine | ✓ `tcpdump` + polkit (`pkexec`) |
 | Admin Access | ✓ Security log (elevated and failed sign-ins, Run as, Administrators changes; needs the app run as administrator) | ✓ password dialogs with the app that asked, admin rights used without a prompt, `sudo`, `su`, SSH; no root needed | ✓ journal: `sudo`, `su`, `pkexec`, SSH (needs `systemd-journal` group) |
 | Live Detection | ✓ new programs every 0.25 s; command-line rules, lineage, connections via netstat | ✓ every 0.05 s; also shells wired to a socket, connections read per process; no root needed | ✓ every 0.05 s from `/proc`; same as macOS (services run by other users are known by name) |
-| Firewall Rules | ✓ Windows Defender Firewall: rules with their program, port and address filters, both directions; changes ask for UAC | ✓ Application Firewall (`socketfilterfw`): per-program incoming rules, stealth mode; changes ask for the admin password | ✓ `ufw`: loading and changing rules asks for the password (`pkexec`) |
+| Server Firewall | Linux server UFW over SSH in Electron | Linux server UFW over SSH in Electron | Linux server UFW over SSH in Electron |
 | Startup Apps | ✓ Run keys + Startup folders | ✓ LaunchAgents + LaunchDaemons (`launchctl enable/disable`) | not yet |
 | Investigate & remove | ✓ | ✓ download URL/page/app (quarantine + "where from" attributes), signer, SHA-256, app bundle, launch items; stop, quarantine | stop, quarantine |
 | Installed Apps (Advanced) | ✓ registered programs, own uninstaller | ✓ apps in /Applications and ~/Applications; uninstall moves to the Trash (apps that are part of macOS refused) | not yet |
@@ -37,7 +37,7 @@ Linux, the tabs that aren't implemented yet say so plainly.
 last macOS update, System Integrity Protection, firewall and stealth mode, Remote Login (SSH), Screen Sharing,
 password after sleep, automatic login, and the Guest account. All are read as a standard user with built-in tools
 (`fdesetup`, `spctl`, `csrutil`, `socketfilterfw`, `system_profiler`, `defaults`, `launchctl`, `sysadminctl`) and
-graded by the same scoring as Windows. Defender scans, firewall blocking and scheduled tasks are Windows features, so
+graded by the same scoring as Windows. Defender scans and scheduled tasks are Windows features, so
 those Investigate actions are hidden on macOS.
 
 
@@ -45,16 +45,16 @@ those Investigate actions are hidden on macOS.
 
 | Tab | What it does |
 | --- | --- |
-| **System Monitor** | Live CPU and memory graphs (last 3 minutes, hover for exact values), a small graph per logical processor, swap and drive usage; host/OS/uptime; process list with filter (Ctrl+F; name, PID or path), **Search online**, sort by CPU/memory/name, and **End process** (with confirmation; refuses the app itself and OS pseudo-processes). |
+| **System Monitor** | Adaptive CPU and memory graphs, logical processors, swap, drives, host, OS and uptime. Filter processes by name, PID or path, sort by CPU, memory or name, search online and confirm before ending a process. |
 | **Security** | Windows security posture score (0–100) with per-check status and how-to-fix guidance: antivirus real-time protection (Defender or a third-party AV registered with Security Center), definition age, tamper protection, SmartScreen, firewall on every profile, SMBv1, Remote Desktop + NLA, BitLocker on the system drive, UAC, stored auto-logon password, Guest account, Secure Boot, and days since the last OS update. Checks that can't be read without admin rights are shown as *Unknown* and excluded from the score rather than counted as failures. |
 | **Admin Access** | **When administrator rights were used, by whom, and for what.** A timeline read from the system's own logs (nothing is changed): on macOS every administrator password dialog that was approved, cancelled or answered wrongly, with the right it unlocked in plain words ("Install software", "Change Privacy & Security settings", "Run a program with administrator privileges") and the app that asked; a third-party program that got an admin right **without a password dialog** (flagged, since a privileged helper or a hijacked one does that); `sudo` commands with the account and command line (and refusals: wrong password, not in sudoers), `su` and SSH sign-ins with the remote address. Linux reads the same from the systemd journal (`sudo`, `su`, `pkexec`, `sshd`); Windows from the Security log (sign-ins with an elevated token, failed sign-ins, Run as with another account's password, accounts added to Administrators or Domain Admins). Summary tiles, an hour-by-hour chart (midnight to 6 am shaded), a **Worth a look** list, filters, search, a details row with a plain-language explanation, and **Export CSV**. Watched in the background on every tab: new access raises a toast, a badge on the menu item, and a desktop notification when allowed. Parsers live in `core/src/admin_access.rs` and `core/src/macos/admin_access.rs` and are unit-tested on every platform. |
 | **Live Detection** | **Remote code execution and what follows, as it happens.** An exploit itself is just a request or file the vulnerable program misreads; what shows is the next step, and that is what this watches (`core/src/live_watch.rs`). New programs are read about 20 times a second without admin rights (macOS: `proc_listallpids` and libproc, ~40 µs for the list; Linux: `/proc`; Windows: every 0.25 s), and each is judged at once: a **network service** (anything listening for other machines, or a known server such as nginx, PHP-FPM, Postgres, IIS) or a **browser or document app** starting a shell, interpreter or downloader; **reverse shells**, by their command line or because the shell's input and output are a network connection (so `bash -i >& /dev/tcp/…` is caught even after its command line is gone); **download-and-run** and **decode-and-run**; a program **just downloaded** to a temporary or downloads folder being run. A flagged chain becomes an **incident** whose timeline gathers what it starts next, classified as reconnaissance, downloads, asking for root, setting itself to start again, and **connections out** (read for its processes on every pass, so a short `curl` is seen); those follow-ups make a medium incident high. Interactive sessions (terminals, ssh, editors) and the app's own probes are left alone; reading tokens from the keychain only counts inside a chain. Incidents raise a toast on any tab, a menu badge and a desktop notification, are kept for 30 days, and open Investigate. **Run a harmless test** starts a shell that only sleeps, with a reverse-shell-looking command line, and shows how fast it was caught (about 0.05 s on a Mac). Cost: about 2% of one core. Limits: a command that lives only a few milliseconds can finish between two looks; catching every one needs the OS's privileged event feeds (Endpoint Security / `eslogger`, auditd or eBPF, ETW). |
-| **Firewall Rules** | **See and change what the firewall lets through** (`core/src/firewall.rs`). Shows the firewall's state and settings, then every rule with what it matches, and checks each one: a rule for a program that is **no longer on disk** (left over), a program in a **temporary, shared or downloads folder** allowed to accept connections, an **unsigned** program let in (macOS), a rule that opens **every port to anyone**, and risky services (SSH, RDP, SMB, VNC, databases…) **open to anyone** on public networks. Settings that weaken it are flagged too (firewall off, stealth mode off, Windows profiles that allow incoming by default, ufw's default policy), with **Turn on** where it can be fixed from here. **Add rule** allows or blocks a program (macOS, Windows), ports, protocol and addresses, incoming or outgoing (Windows, ufw); rules added on Windows go in an `EncShield` group. **Remove** deletes any rule, with an extra warning for built-in ones. Values are validated before they reach a command, and every change goes through the OS's own administrator prompt. |
+| **Server Firewall** | See the selected Linux server’s UFW status, default policy, and configured rules. Add incoming or outgoing TCP/UDP rules for a port and an optional IP address or network. Remove rules created by EncShield. |
 | **Processes** | Finds **hidden processes** and **abnormal behaviour**. Hidden: rootkits hide a process by filtering the usual process lists, but it still answers when asked for by its id, so the audit compares several independent views (`ps`, the system's own list, and on Windows Toolhelp32 and EnumProcesses) with a probe of every possible process id. A process the probe finds but every list leaves out is reported as hidden; one only some lists show is a disagreement. Every suspect is checked twice so processes that just started or exited aren't reported. Abnormal behaviour: simple, explainable rules for each running process, such as a deleted executable, running from a Temp, Downloads or hidden folder, a name that imitates a system process, library injection (`DYLD_INSERT_LIBRARIES`/`LD_PRELOAD`), a shell started by a browser or document app, download-and-run or encoded command lines, and miners. Results are grouped as high risk, worth a look and notes, with the signature (macOS), command line and **Investigate**/**Stop**. Runs on first visit and on **Scan again**. |
 | **Network** | Live map of **which app talks to which server**: apps on the left, servers on the right (grouped by the domain the app actually looked up, taken from the Windows DNS cache), edges colored by risk. The session is recorded, so connections that already closed stay visible (dashed). Click a node to filter the connection list. Each connection shows the publisher (Authenticode signer) and findings: **unsigned** executable, running from a **user-writable folder** (Temp, Downloads, Public, Recycle Bin), **raw-IP** connection with no DNS lookup, and **unusual remote port**. Also lists listening ports and flags those reachable from the network. **History and alerts:** connections are recorded in the background on every tab and kept for 30 days (pick this session, 24 h, 7 days or all history). A new medium/high finding, or an app going online for the first time, raises an **alert**: a toast on any tab, a count on the Network menu item, an alert list with Show/Investigate, and optional desktop notifications. One alert per app and finding per day. **From DNS names** (`src/lib/domains.ts`): crypto-mining pools (high), dynamic-DNS hosts, random-looking machine-generated domains, tunnelling services and paste/file-drop sites (medium for background programs, informational for browsers), and rarely legitimate domain endings (informational). **Suspicious apps** summarises every app with a medium/high finding in the chosen period. **Watchlist** (opt-in): alert when any app reaches an adult or gambling site, or a host containing one of your own words; adult sites are matched against the bundled list of about 54,000 domains plus keywords, and short words match whole name parts ("sex-shop" matches, "essex" doesn't). Matches are listed under **Recent matches** and raise alerts. Site names come from three places: the Windows DNS cache (empty behind Netskope and similar clients, and the page says so); on **macOS**, the **site-name watcher** (`core/src/macos/site_watch.rs`): one password prompt starts `tcpdump` recording only DNS answers and the first packet of each HTTPS/QUIC handshake, never page content; it drops root at once (`-Z`), and a watchdog stops it when the app quits or you press Stop; and **browser history** (`core/src/browser_history.rs`: Chrome, Edge, Brave, Arc, Vivaldi, Chromium, Opera, Firefox, Safari), read every minute from a copy while the watchlist has a rule, site name and time only. Private windows keep no history, and the watcher can't see lookups made over encrypted DNS (iCloud Private Relay, browsers' secure DNS), so the two complement each other. On current macOS, other browsers' folders and Safari's history need **Full Disk Access** for the app; the card says which ones and opens the setting. **Virtual machines** (macOS): VMs on a shared network (UTM's default, and other apps built on Apple's vmnet) don't appear in the map, because the Mac's kernel forwards their traffic and no app owns it. They get their own list: the VM's name (from UTM), address and host name (from vmnet's DHCP leases), and live download/upload rates (from its `vmenet` interface's counters), with no admin rights. Which sites a VM visits needs a Privacy recording. |
 | **Privacy** | "What can my ISP see?" Records 15–60 s of your own internet traffic (only DNS, DNS-over-TLS and HTTPS/QUIC ports) and reports what an observer on the wire can read despite HTTPS: **plaintext DNS lookups** and who answers them (your router, a public resolver, or likely the ISP), **server names (SNI)** in TLS handshakes (and which connections hide them with ECH), whether **encrypted DNS** is in use, and **where the data went** by volume. Findings come with plain-language fixes. Needs administrator rights: **macOS** runs `tcpdump` behind the standard password prompt, **Linux** runs `tcpdump` through `pkexec` (the desktop's polkit prompt; install `tcpdump` if it's missing), **Windows** runs the built-in `pktmon` behind UAC. QUIC (HTTP/3) handshakes are decoded too (their Initial packets use keys derived from the packet itself, RFC 9001), so sites reached over HTTP/3 show their names. **Adult sites** among the recorded names are flagged, from a bundled list (`core/data/adult-domains.txt`: Sinfonietta's MIT-licensed hosts list, about 54,000 domains, regenerated by `update-adult-domains.sh`) plus the `.xxx`, `.porn`, `.adult` and `.sex` endings; matching is local. **Virtual machines** (macOS): the same password prompt also records each vmnet bridge, before the Mac's NAT, so the report lists what each VM looked up and connected to, and which adult sites it visited, separately from the Mac (the VM's traffic is also in the Mac's totals, after NAT). Below the recording, **Your ISP's log of you** lists every internet server the recorded history contacted, whether its name was likely readable (looked up by name) or only its address, which apps, and when; filter it and **Export CSV**. It needs no admin rights, says when a VPN or traffic-steering client (Netskope, Zscaler, GlobalProtect, …) means the ISP sees the tunnel instead, and when this PC's DNS cache is unreadable. |
 | **Camera & Mic** (Windows and macOS) | See recorded use of the camera, microphone, screen capture, and location. Windows shows the latest use per app for the capabilities in its privacy activity store, recorded per-app decisions, and shortcuts to Windows privacy settings. Desktop app coverage depends on how each app accesses the capability. macOS shows recent sessions from its privacy indicator log. Its permission table needs Full Disk Access and supports permission resets. |
-| **Investigate & remove** | From any process (System Monitor) or connection (Network), click **Investigate**. The panel shows **where the program came from**: the download URL and the page that started the download (Mark-of-the-Web; query strings hidden by default because they often carry tokens), when it arrived, which process launched it, the installed program it belongs to, publisher/signature and SHA-256 (with a VirusTotal hash lookup). It also shows **how it restarts itself** (startup entries, scheduled tasks, services) and gives a verdict. Actions: **Stop it**, **Scan with Microsoft Defender** (Defender removes known malware itself), **Block internet access** (firewall rules, admin), disable each startup entry or scheduled task, and **Quarantine** (stop + move to a locked folder). Quarantined files are listed under Security with **Restore** and **Delete permanently**. |
+| **Investigate & remove** | From any process (System Monitor) or connection (Network), click **Investigate**. The panel shows **where the program came from**: the download URL and the page that started the download (Mark-of-the-Web; query strings hidden by default because they often carry tokens), when it arrived, which process launched it, the installed program it belongs to, publisher/signature and SHA-256 (with a VirusTotal hash lookup). It also shows **how it restarts itself** (startup entries, scheduled tasks, services) and gives a verdict. Actions: **Stop it**, **Scan with Microsoft Defender** (Defender removes known malware itself), disable each startup entry or scheduled task, and **Quarantine** (stop + move to a locked folder). Quarantined files are listed under Security with **Restore** and **Delete permanently**. |
 | **Disk Analyzer** | Native folder picker or one-click drive scan, adjustable depth, size-sorted tree with share-of-parent bars, double-click to reveal in Explorer. |
 | **Cleaner** | Temp files (user + system), Windows Update download cache, crash dumps, Windows error reports, INetCache, DirectX shader cache, Edge/Chrome/Brave/Firefox caches (every profile), and the Recycle Bin. Grouped by category with select-all. |
 | **Startup Apps** | Everything launched at sign-in from the registry Run keys (user, machine, 32-bit) and Startup folders, with enable/disable toggles. |
@@ -97,7 +97,7 @@ Use `FLEET_API_PORT` to change the hub’s published port and the browser previe
 
 Use **Add server** to register an existing Debian or Ubuntu machine. Agent setup uses this computer’s OpenSSH key or SSH agent and an already trusted host key. It requires `sudo -n` on the server, starts reverse relays as needed, and checks for accepted metric samples. Synchronize the guest clock with the hub before enrolling. Select **Also install Wazuh** when a Wazuh Manager is configured. [Alloy packages for Linux](https://grafana.com/docs/alloy/latest/set-up/install/linux/)
 
-On Windows, **Save server** adds an inventory entry and **Edit selected server** updates its name or SSH destination. **Test connection** checks the hub, SSH, sudo, server clock, receivers, relay, agent service, and live samples. Open the technical details or copy the diagnostic report to investigate a failure. **Save and install agents** saves the entry before attempting installation. The server ID stays attached to its metrics. Enroll a different machine with a different ID.
+On Windows, **Save server** adds an inventory entry and **Edit selected server** updates its details. **Verify connection and agents** checks the hub, SSH, sudo, server clock, receivers, relay, Alloy configuration, and live samples for the saved server. Open the technical details or copy the diagnostic report to investigate a failure. **Save and install agents** registers the server, installs or starts the agent, and waits for fresh metrics. The server ID stays attached to its enrolled host. Add a different machine under a new ID.
 
 Docker reads registrations from the `FLEET_SETUP_DIR` host directory. The manual Compose default is `desktop/monitoring/.fleet-servers`. On Windows, setup reuses the app-managed container’s inventory mounts when available. It uses an existing source registration directory or defaults to `%LOCALAPPDATA%\encShield\Fleet\registrations` on first setup. For a custom installation, choose the Windows directory under **Registration folder** or set `FLEET_SETUP_DIR` before launching the app. The app verifies that the hub can see the folder before saving. Existing manually configured entries remain part of the inventory.
 
@@ -108,6 +108,23 @@ On macOS and Linux, **Register and install Alloy** runs `setup-server.pl` using 
 Open **Infrastructure → Alert Configuration** or **Configure alerts** in Server Monitoring. Set the threshold, hold time, severity, and enabled state for the CPU, memory, and root disk rules. The hub stores the saved rules in its Docker volume and Prometheus reloads them automatically.
 
 New Windows hubs using the bundled default rules enable the editor during setup. For a manually managed stack, add `-f compose.alerts.yaml` after `-f compose.yaml` when bringing it up. This selects the app-managed rule set. Keep your existing Compose configuration if you maintain your own Prometheus rule file.
+
+### Server firewall
+
+Open **Infrastructure → Server Firewall**, or use **Server firewall** on a selected server in Server Monitoring.
+Choose a registered Linux server and select **Load rules**. The Electron desktop app connects to its saved SSH address
+with the local OpenSSH client and a trusted host key. UFW must be installed on the server. The SSH account needs root or
+non-interactive permission to run UFW there.
+
+The **Firewall AI assistant** uses your saved **AI Analyst** connection. Choose **Explain** to review the current policy.
+Select **Explain with AI** beside a specific rule to focus the explanation on that rule. Describe traffic to allow or block,
+then select **Draft rule**.
+Preview the rule data before sending it to the provider. **Review draft in rule editor** copies the suggestion into the
+editable form. Confirm the rule and its destination before EncShield applies it over SSH.
+
+Review the server, direction, protocol, port, and peer before applying a rule. New rules take precedence in UFW.
+Existing rules added outside EncShield are listed for reference. EncShield protects the active SSH port and leaves UFW
+activation and default policy under the server administrator's control. [Ubuntu UFW manual](https://manpages.ubuntu.com/manpages/noble/man8/ufw.8.html)
 
 ### Wazuh security monitoring
 
@@ -143,9 +160,83 @@ src-tauri/  Legacy entry point for the macOS and Linux release installers
 src/        React + TypeScript frontend; src/lib/mock.ts provides fake data when run in a plain browser
 ```
 
-`core` is independent of either windowing toolkit. Electron calls its command helper over a private pipe, and
-`src-tauri` uses Tauri's blocking thread pool. Long scans
-never freeze the window.
+`core` is independent of either windowing toolkit. Electron calls Rust helpers over private pipes.
+`src-tauri` uses Tauri's blocking thread pool.
+
+## Desktop resilience
+
+System Monitor samples only while the panel and window are visible. It waits for the previous read
+to finish before scheduling another. The time beside **Refresh** is the last successful sample.
+
+| Load | Entry threshold | Refresh | Display |
+| --- | --- | --- | --- |
+| Normal | Below the high thresholds | 2 s | All graphs, drives and 100 process rows |
+| High | CPU ≥80% or RAM ≥85% | 5 s | Summary graphs and 60 rows |
+| Critical | CPU ≥92% or RAM ≥94% | 10 s | Summary statistics and 30 rows |
+| Emergency | RAM ≥98% or CPU ≥99% after a critical reading | Manual | Summary statistics and 10 rows |
+
+Use **Refresh** to reassess load in emergency mode. Lower exit thresholds prevent rapid switching.
+The row counts are defaults. Filter the list or expand it to find a process. An explicitly started
+Flight Recorder session keeps its own sampling schedule and shares concurrent system reads.
+
+Electron supervises Live Detection and administrator event reads while the app runs. On Windows,
+it also samples the network every three seconds unless paused. During a renderer outage it holds
+up to 100 live incidents and six pending network snapshots in memory. Alerts and history processing
+resume when the interface comes back. Closing the app stops monitoring. Unsaved UI state, including
+an in-progress Flight Recorder session, can be lost when the renderer restarts.
+
+Live Detection runs in its own helper. A 15-second report timeout or 30 seconds without progress
+triggers a restart. Other sampling reads have a separate helper and a 75-second timeout (100 seconds
+for administrator events). The helpers accept 1 detection read, 8 sampling reads and 16 other commands
+at a time. Identical concurrent sampling reads share a request. Commands that can change the system
+are never replayed automatically. After a ten-minute timeout, verify the outcome before retrying.
+
+On Windows, system and network snapshots normally use Rust. Windows DNS and signature checks still
+use PowerShell. If the helper is missing or Windows refuses to launch it, the two snapshot readers
+can use the original PowerShell probes. Processes then runs a read-only Windows scan. It compares
+Win32_Process and Get-Process twice and reports IDs missing from the same list both times. It checks
+available paths and shell activity, keeping raw arguments out of the scan result. Protected process
+details may be unavailable. A clean comparison cannot rule out a process hidden from both lists.
+Direct PID probes and the full native detection engine require the Rust helper. Windows command
+checks run independently in the Electron app.
+
+Electron reloads a crashed renderer or one that remains unresponsive for 30 seconds. After three
+automatic restarts within a minute, it asks whether to reload again or quit.
+Run `npm test` for simulated load, failure and queue tests. After `npm run build` and
+`npm run build:electron`, run `npm run test:recovery` on Windows with a working native helper.
+It uses a temporary profile, crashes its own hidden renderer and checks that detection kept running.
+On a Windows development checkout without a bundled helper in `native/`, `npm run test:fallback`
+simulates a package without Rust and checks snapshot collection, command controls and renderer recovery.
+Run `npm run test:processes` to verify the read-only Windows scan and **Scan again** in a temporary Electron profile.
+Run `npm run test:facelock` on Windows with the FaceLock Python dependencies installed to verify
+that **Require allowed faces when typing** starts off and can be saved, reloaded and disabled.
+The test uses a temporary folder and does not start the monitor. Run `python facelock/test_facelock.py`
+for simulated keyboard, camera and session checks. Run `python facelock/test_metric_training.py`
+for synthetic triplet training, validation, activation and reset tests. See
+[FaceLock local training](facelock/README.md#local-training) for sample requirements and limits.
+
+### Windows command protection
+
+Open **Live Detection → Command protection**. The mode is saved for your Windows user.
+
+* **Warning** is the initial mode. Matching commands continue and appear in the incident list.
+* **Lock** requires confirmation. It attempts to stop new matching shell processes after they start.
+  Their effects may already have occurred. Children are not stopped. Check the incident outcome before retrying.
+* **Off** stops the command watcher, for example during agent work. Other monitoring is unchanged.
+
+In Warning or Lock, use **Review command** within five minutes to inspect the command and its parent.
+Review details may contain secrets. **Allow one retry** permits one identical command from the same
+parent process within five minutes. Run it manually. Changing modes or quitting clears pending approvals.
+The command watcher keeps review text in memory and saves only incident metadata and the outcome.
+
+The watcher samples new shells in the current user's Windows session at roughly 400 ms intervals.
+It checks selected browser, Office and web server parents, encoded PowerShell, download-and-execute
+patterns and remote HTML applications. Existing programs, commands typed inside an already open shell
+without a new process and short-lived processes can be missed. This is post-launch response.
+It does not enforce a Windows execution policy. The watcher stops when EncShield closes.
+
+Use **Run a harmless test** to check the selected mode. From a Windows checkout, `npm run test:commands`
+uses a temporary profile and restricts enforcement to its own disposable sleeping test process.
 
 ## Safety model
 
@@ -212,7 +303,8 @@ The command prints the installer and unpacked app paths under `build/windows-ele
 Set `ENCSHIELD_NATIVE_HELPER` to use an existing x64 Windows build of `live_bridge.exe`.
 If Windows policy blocks the unsigned helper during local development, run
 `npm run package:windows -- --local-test`. The resulting test installer includes Windows cleanup and quarantine.
-Features that require the Rust helper, including process audit and packet capture, are unavailable in that test build.
+That build provides the read-only Processes view. The full native audit, individual PID controls and
+packet capture remain unavailable.
 
 ## Self-hosted CI runners
 

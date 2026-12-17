@@ -1,3 +1,5 @@
+import ErrorDetails, { TechnicalDetails } from "./ErrorDetails";
+import { Text, useLanguage } from "../lib/i18n";
 import { sevBadge } from "../lib/ui";
 import { useEffect, useState } from "react";
 import { confirmAction } from "../lib/tauri";
@@ -17,6 +19,7 @@ function download(name: string, text: string) {
 }
 
 export default function FlightRecorder() {
+  const { language, t: ui } = useLanguage();
   const { recording, flights, error } = useFlightRecorder();
   const [open, setOpen] = useState<Flight | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -33,7 +36,7 @@ export default function FlightRecorder() {
   }
 
   async function remove(id: string) {
-    if (!(await confirmAction("Delete this recording? It can't be undone.", "Delete recording"))) return;
+    if (!(await confirmAction(ui("Delete this recording? It can't be undone."), ui("Delete recording")))) return;
     await deleteFlight(id);
     if (open?.id === id) setOpen(null);
   }
@@ -47,61 +50,61 @@ export default function FlightRecorder() {
     <div className="flex flex-col gap-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1>Flight Recorder</h1>
+          <h1><Text message="Flight Recorder" /></h1>
           <p className="text-base-content/60">
-            Records CPU, memory, the busiest processes, open internet connections and alerts every {SAMPLE_MS / 1000}s, whichever tab you're on.
-            Replay it later to see what happened during a slowdown or a suspicious burst of traffic. Up to an hour per recording; stored only on this PC.
+            {ui("Records CPU, memory, processes, open internet connections and alerts every {seconds} s on every tab. Replay a recording to see what happened during a slowdown or unexpected traffic. Up to an hour per recording, stored only on this PC.", { seconds: SAMPLE_MS / 1000 })}
           </p>
         </div>
         {recording ? (
           <button className="btn btn-error btn-sm" onClick={stop}>
-            ■ Stop recording
+            <Text message="■ Stop recording" />
           </button>
         ) : (
           <button className="btn btn-primary btn-sm" onClick={startRecording}>
-            ● Start recording
+            <Text message="● Start recording" />
           </button>
         )}
       </header>
 
-      {(error || loadError) && <div className="alert alert-error alert-soft">{error ?? loadError}</div>}
+      {(error || loadError) && <div className="alert alert-error alert-soft"><ErrorDetails error={error ?? loadError} /></div>}
       {recording && (
         <div className="alert alert-info alert-soft">
-          <span className="rec-dot" aria-hidden /> Recording for {formatClock(Math.round((recording.end - recording.start) / 1000))} ·{" "}
-          {recording.samples.length} samples. You can switch tabs; it keeps recording.
+          <span className="rec-dot" aria-hidden /> {ui("Recording for {time} · {count} samples. Recording continues when you switch tabs.", {
+            time: formatClock(Math.round((recording.end - recording.start) / 1000)), count: recording.samples.length,
+          })}
         </div>
       )}
 
       {open && <Replay flight={open} onClose={() => setOpen(null)} />}
 
       <section className="card card-border bg-base-100 p-4 gap-3">
-        <h2>Recordings</h2>
+        <h2><Text message="Recordings" /></h2>
         {flights.length === 0 ? (
-          <p className="text-base-content/60">No recordings yet. Start one before reproducing a problem.</p>
+          <p className="text-base-content/60"><Text message="No recordings yet. Start one before reproducing a problem." /></p>
         ) : (
           <table className="table table-sm">
             <thead>
               <tr>
-                <th>Started</th>
-                <th>Length</th>
-                <th>Peak CPU</th>
-                <th>Alerts</th>
+                <th><Text message="Started" /></th>
+                <th><Text message="Length" /></th>
+                <th><Text message="Peak CPU" /></th>
+                <th><Text message="Alerts" /></th>
                 <th></th>
               </tr>
             </thead>
             <tbody>
               {flights.map((f) => (
                 <tr key={f.id} className={open?.id === f.id ? "bg-base-200" : ""}>
-                  <td>{new Date(f.start).toLocaleString()}</td>
+                  <td>{new Date(f.start).toLocaleString(language)}</td>
                   <td>{formatClock(Math.round((f.end - f.start) / 1000))}</td>
                   <td>{f.peakCpu.toFixed(0)}%</td>
                   <td>{f.alertCount ? <span className="badge badge-sm badge-soft badge-warning">{f.alertCount}</span> : <span className="text-base-content/60">0</span>}</td>
                   <td className="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
                     <button className="link link-primary" onClick={() => show(f.id)}>
-                      Replay
+                      <Text message="Replay" />
                     </button>
                     <button className="link link-primary text-error" onClick={() => remove(f.id)}>
-                      Delete
+                      <Text message="Delete" />
                     </button>
                   </td>
                 </tr>
@@ -115,6 +118,7 @@ export default function FlightRecorder() {
 }
 
 function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
+  const { language, t: ui } = useLanguage();
   const last = flight.samples.length - 1;
   const [pos, setPos] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -142,13 +146,13 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
     <section className="card card-border bg-base-100 p-4 gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>
-          Replay · {new Date(flight.start).toLocaleString()}
+          {ui("Replay · {time}", { time: new Date(flight.start).toLocaleString(language) })}
           {flight.hostName ? ` · ${flight.hostName}` : ""}
         </h2>
         <div className="flex flex-wrap items-center gap-2">
-          <button className="btn btn-sm" onClick={() => download(`${flight.id}.json`, JSON.stringify(flight))}>Export JSON</button>
+          <button className="btn btn-sm" onClick={() => download(`${flight.id}.json`, JSON.stringify(flight))}><Text message="Export JSON" /></button>
           <button className="link link-primary" onClick={onClose}>
-            Close
+            <Text message="Close" />
           </button>
         </div>
       </div>
@@ -157,7 +161,7 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
         <button className="btn btn-sm" onClick={() => (pos >= last ? (setPos(0), setPlaying(true)) : setPlaying((p) => !p))} aria-label={playing ? "Pause" : "Play"}>
           {playing ? "❚❚ Pause" : "▶ Play"}
         </button>
-        <select className="select select-sm w-auto" value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label="Playback speed">
+        <select className="select select-sm w-auto" value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label={ui("Playback speed")}>
           {SPEEDS.map((x) => (
             <option key={x} value={x}>
               {x}×
@@ -173,10 +177,10 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
             setPlaying(false);
             setPos(Number(e.target.value));
           }}
-          aria-label="Position in recording"
+          aria-label={ui("Position in recording")}
         />
         <span className="text-base-content/60 text-xs whitespace-nowrap">
-          {new Date(s.t).toLocaleTimeString()} · {formatClock(Math.round((s.t - flight.start) / 1000))} / {formatClock(Math.round((flight.end - flight.start) / 1000))}
+          {new Date(s.t).toLocaleTimeString(language)} · {formatClock(Math.round((s.t - flight.start) / 1000))} / {formatClock(Math.round((flight.end - flight.start) / 1000))}
         </span>
       </div>
 
@@ -186,7 +190,7 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
             <strong>CPU {s.cpu.toFixed(0)}%</strong>
           </div>
           <LineChart
-            label="CPU over the recording"
+            label={ui("CPU over the recording")}
             values={flight.samples.map((x) => x.cpu)}
             max={100}
             capacity={Math.max(2, flight.samples.length)}
@@ -198,10 +202,10 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
         </div>
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <strong>Memory {formatBytes(s.memory)}</strong>
+            <strong><Text message="Memory" /> {formatBytes(s.memory)}</strong>
           </div>
           <LineChart
-            label="Memory over the recording"
+            label={ui("Memory over the recording")}
             values={flight.samples.map((x) => x.memory)}
             max={flight.totalMemory || Math.max(...flight.samples.map((x) => x.memory))}
             capacity={Math.max(2, flight.samples.length)}
@@ -216,14 +220,14 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div>
-          <h3>Busiest processes at this moment</h3>
+          <h3><Text message="Busiest processes at this moment" /></h3>
           <table className="table table-sm">
             <thead>
               <tr>
-                <th>Name</th>
+                <th><Text message="Name" /></th>
                 <th>PID</th>
                 <th>CPU</th>
-                <th>Memory</th>
+                <th><Text message="Memory" /></th>
               </tr>
             </thead>
             <tbody>
@@ -239,9 +243,9 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
           </table>
         </div>
         <div>
-          <h3>Open internet connections ({s.connections.length})</h3>
+          <h3><Text message="Open internet connections ({count})" values={{ count: s.connections.length }} /></h3>
           {s.connections.length === 0 ? (
-            <p className="text-base-content/60 text-xs">None open at this moment (or the network recorder hadn't sampled yet).</p>
+            <p className="text-base-content/60 text-xs"><Text message="None open at this moment (or the network recorder hadn't sampled yet)." /></p>
           ) : (
             <div className="max-h-96 overflow-auto">
               <table className="table table-sm">
@@ -251,7 +255,7 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
                       <td>{c.app}</td>
                       <td className="truncate">{c.host}</td>
                       <td className="text-base-content/60 text-xs">{c.port}</td>
-                      <td>{c.severity && c.severity !== "info" && <span className={sevBadge(c.severity)}>{c.severity === "high" ? "High risk" : "Worth a look"}</span>}</td>
+                      <td>{c.severity && c.severity !== "info" && <span className={sevBadge(c.severity)}>{c.severity === "high" ? ui("High risk") : ui("Worth a look")}</span>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -260,14 +264,14 @@ function Replay({ flight, onClose }: { flight: Flight; onClose: () => void }) {
           )}
           {alertsSoFar.length > 0 && (
             <>
-              <h3>Alerts so far</h3>
+              <h3><Text message="Alerts so far" /></h3>
               <ul className="list">
                 {alertsSoFar.map((a) => (
                   <li key={a.id} className="list-row items-center">
-                    <span className={sevBadge(a.severity)}>{a.severity === "high" ? "High risk" : a.severity === "medium" ? "Worth a look" : "New"}</span>
-                    <span className="text-base-content/60 text-xs whitespace-nowrap">{new Date(a.at).toLocaleTimeString()}</span>
+                    <span className={sevBadge(a.severity)}>{a.severity === "high" ? ui("High risk") : a.severity === "medium" ? ui("Worth a look") : ui("New")}</span>
+                    <span className="text-base-content/60 text-xs whitespace-nowrap">{new Date(a.at).toLocaleTimeString(language)}</span>
                     <span className="min-w-0 text-sm">
-                      <strong>{a.app}</strong> → {a.host}: {a.message}
+                      <strong>{a.app}</strong> → {a.host}{a.code === "new-app" ? <>{" · "}<Text message="Went online for the first time since recording began" /></> : <TechnicalDetails detail={a.message} />}
                     </span>
                   </li>
                 ))}

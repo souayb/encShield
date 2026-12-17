@@ -1,4 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { LanguageSelect, useLanguage, Text } from "./lib/i18n";
+import type { Message } from "./lib/messages";
 import SystemMonitor from "./components/SystemMonitor";
 import ServerMonitoring from "./components/ServerMonitoring";
 import FleetAlertConfiguration from "./components/FleetAlertConfiguration";
@@ -33,10 +35,9 @@ import { AdminEvent, LiveIncident } from "./lib/tauri";
 
 type Tab = "monitor" | "security" | "firewall" | "admin" | "live" | "processes" | "network" | "privacy" | "sensors" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai" | "servers" | "alert-configuration";
 
-const TABS: { id: Tab; label: string; icon: IconName; group: string }[] = [
+const TABS: { id: Tab; label: Message; icon: IconName; group: Message }[] = [
   { id: "monitor", label: "System Monitor", icon: "monitor", group: "Overview" },
   { id: "security", label: "Security", icon: "shield", group: "Protection" },
-  { id: "firewall", label: "Firewall Rules", icon: "wall", group: "Protection" },
   { id: "admin", label: "Admin Access", icon: "key", group: "Protection" },
   { id: "live", label: "Live Detection", icon: "zap", group: "Protection" },
   { id: "processes", label: "Processes", icon: "cpu", group: "Protection" },
@@ -54,10 +55,12 @@ const TABS: { id: Tab; label: string; icon: IconName; group: string }[] = [
   { id: "facelock", label: "FaceLock", icon: "face", group: "Advanced" },
   { id: "ai", label: "AI Analyst", icon: "sparkle", group: "Advanced" },
   { id: "servers", label: "Server Monitoring", icon: "server", group: "Infrastructure" },
+  { id: "firewall", label: "Server Firewall", icon: "wall", group: "Infrastructure" },
   { id: "alert-configuration", label: "Alert Configuration", icon: "bell", group: "Infrastructure" },
 ];
 
 export default function App() {
+  const { t } = useLanguage();
   // `?view=<tab id>` opens a page directly (e.g. `?view=servers`, `?view=power`).
   const [tab, setTab] = useState<Tab>(() => {
     const view = new URLSearchParams(window.location.search).get("view");
@@ -66,6 +69,7 @@ export default function App() {
   // Tabs stay mounted once opened so switching back doesn't redo a slow scan
   // (security probe, cleaner scan) or lose a disk tree the user was browsing.
   const [visited, setVisited] = useState<Set<Tab>>(() => new Set([tab]));
+  const [firewallTarget, setFirewallTarget] = useState({ id: "", selection: 0 });
   const alerts = useRecorder((s) => s.alerts);
   const unread = alerts.filter((a) => !a.read).length;
   const { recording } = useFlightRecorder();
@@ -78,6 +82,8 @@ export default function App() {
   useEffect(startLiveWatch, []);
   const liveUnseen = useLiveWatch(unseenIncidents);
   const liveFresh = useLiveWatch((s) => s.fresh);
+  const liveUnavailable = useLiveWatch(s => !!s.report?.commandStatus?.error || (!!s.error && !s.report?.running));
+  const commandMode = useLiveWatch(s => s.report?.commandStatus?.mode);
 
   function open(next: Tab) {
     setTab(next);
@@ -91,26 +97,40 @@ export default function App() {
     setNavOpen(false);
   };
 
+  const translateLoading = t("Loading…");
+  const currentTab = TABS.find((item) => item.id === tab) ?? TABS[0];
+
   return (
     <div className="drawer lg:drawer-open h-screen">
       <input id="app-nav" type="checkbox" className="drawer-toggle" checked={navOpen} onChange={(e) => setNavOpen(e.target.checked)} />
       <div className="drawer-content flex h-screen min-w-0 flex-col">
         <header className="navbar min-h-12 border-b border-base-300 bg-base-100 px-2 lg:hidden">
-          <label htmlFor="app-nav" className="btn btn-square btn-ghost btn-sm drawer-button" aria-label="Open the menu">
+          <label htmlFor="app-nav" className="btn btn-square btn-ghost btn-sm drawer-button" aria-label={t("Open the menu")}>
             <Icon name="menu" className="size-5" />
           </label>
-          <span className="ml-2 text-xs text-base-content/50">{TABS.find((t) => t.id === tab)?.group}</span>
+          <span className="ml-2 text-xs text-base-content/50">{t(currentTab.group)}</span>
           <span className="mx-1.5 text-base-content/30">/</span>
-          <span className="font-semibold">{TABS.find((t) => t.id === tab)?.label}</span>
+          <span className="font-semibold">{t(currentTab.label)}</span>
         </header>
         <main className="flex-1 overflow-y-auto p-4 lg:p-6">
+          {liveUnavailable && tab !== "live" && (
+            <div className="alert alert-warning alert-soft mx-auto mb-4 max-w-7xl text-sm" role="alert">
+              <span>{t("Live Detection is unavailable.")}</span>
+              <button className="link" onClick={() => go("live")}>{t("Technical details")}</button>
+            </div>
+          )}
           {TABS.filter((t) => visited.has(t.id)).map((t) => (
             <section key={t.id} hidden={t.id !== tab} className={t.id === "servers" ? undefined : "mx-auto max-w-7xl"}>
               {t.id === "monitor" && <SystemMonitor active={tab === "monitor"} />}
-              {t.id === "servers" && <ServerMonitoring active={tab === "servers"} onAiSettings={() => go("ai")} onAlertConfiguration={() => go("alert-configuration")} />}
+              {t.id === "servers" && <ServerMonitoring active={tab === "servers"} onAiSettings={() => go("ai")}
+                onAlertConfiguration={() => go("alert-configuration")} onFirewall={(id) => {
+                  setFirewallTarget(previous => ({ id, selection: previous.selection + 1 }));
+                  go("firewall");
+                }} />}
               {t.id === "alert-configuration" && <FleetAlertConfiguration active={tab === "alert-configuration"} />}
               {t.id === "security" && <SecurityCenter />}
-              {t.id === "firewall" && <Firewall />}
+              {t.id === "firewall" && <Firewall key={firewallTarget.selection} active={tab === "firewall"}
+                initialServerId={firewallTarget.id} onAiSettings={() => go("ai")} />}
               {t.id === "admin" && <AdminAccess active={tab === "admin"} />}
               {t.id === "live" && <LiveDetection active={tab === "live"} />}
               {t.id === "processes" && <ProcessAudit active={tab === "processes"} />}
@@ -130,7 +150,7 @@ export default function App() {
                 <Suspense
                   fallback={
                     <div className="flex items-center gap-2 text-base-content/60">
-                      <span className="loading loading-spinner loading-sm" /> Loading…
+                      <span className="loading loading-spinner loading-sm" /> {translateLoading}
                     </div>
                   }
                 >
@@ -142,43 +162,48 @@ export default function App() {
         </main>
       </div>
       <div className="drawer-side z-40">
-        <label htmlFor="app-nav" aria-label="Close the menu" className="drawer-overlay" />
+        <label htmlFor="app-nav" aria-label={t("Close the menu")} className="drawer-overlay" />
         <aside className="flex min-h-full w-64 flex-col border-r border-base-300 bg-base-100">
           <div className="flex items-center gap-3 px-5 pt-5 pb-4">
             <Logo className="size-8" />
             <div className="leading-tight">
               <div className="font-semibold tracking-tight">EncShield</div>
-              <div className="text-[11px] text-base-content/50">Security &amp; system toolkit</div>
+              <div className="text-[11px] text-base-content/50">{t("Security & system toolkit")}</div>
             </div>
           </div>
-          <nav aria-label="Pages" className="grow">
+          <nav aria-label={t("Pages")} className="grow">
             <ul className="menu menu-sm w-full gap-0.5 px-3 pb-3">
-              {TABS.map((t, i) => [
-                t.group !== TABS[i - 1]?.group && (
-                  <li key={t.group} className={`menu-title text-[11px] font-semibold tracking-wider uppercase text-base-content/40 ${i === 0 ? "mt-0" : "mt-3"}`}>
-                    {t.group}
+              {TABS.map((item, i) => [
+                item.group !== TABS[i - 1]?.group && (
+                  <li key={item.group} className={`menu-title text-[11px] font-semibold tracking-wider uppercase text-base-content/40 ${i === 0 ? "mt-0" : "mt-3"}`}>
+                    {t(item.group)}
                   </li>
                 ),
-                <li key={t.id}>
+                <li key={item.id}>
                   <button
-                    className={`gap-3 py-2 ${t.id === tab ? "menu-active bg-primary/12! font-medium text-primary!" : "text-base-content/80"}`}
-                    onClick={() => go(t.id)}
-                    aria-current={t.id === tab ? "page" : undefined}
+                    className={`gap-3 py-2 ${item.id === tab ? "menu-active bg-primary/12! font-medium text-primary!" : "text-base-content/80"}`}
+                    onClick={() => go(item.id)}
+                    aria-current={item.id === tab ? "page" : undefined}
                   >
-                    <Icon name={t.icon} className={`size-[18px] ${t.id === tab ? "" : "text-base-content/50"}`} />
-                    {t.label}
-                    {t.id === "network" && unread > 0 && (
-                      <span className="badge badge-error badge-sm ml-auto tabular-nums" aria-label={`${unread} new alerts`}>
+                    <Icon name={item.icon} className={`size-[18px] ${item.id === tab ? "" : "text-base-content/50"}`} />
+                    {t(item.label)}
+                    {item.id === "live" && commandMode && (
+                      <span className={`badge badge-sm ${commandMode === "lock" ? "badge-warning" : "badge-ghost"}`}>
+                        {t(commandMode === "lock" ? "Lock" : commandMode === "warning" ? "Warning" : "Off")}
+                      </span>
+                    )}
+                    {item.id === "network" && unread > 0 && (
+                      <span className="badge badge-error badge-sm ml-auto tabular-nums" aria-label={t("{count} new alerts", { count: unread })}>
                         {unread}
                       </span>
                     )}
-                    {t.id === "live" && liveUnseen > 0 && (
-                      <span className="badge badge-error badge-sm ml-auto tabular-nums" aria-label={`${liveUnseen} new possible intrusions`}>
+                    {item.id === "live" && liveUnseen > 0 && (
+                      <span className="badge badge-error badge-sm ml-auto tabular-nums" aria-label={t("{count} new possible intrusions", { count: liveUnseen })}>
                         {liveUnseen}
                       </span>
                     )}
-                    {t.id === "admin" && adminUnseen > 0 && (
-                      <span className="badge badge-warning badge-sm ml-auto tabular-nums" aria-label={`${adminUnseen} new administrator access events`}>
+                    {item.id === "admin" && adminUnseen > 0 && (
+                      <span className="badge badge-warning badge-sm ml-auto tabular-nums" aria-label={t("{count} new administrator access events", { count: adminUnseen })}>
                         {adminUnseen}
                       </span>
                     )}
@@ -189,11 +214,12 @@ export default function App() {
           </nav>
           <div className="flex flex-col gap-2 p-3">
             {recording && tab !== "servers" && (
-              <button className="btn btn-error btn-soft btn-sm justify-start" onClick={() => go("flight")} title="Flight Recorder is recording; click to open it">
-                <span className="status status-error animate-pulse" aria-hidden /> Recording {formatClock(Math.round((recording.end - recording.start) / 1000))}
+              <button className="btn btn-error btn-soft btn-sm justify-start" onClick={() => go("flight")} title={t("Open the active recording")}>
+                <span className="status status-error animate-pulse" aria-hidden /> {t("Recording {time}", { time: formatClock(Math.round((recording.end - recording.start) / 1000)) })}
               </button>
             )}
             <SourceBadge hidden={tab === "servers"} />
+            <LanguageSelect />
             <ThemeSwitch />
           </div>
         </aside>
@@ -211,6 +237,7 @@ const DARK = "analyser-dark";
 
 /** Light/dark switch. Starts from the saved choice, else the system setting. */
 function ThemeSwitch() {
+  const { t } = useLanguage();
   const [light, setLight] = useState(() => {
     try {
       const saved = localStorage.getItem(THEME_KEY);
@@ -232,10 +259,10 @@ function ThemeSwitch() {
 
   return (
     <label className="flex cursor-pointer items-center justify-between gap-2 px-1 text-xs text-base-content/60">
-      <span>{light ? "Light theme" : "Dark theme"}</span>
+      <span>{t(light ? "Light theme" : "Dark theme")}</span>
       <span className="flex items-center gap-1.5">
         <Icon name="moon" className="size-3.5" />
-        <input type="checkbox" className="toggle toggle-xs" checked={light} onChange={(e) => setLight(e.target.checked)} aria-label="Use the light theme" />
+        <input type="checkbox" className="toggle toggle-xs" checked={light} onChange={(e) => setLight(e.target.checked)} aria-label={t("Use the light theme")} />
         <Icon name="sun" className="size-3.5" />
       </span>
     </label>
@@ -277,7 +304,7 @@ function AlertToasts({ alerts, visible, onOpen }: { alerts: NetAlert[]; visible:
             <span className="truncate">
               <strong>{a.app}</strong> → {a.host}
             </span>
-            <span className="text-xs opacity-80">{a.message}</span>
+            <span className="text-xs opacity-80"><Text message="Network alert" /></span>
           </span>
         </button>
       ))}
@@ -289,6 +316,7 @@ const ADMIN_TOAST_MS = 12_000;
 
 /** Pops administrator access that happens while the app is open, on any tab but its own page. */
 function AdminToasts({ events, visible, onOpen }: { events: AdminEvent[]; visible: boolean; onOpen: () => void }) {
+  const { t } = useLanguage();
   const [now, setNow] = useState(() => Date.now());
   const [arrived] = useState(() => new Map<string, number>());
   for (const e of events) if (!arrived.has(eventKey(e))) arrived.set(eventKey(e), Date.now());
@@ -315,8 +343,8 @@ function AdminToasts({ events, visible, onOpen }: { events: AdminEvent[]; visibl
         >
           <Icon name="key" className="mt-0.5 size-4" />
           <span className="flex flex-col gap-0.5">
-            <strong>Admin access: {e.title}</strong>
-            <span className="text-xs opacity-80">{[e.detail, e.user, e.app].filter(Boolean).join(" · ")}</span>
+            <strong>{t("Administrator access event")}</strong>
+            <span className="text-xs opacity-80">{[e.user, e.app].filter(Boolean).join(" · ")}</span>
           </span>
         </button>
       ))}
@@ -328,6 +356,7 @@ const LIVE_TOAST_MS = 15_000;
 
 /** A possible intrusion, on whatever tab is open; stays a little longer than the others. */
 function LiveToasts({ incidents, visible, onOpen }: { incidents: LiveIncident[]; visible: boolean; onOpen: () => void }) {
+  const { t } = useLanguage();
   const [now, setNow] = useState(() => Date.now());
   const [arrived] = useState(() => new Map<string, number>());
   for (const i of incidents) if (!arrived.has(i.id + i.severity)) arrived.set(i.id + i.severity, Date.now());
@@ -354,8 +383,8 @@ function LiveToasts({ incidents, visible, onOpen }: { incidents: LiveIncident[];
         >
           <Icon name="zap" className="mt-0.5 size-4" />
           <span className="flex flex-col gap-0.5">
-            <strong>Possible intrusion: {i.title}</strong>
-            <span className="text-xs opacity-80">{i.summary}</span>
+            <strong>{t("Possible intrusion")}</strong>
+            <span className="text-xs opacity-80">{i.suspect.name}</span>
           </span>
         </button>
       ))}
@@ -365,20 +394,21 @@ function LiveToasts({ incidents, visible, onOpen }: { incidents: LiveIncident[];
 
 /** Tells browser-preview users whether they're looking at their PC or at fake data. */
 function SourceBadge({ hidden }: { hidden: boolean }) {
+  const { t } = useLanguage();
   const [source, setSource] = useState<DataSource | null>(null);
   useEffect(() => {
     dataSource().then(setSource);
   }, []);
 
   if (hidden || source === null || source === "app") return null;
-  if (source === "unavailable") return <div role="status" className="alert alert-soft alert-warning p-3 text-xs">Open the local preview to see live computer data.</div>;
+  if (source === "unavailable") return <div role="status" className="alert alert-soft alert-warning p-3 text-xs">{t("Open the local preview to see live computer data.")}</div>;
   const live = source === "live";
   return (
     <div role="status" className={`alert alert-soft alert-vertical items-start gap-0.5 p-3 text-xs ${live ? "alert-success" : "alert-warning"}`}>
-      <strong>{live ? "Live data from this computer" : "Mock data"}</strong>
-      <span>{live ? "Browser preview, read-only." : "Browser preview with fabricated data."}</span>
+      <strong>{t(live ? "Live data from this computer" : "Mock data")}</strong>
+      <span>{t(live ? "Browser preview, read-only." : "Browser preview with fabricated data.")}</span>
       <button className="link" onClick={() => setBrowserDataSource(live ? "mock" : "live")}>
-        {live ? "Use mock data" : "Use live data"}
+        {t(live ? "Use mock data" : "Use live data")}
       </button>
     </div>
   );

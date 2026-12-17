@@ -325,7 +325,7 @@ pub fn parse_journal(text: &str) -> Vec<AdminEvent> {
 /// Reads the Security log's admin-related events since a time and prints one JSON object per
 /// event with its named fields. Event ids: 4624 sign-in, 4625 failed sign-in, 4648 explicit
 /// credentials (`runas`), 4728/4732/4756 member added to a security group.
-const WINDOWS_SCRIPT: &str = r#"
+pub(crate) const WINDOWS_SCRIPT: &str = r#"
 $since = [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$env:DA_SINCE_MS).LocalDateTime
 try {
   $events = Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4624, 4625, 4648, 4728, 4732, 4756; StartTime = $since } -MaxEvents 5000 -ErrorAction Stop

@@ -1,5 +1,6 @@
+import { resolveLanguage, translate } from "./messages";
 import { useRef, useSyncExternalStore } from "react";
-import { getNetworkSnapshot, getSiteVisits, HistorySource, NetFlag, NetworkSnapshot, Severity } from "./tauri";
+import { electronDesktop, getNetworkSnapshot, getSiteVisits, HistorySource, NetFlag, NetworkSnapshot, Severity } from "./tauri";
 import { FlowEntry, mergeSnapshot } from "./network";
 import { errorMessage } from "./format";
 import { domainFindings, EMPTY_WATCHLIST, watchMatch, Watchlist } from "./domains";
@@ -211,38 +212,63 @@ function notify(alerts: NetAlert[]) {
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   for (const a of alerts.filter((x) => x.severity !== "info")) {
     try {
-      new Notification(`${a.app}: ${a.severity === "high" ? "high risk" : "worth a look"}`, { body: `${a.message}\n→ ${a.host}`, tag: a.id });
+      new Notification(translate(resolveLanguage([document.documentElement.lang]), "Network alert"), { body: a.app + " → " + a.host, tag: a.id });
     } catch {
       // Some webviews expose Notification but refuse to construct it.
     }
   }
 }
 
+function record(snapshot: NetworkSnapshot) {
+  if (!snapshot.supported) {
+    set({ latest: snapshot, error: snapshot.error });
+    return;
+  }
+  const flows = mergeSnapshot(state.flows, snapshot.connections, snapshot.capturedAtMs);
+  for (const [key, f] of flows) if (f.lastSeen === snapshot.capturedAtMs) flows.set(key, withDomainFlags(f, state.watchlist));
+  const fresh = detectAlerts(state.flows, flows, state.alerts, state.historyStart, snapshot.capturedAtMs);
+  const hits = connectionHits(state.flows, flows, snapshot.capturedAtMs);
+  set({
+    flows: flows.size > MAX_FLOWS ? new Map(prune(flows, snapshot.capturedAtMs).map(flow => [flow.key, flow])) : flows,
+    latest: snapshot,
+    error: snapshot.error,
+    alerts: fresh.length ? [...fresh, ...state.alerts].slice(0, MAX_ALERTS) : state.alerts,
+    siteHits: hits.length ? mergeHits(hits) : state.siteHits,
+  });
+  if (fresh.length) {
+    notify(fresh);
+    save(true);
+  } else save();
+}
+
+let polling = false;
+let pauseVersion = 0;
 async function poll() {
-  if (state.paused) return;
+  if (state.paused || polling) return;
+  const version = pauseVersion;
+  polling = true;
   try {
-    const snapshot = await getNetworkSnapshot();
-    if (!snapshot.supported) {
-      set({ latest: snapshot, error: snapshot.error });
-      return;
-    }
-    const flows = mergeSnapshot(state.flows, snapshot.connections, snapshot.capturedAtMs);
-    for (const [key, f] of flows) if (f.lastSeen === snapshot.capturedAtMs) flows.set(key, withDomainFlags(f, state.watchlist));
-    const fresh = detectAlerts(state.flows, flows, state.alerts, state.historyStart, snapshot.capturedAtMs);
-    const hits = connectionHits(state.flows, flows, snapshot.capturedAtMs);
-    set({
-      flows,
-      latest: snapshot,
-      error: snapshot.error,
-      alerts: fresh.length ? [...fresh, ...state.alerts].slice(0, MAX_ALERTS) : state.alerts,
-      siteHits: hits.length ? mergeHits(hits) : state.siteHits,
-    });
-    if (fresh.length) {
-      notify(fresh);
-      save(true);
-    } else save();
+    const batch = electronDesktop
+      ? await electronDesktop.invoke<{ paused: boolean; snapshots: NetworkSnapshot[] }>("read_network_samples")
+      : { paused: false, snapshots: [await getNetworkSnapshot()] };
+    if (version !== pauseVersion) return;
+    if (batch.paused) set({ paused: true });
+    for (const snapshot of batch.snapshots) record(snapshot);
   } catch (e) {
     set({ error: errorMessage(e) });
+  } finally {
+    polling = false;
+  }
+}
+
+async function setPaused(paused: boolean) {
+  const version = ++pauseVersion;
+  set({ paused });
+  try {
+    await electronDesktop?.invoke("set_network_paused", { paused });
+    if (version === pauseVersion && !paused) void poll();
+  } catch (e) {
+    if (version === pauseVersion) set({ paused: !paused, error: errorMessage(e) });
   }
 }
 
@@ -326,8 +352,7 @@ async function pollHistory(force = false) {
 export function startRecorder() {
   if (started) return;
   started = true;
-  poll();
-  pollHistory(true);
+  void poll().then(() => pollHistory(true));
   window.setInterval(() => {
     poll();
     pollHistory();
@@ -336,7 +361,7 @@ export function startRecorder() {
 }
 
 export const recorder = {
-  setPaused: (paused: boolean) => set({ paused }),
+  setPaused,
   clearHistory: () => {
     set({ flows: new Map(), historyStart: Date.now(), sessionStart: Date.now() });
     save(true);

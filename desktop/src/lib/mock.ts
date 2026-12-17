@@ -322,8 +322,6 @@ export async function mockInvoke<T>(command: string, args: Record<string, unknow
     case "defender_scan":
       await delay(2500);
       return { threatFound: String(args.path).toLowerCase().includes("downloads"), message: String(args.path).toLowerCase().includes("downloads") ? "Microsoft Defender found a threat and is removing it. Check Windows Security > Protection history for details." : "Microsoft Defender found no threats in this file." } as T;
-    case "block_program_network":
-      throw new Error("Windows denied the change. Restart EncShield with \"Run as administrator\" and try again.");
     case "disable_program_task":
       return undefined as T;
     case "quarantine_program": {
@@ -447,35 +445,6 @@ export async function mockInvoke<T>(command: string, args: Record<string, unknow
     }
     case "run_live_self_test":
       return 4242 as T;
-    case "get_firewall_report": {
-      const rule = (id: string, action: "allow" | "block", findings: { level: "info" | "warn" | "risk"; message: string }[] = [], origin = "user") => ({
-        id, name: id.split("/").pop()!.replace(/\.app$/, ""), direction: "in", action, enabled: true, program: id, protocol: null, ports: null, remote: null, profiles: null, origin, findings,
-      });
-      return {
-        os: "macos", backend: "macOS Application Firewall", available: true, enabled: true, rulesLoaded: true, readNeedsAdmin: false, canEdit: true,
-        capabilities: { byProgram: true, byPort: false, outbound: false, remote: false, programRequired: true },
-        note: "macOS rules are per program and decide whether it may accept incoming connections. Outgoing traffic isn't filtered by the built-in firewall.",
-        error: null,
-        settings: [
-          { id: "firewall", label: "Firewall", value: "On", level: null, hint: null, fixable: false },
-          { id: "stealth", label: "Stealth mode", value: "Off", level: "warn", hint: "Off: this Mac answers pings and port probes, so scanners on the network can find it.", fixable: true },
-          { id: "blockall", label: "Block all incoming", value: "Off", level: null, hint: null, fixable: false },
-          { id: "signed", label: "Allow downloaded signed apps", value: "Automatically", level: "info", hint: "Any signed app you download can accept incoming connections without asking.", fixable: false },
-        ],
-        rules: [
-          rule("/Users/me/Downloads/helper", "allow", [{ level: "risk", message: "Runs from a temporary, shared or downloads folder, yet may accept connections from other machines." }, { level: "warn", message: "Not code-signed: nobody vouches for this program, and it may accept incoming connections." }]),
-          rule("/Applications/OldTool.app", "allow", [{ level: "warn", message: "The program is no longer on disk; this rule is left over and can be removed." }]),
-          rule("/opt/homebrew/bin/node", "allow", [{ level: "info", message: "Signed without a developer identity (normal for local builds and Homebrew tools)." }]),
-          rule("/Applications/Docker.app", "allow"),
-          rule("/Applications/Torrent.app", "block"),
-          rule("/usr/libexec/sharingd", "allow", [], "system"),
-        ],
-      } as T;
-    }
-    case "add_firewall_rule":
-    case "remove_firewall_rule":
-    case "fix_firewall_setting":
-      return undefined as T;
     case "start_site_watch":
     case "stop_site_watch":
       return undefined as T;
@@ -534,6 +503,7 @@ function privacyReport(seconds: number): PrivacyReport {
 
 // FaceLock demo: one false lock to review, one stranger, a second model that isn't usable yet.
 const faceLockDemo = {
+  trained: false,
   paused: false,
   people: [{ name: "Owner", samples: { sface: 75, adaface: 0 } as Record<string, number>, crops: 0 }],
   events: [
@@ -545,6 +515,8 @@ const faceLockDemo = {
   detectionRules: {
     threshold: 0.3, min_face_width: 90, check_interval_sec: 0.3, strikes_to_lock: 2, unclear_strikes_to_lock: 10,
     lock_on_clear_face: true, lock_on_unverified_face: true,
+    lock_on_unverified_input: false, lock_on_camera_loss: false, camera_loss_sec: 5,
+    trust_enabled: true, trust_after_signins: 2, trust_window_min: 10, trust_minutes: 10,
   },
 };
 
@@ -554,7 +526,11 @@ function faceLockMock([command, target, value, extra]: string[]) {
   switch (command) {
     case "status":
       return {
-        ok: true, version: 4, home: "C:\\Users\\demo\\FaceLock", running: true, state: d.paused ? "paused" : "watching", paused: d.paused,
+        ok: true, version: 9, monitor_version: 9, keyboard_supported: true,
+        training: { active: d.trained, saved: d.trained, min_person: 10, min_strangers: 3, strangers: 6,
+          smallest_group: Math.min(...d.people.map(p => p.samples.sface)) },
+        keyboard_active: !d.paused && d.detectionRules.lock_on_unverified_input,
+        home: "C:\\Users\\demo\\FaceLock", running: true, state: d.paused ? "paused" : "watching", paused: d.paused,
         model: "sface", threshold: d.settings.threshold, camera: d.settings.camera, keep_lock_photos: d.settings.keep_lock_photos, photo_days: d.settings.photo_days,
         strikes_to_lock: d.detectionRules.strikes_to_lock, detection_rules: { ...d.detectionRules, threshold: d.settings.threshold },
         people: d.people,
@@ -566,10 +542,17 @@ function faceLockMock([command, target, value, extra]: string[]) {
         score: { checks: 5210, typical: 0.612, lowest: 0.24 },
         hours: Array.from({ length: 30 }, (_, i) => ({ hour: String(i), checks: 200, average: 0.55 + 0.1 * Math.sin(i / 3), lowest: 0.3 })),
       };
+    case "train":
+      return { ok: true, token: "demo", eligible: true, cutoff: d.settings.threshold, allowed: 75, strangers: 6,
+        before: { rejected: 4, accepted: 0, gap: 0.06 }, after: { rejected: 2, accepted: 0, gap: 0.10 } };
+    case "apply-training":
+    case "reset-training":
+      d.trained = command === "apply-training";
+      return { ok: true };
     case "events":
       return { ok: true, events: d.events };
     case "evaluate":
-      return { ok: true, models: [{ id: "sface", threshold: d.settings.threshold, samples: 75, strangers: 1, suggested: null, you: { median: 0.914, worst5: 0.658, rejected: 0 }, others: { median: 0.08, highest5: 0.08, accepted: 0 } }] };
+      return { ok: true, models: [{ id: "sface", threshold: d.settings.threshold, samples: 75, strangers: 6, suggested: null, you: { median: 0.914, worst5: 0.658, rejected: 0 }, others: { median: 0.08, highest5: 0.08, accepted: 0 } }] };
     case "label":
       if (event) event.label = value === "--stranger" ? "stranger" : extra;
       return { ok: true };

@@ -293,11 +293,12 @@ sub run {
     }
     $result{registered} = JSON::PP::true;
     $result{alloy} = 'failed';
-    ensure_relay("curl -fsS --max-time 3 http://127.0.0.1:$metrics_port/-/ready >/dev/null && "
-        . "curl -fsS --max-time 3 http://127.0.0.1:$logs_port/ready >/dev/null");
     my $installation_time = time;
     install_agent('install-alloy-agent.sh', "$id $metrics_port $logs_port");
+    install_agent('install-alloy-agent.sh', "$id $metrics_port $logs_port verify");
     $result{alloy} = 'active';
+    ensure_relay("curl -fsS --max-time 3 http://127.0.0.1:$metrics_port/-/ready >/dev/null && "
+        . "curl -fsS --max-time 3 http://127.0.0.1:$logs_port/ready >/dev/null");
     if ($install_wazuh) {
         $result{wazuh} = 'failed';
         ensure_relay('ss -H -ltn | grep -q 127.0.0.1:1514 && ss -H -ltn | grep -q 127.0.0.1:1515', 1);

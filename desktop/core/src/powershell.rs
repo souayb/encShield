@@ -19,11 +19,15 @@ const PRELUDE: &str = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\
 $ErrorActionPreference = 'SilentlyContinue'\n\
 $ProgressPreference = 'SilentlyContinue'\n";
 
+pub(crate) fn probe_argument(script: &str) -> String {
+    encode_command(&format!("{PRELUDE}{script}"))
+}
+
 pub fn run_script(script: &str, env: &[(&str, &str)], timeout: Duration) -> Result<String, String> {
     if std::env::consts::OS != "windows" {
         return Err("PowerShell probes are only available on Windows".into());
     }
-    let encoded = encode_command(&format!("{PRELUDE}{script}"));
+    let encoded = probe_argument(script);
     run_hidden(
         "powershell.exe",
         &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encoded],

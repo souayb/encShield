@@ -1,3 +1,4 @@
+import { useLanguage, Text } from "../lib/i18n";
 import { hostOs } from "../lib/format";
 import { useMemo, useState } from "react";
 import { useRecorder } from "../lib/recorder";
@@ -108,6 +109,7 @@ function download(name: string, text: string) {
 
 /** A running log, built from recorded connections, of what an internet provider could log about this PC. */
 export default function IspHistory({ active }: { active: boolean }) {
+  const { language, t: ui } = useLanguage();
   const { flows, historyStart, latest } = useRecorder(undefined, active);
   const [rangeIndex, setRangeIndex] = useState(0);
   const [search, setSearch] = useState("");
@@ -123,75 +125,68 @@ export default function IspHistory({ active }: { active: boolean }) {
   return (
     <section className="card card-border bg-base-100 p-4 gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2>Your ISP's log of you, from recorded history</h2>
+        <h2><Text message="Your ISP's log of you, from recorded history" /></h2>
         <div className="flex flex-wrap items-center gap-3">
-          <select className="select select-sm w-auto" value={rangeIndex} onChange={(e) => setRangeIndex(Number(e.target.value))} aria-label="Time range">
+          <select className="select select-sm w-auto" value={rangeIndex} onChange={(e) => setRangeIndex(Number(e.target.value))} aria-label={ui("Time range")}>
             {RANGES.map((r, i) => (
               <option key={r.label} value={i}>
                 {r.label}
               </option>
             ))}
           </select>
-          <SearchField placeholder="Filter site, IP, or app" value={search} onChange={setSearch} />
+          <SearchField placeholder={ui("Filter site, IP, or app")} value={search} onChange={setSearch} />
           <button className="btn btn-sm" onClick={() => download(`isp-view-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(rows))} disabled={rows.length === 0}>
-            Export CSV
+            <Text message="Export CSV" />
           </button>
         </div>
       </div>
       <p className="text-base-content/60">
-        Even with HTTPS, your provider sees <strong>every server address you connect to, when, and how much data flows</strong>. Unless your DNS is
-        encrypted, it also sees <strong>each site name you look up</strong>, and the name usually travels in the clear in the HTTPS handshake (SNI). This
-        list comes from the connections EncShield has recorded since {new Date(historyStart).toLocaleString()}, so it needs no admin rights.
-        For proof of what actually crossed the wire, use the recording above. A VPN hides all of this from your ISP and shows it to the VPN provider
-        instead.
+        {ui("Even with HTTPS, your ISP can see server addresses, connection times and data volumes. Site names may be visible through unencrypted DNS or the HTTPS handshake (SNI). This list uses the connections EncShield has recorded since {time}. Use the recording above to see what actually crossed the network. A VPN shifts this visibility from your ISP to the VPN provider.", { time: new Date(historyStart).toLocaleString(language) })}
       </p>
       {tunnels.length > 0 && (
         <div className="alert alert-info alert-soft">
-          <strong>{tunnels.join(" and ")} is routing this PC's traffic.</strong> While it's connected, your ISP mostly sees encrypted
-          connections to {tunnels.length > 1 ? "those services" : tunnels[0]}, not the sites below. {tunnels.length > 1 ? "They see" : `${tunnels[0]} sees`} the
-          destinations instead; on a work PC that's your employer's security provider.
+          {ui("{services} is handling this computer’s network traffic. Your ISP mostly sees encrypted connections to the service. The service can see the destinations, and may be operated by your employer on a work computer.", { services: new Intl.ListFormat(language).format(tunnels) })}
         </div>
       )}
       {latest && latest.dnsNamesKnown === 0 && all.length > 0 && (
         <div className="alert alert-info alert-soft">
-          {hostOs === "macos"
-            ? "macOS doesn't expose its DNS cache, so every server is listed by address. Site names may still be visible on the wire;"
-            : "No site names could be read from this PC's DNS cache, so every server is listed by address. Site names may still be visible on the wire;"}{" "}
-          use the recording above to check.
+          {ui(hostOs === "macos"
+            ? "macOS does not expose its DNS cache. The list shows addresses. Use the recording above to check whether site names are visible on the network."
+            : "No site names were available in the DNS cache. The list shows addresses. Use the recording above to check whether site names are visible on the network.")}
         </div>
       )}
       <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
         <div className="stat">
-          <span className="stat-title">Servers contacted</span>
+          <span className="stat-title"><Text message="Servers contacted" /></span>
           <span className="stat-value text-2xl">{all.length}</span>
         </div>
         <div className="stat">
-          <span className="stat-title">Site name likely visible</span>
+          <span className="stat-title"><Text message="Site name likely visible" /></span>
           <span className="stat-value text-2xl">{named}</span>
-          <span className="stat-desc">looked up by name: plaintext DNS or SNI</span>
+          <span className="stat-desc"><Text message="looked up by name: plaintext DNS or SNI" /></span>
         </div>
         <div className="stat">
-          <span className="stat-title">Address only</span>
+          <span className="stat-title"><Text message="Address only" /></span>
           <span className="stat-value text-2xl">{all.length - named}</span>
-          <span className="stat-desc">the ISP sees the IP, and can usually resolve whose it is</span>
+          <span className="stat-desc"><Text message="the ISP sees the IP, and can usually resolve whose it is" /></span>
         </div>
       </div>
       {searchExcludesEveryEntry(search, all.length, rows.length) ? (
         <SearchEmptyNotice onClear={() => setSearch("")} />
       ) : rows.length === 0 ? (
-        <p className="text-base-content/60">Nothing recorded in this period yet. Recording runs in the background while EncShield is open.</p>
+        <p className="text-base-content/60"><Text message="Nothing recorded in this period yet. Recording runs in the background while EncShield is open." /></p>
       ) : (
         <div className="overflow-x-auto">
           <table className="table table-sm">
             <thead>
               <tr>
-                <th>Destination</th>
-                <th>What it can read</th>
-                <th>Addresses</th>
-                <th>Ports</th>
-                <th>Your apps</th>
-                <th>First seen</th>
-                <th>Last seen</th>
+                <th><Text message="Destination" /></th>
+                <th><Text message="What it can read" /></th>
+                <th><Text message="Addresses" /></th>
+                <th><Text message="Ports" /></th>
+                <th><Text message="Your apps" /></th>
+                <th><Text message="First seen" /></th>
+                <th><Text message="Last seen" /></th>
               </tr>
             </thead>
             <tbody>
@@ -201,7 +196,7 @@ export default function IspHistory({ active }: { active: boolean }) {
                     {r.destination}
                   </td>
                   <td className="whitespace-nowrap">
-                    {r.named ? <span className="badge badge-sm badge-soft badge-warning">Name + address</span> : <span className="badge badge-sm badge-soft badge-info">Address</span>}
+                    {r.named ? <span className="badge badge-sm badge-soft badge-warning"><Text message="Name + address" /></span> : <span className="badge badge-sm badge-soft badge-info"><Text message="Address" /></span>}
                   </td>
                   <td className="text-base-content/60 text-xs truncate" title={r.addresses.join("\n")}>
                     {r.addresses[0]}
@@ -211,15 +206,15 @@ export default function IspHistory({ active }: { active: boolean }) {
                   <td className="text-xs truncate" title={r.apps.join("\n")}>
                     {r.apps.join(", ")}
                   </td>
-                  <td className="text-base-content/60 text-xs whitespace-nowrap">{new Date(r.firstSeen).toLocaleString()}</td>
-                  <td className="text-base-content/60 text-xs whitespace-nowrap">{new Date(r.lastSeen).toLocaleString()}</td>
+                  <td className="text-base-content/60 text-xs whitespace-nowrap">{new Date(r.firstSeen).toLocaleString(language)}</td>
+                  <td className="text-base-content/60 text-xs whitespace-nowrap">{new Date(r.lastSeen).toLocaleString(language)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-      {rows.length > 500 && <p className="text-base-content/60 text-xs">Showing the 500 most recent of {rows.length}; Export CSV includes all of them.</p>}
+      {rows.length > 500 && <p className="text-base-content/60 text-xs"><Text message="Showing the most recent 500 of {count}. Export CSV to include all entries." values={{ count: rows.length }} /></p>}
     </section>
   );
 }

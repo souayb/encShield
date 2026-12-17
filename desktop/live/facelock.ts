@@ -12,10 +12,12 @@ import { fileURLToPath } from "node:url";
 export const FACELOCK_COMMANDS = new Set([
   "status", "events", "evaluate", "photo", "label", "enroll", "cameras", "person-remove", "person-rename",
   "model-add", "model-use", "model-remove", "set", "save-rules", "pause", "resume", "restart",
+  "train", "apply-training", "reset-training",
 ]);
 
 /** The files "Update FaceLock" installs; the same list as core/src/facelock.rs. */
 export const FACELOCK_FILES = [
+  "metric_training.py",
   "facelock.py", "install.ps1", "uninstall.ps1", "emergency-stop.cmd", "requirements.txt",
   // macOS: a LaunchAgent instead of a scheduled task, and a private Python environment.
   "install.sh", "uninstall.sh", "emergency-stop.command",

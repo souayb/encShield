@@ -1,3 +1,6 @@
+import { translateKnown, type Message } from "../lib/messages";
+import ErrorDetails, { TechnicalDetails } from "./ErrorDetails";
+import { Text, useLanguage } from "../lib/i18n";
 import { sevBadge } from "../lib/ui";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { confirmAction, HistorySource, ListenerView, openPrivacyPane, Severity, SiteNames, startSiteWatch, stopSiteWatch, VmTraffic } from "../lib/tauri";
@@ -24,6 +27,7 @@ const RANGES = [
 type Range = (typeof RANGES)[number]["id"];
 
 export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; onOpenAi: () => void }) {
+  const { language, t: ui } = useLanguage();
   // Hidden: keep the last picture instead of re-rendering the map on every poll.
   const { flows, latest, error, paused, alerts, sessionStart, historyStart, watchlist, siteHits, historySources } = useRecorder(undefined, active);
   const [aiRequest, setAiRequest] = useState<AiRequest | null>(null);
@@ -92,7 +96,7 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
   }
 
   async function clearHistory() {
-    if (!(await confirmAction("Delete all recorded network history on this PC? Alerts are kept.", "Clear history"))) return;
+    if (!(await confirmAction(ui("Delete all recorded network history on this PC? Alerts are kept."), ui("Clear history")))) return;
     recorder.clearHistory();
     setSelection(null);
   }
@@ -108,7 +112,7 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
   if (latest && !latest.supported) {
     return (
       <div className="flex flex-col gap-4">
-        <h1>Network</h1>
+        <h1><Text message="Network" /></h1>
         <div className="card card-border bg-base-100 p-4 gap-3">{latest.error ?? "Network monitoring is not available on this platform."}</div>
       </div>
     );
@@ -118,14 +122,14 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
     <div className="flex flex-col gap-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1>Network</h1>
+          <h1><Text message="Network" /></h1>
           <p className="text-base-content/60">
-            Which app is talking to which server. Recording in the background on every tab, sampled every 3s; history kept 30 days
-            (since {new Date(historyStart).toLocaleString()}){latest && hostOs === "windows" ? ` · ${latest.dnsNamesKnown} DNS names learned` : ""}.
+            {ui("See which apps contact which servers. Connections are sampled every 3 s across all tabs and retained for 30 days. History starts at {time}.", { time: new Date(historyStart).toLocaleString(language) })}
+            {latest && hostOs === "windows" && " · " + ui("DNS names learned: {count}", { count: latest.dnsNamesKnown })}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <select className="select select-sm w-auto" value={range} onChange={(e) => setRange(e.target.value as Range)} aria-label="Time range">
+          <select className="select select-sm w-auto" value={range} onChange={(e) => setRange(e.target.value as Range)} aria-label={ui("Time range")}>
             {RANGES.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.label}
@@ -133,7 +137,7 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
             ))}
           </select>
           <button className="btn btn-sm" onClick={() => recorder.setPaused(!paused)}>{paused ? "Resume" : "Pause"}</button>
-          <button className="btn btn-sm" onClick={clearHistory}>Clear history</button>
+          <button className="btn btn-sm" onClick={clearHistory}><Text message="Clear history" /></button>
         </div>
       </header>
 
@@ -159,79 +163,79 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
       </Suspense>
       <WatchlistCard watchlist={watchlist} dnsNamesKnown={latest?.dnsNamesKnown ?? null} siteNames={latest?.siteNames ?? null} siteHits={siteHits} historySources={historySources} />
 
-      {error && <div className="alert alert-error alert-soft">{error}</div>}
+      {error && <div className="alert alert-error alert-soft"><ErrorDetails error={error} /></div>}
 
       {latest?.virtualMachines && latest.virtualMachines.length > 0 && <VirtualMachines vms={latest.virtualMachines} />}
 
       <div className="stats stats-vertical lg:stats-horizontal w-full border border-base-300 bg-base-100">
         <div className="stat">
-          <span className="stat-title">Apps online</span>
+          <span className="stat-title"><Text message="Apps online" /></span>
           <span className="stat-value text-2xl">{stats.apps}</span>
         </div>
         <div className="stat">
-          <span className="stat-title">Remote hosts</span>
+          <span className="stat-title"><Text message="Remote hosts" /></span>
           <span className="stat-value text-2xl">{stats.hosts}</span>
         </div>
         <div className={`stat ${stats.flagged ? "bg-error/10" : ""}`}>
-          <span className="stat-title">Flagged connections</span>
+          <span className="stat-title"><Text message="Flagged connections" /></span>
           <span className="stat-value text-2xl">{stats.flagged}</span>
           <span className="stat-desc">{stats.flagged ? `from ${stats.flaggedApps} app(s)` : "nothing suspicious so far"}</span>
         </div>
         <div className="stat">
-          <span className="stat-title">Open ports</span>
+          <span className="stat-title"><Text message="Open ports" /></span>
           <span className="stat-value text-2xl">{latest?.listeners.filter((l) => l.allInterfaces).length ?? "–"}</span>
-          <span className="stat-desc">bound to all interfaces</span>
+          <span className="stat-desc"><Text message="bound to all interfaces" /></span>
         </div>
       </div>
 
       <section className="card card-border bg-base-100 p-4 gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2>App → server map</h2>
+          <h2><Text message="App → server map" /></h2>
           <div className="flex flex-wrap items-center gap-3">
-            <SearchField placeholder="Filter app, host, IP, port, protocol or state" value={search} onChange={setSearch} />
+            <SearchField placeholder={ui("Filter app, host, IP, port, protocol or state")} value={search} onChange={setSearch} />
             <label className="label cursor-pointer gap-2 text-sm text-base-content">
-              <input className="checkbox checkbox-sm" type="checkbox" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} /> Flagged only
+              <input className="checkbox checkbox-sm" type="checkbox" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} /> <Text message="Flagged only" />
             </label>
             <label className="label cursor-pointer gap-2 text-sm text-base-content">
-              <input className="checkbox checkbox-sm" type="checkbox" checked={liveOnly} onChange={(e) => setLiveOnly(e.target.checked)} /> Open now
+              <input className="checkbox checkbox-sm" type="checkbox" checked={liveOnly} onChange={(e) => setLiveOnly(e.target.checked)} /> <Text message="Open now" />
             </label>
             <label className="label cursor-pointer gap-2 text-sm text-base-content">
-              <input className="checkbox checkbox-sm" type="checkbox" checked={includeLocal} onChange={(e) => setIncludeLocal(e.target.checked)} /> Include local network
+              <input className="checkbox checkbox-sm" type="checkbox" checked={includeLocal} onChange={(e) => setIncludeLocal(e.target.checked)} /> <Text message="Include local network" />
             </label>
           </div>
         </div>
         {searchExcludesEveryEntry(search, scoped.length, visible.length) ? (
           <SearchEmptyNotice onClear={() => setSearch("")} />
         ) : graph.edges.length === 0 ? (
-          <p className="text-base-content/60">{latest ? "No connections match these filters yet." : "Collecting connections…"}</p>
+          <p className="text-base-content/60">{latest ? ui("No connections match these filters yet.") : ui("Collecting connections…")}</p>
         ) : (
           <FlowGraphView graph={graph} selection={selection} onSelect={toggleSelection} />
         )}
         <div className="flex flex-wrap items-center gap-4 text-xs text-base-content/60">
           <span className="flex items-center gap-1.5">
-            <i className="inline-block h-0.5 w-5 rounded bg-error" /> high risk
+            <i className="inline-block h-0.5 w-5 rounded bg-error" /> <Text message="high risk" />
           </span>
           <span className="flex items-center gap-1.5">
-            <i className="inline-block h-0.5 w-5 rounded bg-warning" /> worth a look
+            <i className="inline-block h-0.5 w-5 rounded bg-warning" /> <Text message="worth a look" />
           </span>
           <span className="flex items-center gap-1.5">
-            <i className="inline-block h-0.5 w-5 rounded bg-primary" /> normal
+            <i className="inline-block h-0.5 w-5 rounded bg-primary" /> <Text message="normal" />
           </span>
-          <span>solid = open now, dashed = seen earlier</span>
-          <span>Click an app or server to filter the list.</span>
+          <span><Text message="solid = open now, dashed = seen earlier" /></span>
+          <span><Text message="Click an app or server to filter the list." /></span>
         </div>
       </section>
 
       <section className="card card-border bg-base-100 p-4 gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2>
-            Connections{selection ? ` — ${selection.kind === "app" ? selection.id : graph.hosts.find((h) => h.id === selection.id)?.label ?? ""}` : ""}
+            <Text message="Connections" />{selection ? ` — ${selection.kind === "app" ? selection.id : graph.hosts.find((h) => h.id === selection.id)?.label ?? ""}` : ""}
           </h2>
           {selection && (
             <div className="flex flex-wrap items-center gap-2">
-              {selectedExe && <button className="btn btn-sm" onClick={() => setInvestigating(selectedExe)}>Investigate {selection.id}…</button>}
+              {selectedExe && <button className="btn btn-sm" onClick={() => setInvestigating(selectedExe)}><Text message="Investigate" /> {selection.id}…</button>}
               <button className="link link-primary" onClick={() => setSelection(null)}>
-                Show all
+                <Text message="Show all" />
               </button>
             </div>
           )}
@@ -240,14 +244,14 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
         <table className="table table-sm">
           <thead>
             <tr>
-              <th>App</th>
-              <th>Server</th>
-              <th>Port</th>
-              <th>Protocol</th>
-              <th>State</th>
-              <th>Publisher</th>
-              <th>Seen</th>
-              <th>Findings</th>
+              <th><Text message="App" /></th>
+              <th><Text message="Server" /></th>
+              <th><Text message="Port" /></th>
+              <th><Text message="Protocol" /></th>
+              <th><Text message="State" /></th>
+              <th><Text message="Publisher" /></th>
+              <th><Text message="Seen" /></th>
+              <th><Text message="Findings" /></th>
               <th></th>
             </tr>
           </thead>
@@ -255,7 +259,7 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
             {tableRows.slice(0, 300).map((f) => (
               <tr key={f.key}>
                 <td className="whitespace-nowrap" title={f.exePath ?? undefined}>
-                  <span className={`status mr-2 ${f.liveCount > 0 ? "status-success" : "status-neutral"}`} title={f.liveCount > 0 ? `${f.liveCount} open now` : "Not in the latest sample"} />
+                  <span className={`status mr-2 ${f.liveCount > 0 ? "status-success" : "status-neutral"}`} title={f.liveCount > 0 ? `${f.liveCount} open now` : ui("Not in the latest sample")} />
                   {f.app}
                 </td>
                 <td className="truncate max-w-xs" title={[...f.hostNames, ...f.addresses].join("\n")}>
@@ -272,24 +276,24 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
                     f.signature.status === "Valid" ? (
                       f.signature.signer ?? "Signed"
                     ) : (
-                      <span className="text-error">{f.signature.status === "NotSigned" ? "Unsigned" : f.signature.status}</span>
+                      <span className="text-error">{f.signature.status === "NotSigned" ? ui("Unsigned") : f.signature.status}</span>
                     )
                   ) : (
                     <span className="text-base-content/60">—</span>
                   )}
                 </td>
-                <td className="text-base-content/60 text-xs whitespace-nowrap">{formatSeen(f)}</td>
+                <td className="text-base-content/60 text-xs whitespace-nowrap">{translateKnown(language, formatSeen(f))}</td>
                 <td className="space-x-1">
                   {[...f.flags.values()].map((flag) => (
-                    <span key={flag.code} className={sevBadge(flag.severity)} title={flag.message}>
-                      {flagLabel(flag.code)}
+                    <span key={flag.code} className={sevBadge(flag.severity)}>
+                      {translateKnown(language, flagLabel(flag.code))}
                     </span>
                   ))}
                 </td>
                 <td className="flex flex-wrap items-center justify-end gap-1">
                   {f.exePath && (
                     <button className="link link-primary" onClick={() => setInvestigating(f.exePath)}>
-                      Investigate
+                      <Text message="Investigate" />
                     </button>
                   )}
                 </td>
@@ -298,12 +302,12 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
           </tbody>
         </table>
         </div>
-        {tableRows.length === 0 && <p className="text-base-content/60">Nothing to show.</p>}
+        {tableRows.length === 0 && <p className="text-base-content/60"><Text message="Nothing to show." /></p>}
         <p className="text-base-content/60 text-xs">
-          Connections are sampled, so calls shorter than a few seconds may be missed.{" "}
+          <Text message="Connections are sampled, so calls shorter than a few seconds may be missed." />{" "}
           {hostOs === "windows"
-            ? "Host names come from the Windows DNS cache: an IP with no name means the app connected without a normal DNS lookup."
-            : "macOS doesn't expose its DNS cache, so servers are shown by IP address. Use the Privacy tab to see the names your traffic reveals."}
+            ? ui("Host names come from the Windows DNS cache: an IP with no name means the app connected without a normal DNS lookup.")
+            : ui("macOS doesn't expose its DNS cache, so servers are shown by IP address. Use the Privacy tab to see the names your traffic reveals.")}
         </p>
       </section>
 
@@ -314,6 +318,7 @@ export default function NetworkMonitor({ active, onOpenAi }: { active: boolean; 
 }
 
 function ConnectionSocketCells({ flow }: { flow: FlowEntry }) {
+  const { language } = useLanguage();
   const statuses = flow.socketStatuses ?? [];
   const protocols = [...new Set(statuses.map(({ protocol }) => protocol))];
   const states = [...new Set(statuses.flatMap(({ state }) => state ? [state] : []))];
@@ -322,8 +327,8 @@ function ConnectionSocketCells({ flow }: { flow: FlowEntry }) {
     <>
       <td className="whitespace-nowrap">{protocols.join(", ") || "—"}</td>
       <td className="whitespace-nowrap" title={detail || "No socket state recorded"}>
-        {states.join(", ") || "—"}
-        {flow.liveCount === 0 && states.length > 0 && <span className="ml-1 text-xs text-base-content/60">last observed</span>}
+        {states.map(state => translateKnown(language, state)).join(", ") || "—"}
+        {flow.liveCount === 0 && states.length > 0 && <span className="ml-1 text-xs text-base-content/60"><Text message="last observed" /></span>}
       </td>
     </>
   );
@@ -360,6 +365,7 @@ function SuspiciousApps({
   onInvestigate: (path: string) => void;
   onAskAi: (app: string) => void;
 }) {
+  const { language, t: ui } = useLanguage();
   const apps = useMemo(() => {
     const byApp = new Map<string, { app: string; exePath: string | null; worst: Severity; findings: Map<string, string>; hosts: Set<string>; lastSeen: number }>();
     for (const f of flows.values()) {
@@ -383,19 +389,19 @@ function SuspiciousApps({
   return (
     <section className="card card-border bg-base-100 p-4 gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2>Suspicious apps</h2>
+        <h2><Text message="Suspicious apps" /></h2>
         <span className="text-base-content/60 text-xs">
-          {apps.length} app{apps.length > 1 ? "s" : ""} with risky findings in this period
+          {ui("Apps with risky findings: {count}", { count: apps.length })}
         </span>
       </div>
       <table className="table table-sm">
         <thead>
           <tr>
-            <th>App</th>
-            <th>Risk</th>
-            <th>Why</th>
-            <th>Servers</th>
-            <th>Last seen</th>
+            <th><Text message="App" /></th>
+            <th><Text message="Risk" /></th>
+            <th><Text message="Why" /></th>
+            <th><Text message="Servers" /></th>
+            <th><Text message="Last seen" /></th>
             <th></th>
           </tr>
         </thead>
@@ -406,12 +412,12 @@ function SuspiciousApps({
                 {a.app}
               </td>
               <td>
-                <span className={sevBadge(a.worst)}>{a.worst === "high" ? "High risk" : "Worth a look"}</span>
+                <span className={sevBadge(a.worst)}>{a.worst === "high" ? ui("High risk") : ui("Worth a look")}</span>
               </td>
               <td className="space-x-1">
                 {[...a.findings].map(([code, message]) => (
                   <span key={code} className="badge badge-sm badge-soft badge-info" title={message}>
-                    {flagLabel(code)}
+                    {translateKnown(language, flagLabel(code))}
                   </span>
                 ))}
               </td>
@@ -419,17 +425,17 @@ function SuspiciousApps({
                 {[...a.hosts].slice(0, 2).join(", ")}
                 {a.hosts.size > 2 && ` +${a.hosts.size - 2}`}
               </td>
-              <td className="text-base-content/60 text-xs whitespace-nowrap">{new Date(a.lastSeen).toLocaleString()}</td>
+              <td className="text-base-content/60 text-xs whitespace-nowrap">{new Date(a.lastSeen).toLocaleString(language)}</td>
               <td className="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
                 <button className="link link-primary" onClick={() => onShow(a.app)}>
-                  Show
+                  <Text message="Show" />
                 </button>
-                <button className="link link-primary" onClick={() => onAskAi(a.app)} title="Ask the AI whether this app's flags are a real threat">
-                  Ask AI
+                <button className="link link-primary" onClick={() => onAskAi(a.app)} title={ui("Ask the AI whether this app's flags are a real threat")}>
+                  <Text message="Ask AI" />
                 </button>
                 {a.exePath && (
                   <button className="link link-primary" onClick={() => onInvestigate(a.exePath!)}>
-                    Investigate
+                    <Text message="Investigate" />
                   </button>
                 )}
               </td>
@@ -455,6 +461,7 @@ function WatchlistCard({
   siteHits: SiteHit[];
   historySources: HistorySource[];
 }) {
+  const { t: ui } = useLanguage();
   const [word, setWord] = useState("");
   const categories = Object.keys(WATCH_CATEGORIES) as WatchCategory[];
   const rules = categories.filter((c) => watchlist.categories[c]).length + watchlist.words.length;
@@ -469,12 +476,11 @@ function WatchlistCard({
   return (
     <section className="card card-border bg-base-100 p-4 gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2>Watchlist</h2>
+        <h2><Text message="Watchlist" /></h2>
         <span className="text-base-content/60 text-xs">{rules ? `${rules} rule${rules > 1 ? "s" : ""} on` : "off"}</span>
       </div>
       <p className="text-base-content/60 text-xs">
-        Raises an alert when any app on this computer, browsers included, reaches a site in a category below or whose name contains one of your
-        words. Adult sites are matched against a list of about 54,000 domains. Matching happens on this computer; nothing is sent anywhere.
+        <Text message="The watchlist raises an alert when an app reaches a site in a selected category or whose name contains a watched word. Adult sites are matched against about 54,000 domains. Matching runs on this computer." />
       </p>
       <div className="flex flex-wrap items-center gap-3">
         {categories.map((c) => (
@@ -484,7 +490,7 @@ function WatchlistCard({
               checked={watchlist.categories[c]}
               onChange={(e) => recorder.setWatchlist({ ...watchlist, categories: { ...watchlist.categories, [c]: e.target.checked } })}
             />{" "}
-            {WATCH_CATEGORIES[c].label}
+            <Text message={c === "adult" ? "Adult sites" : "Gambling"} />
           </label>
         ))}
         <form
@@ -494,9 +500,9 @@ function WatchlistCard({
             addWord();
           }}
         >
-          <input className="input input-sm join-item grow" type="text" placeholder="Add a word or domain, e.g. tiktok" value={word} onChange={(e) => setWord(e.target.value)} aria-label="Word or domain to watch" />
+          <input className="input input-sm join-item grow" type="text" placeholder={ui("Add a word or domain, e.g. tiktok")} value={word} onChange={(e) => setWord(e.target.value)} aria-label={ui("Word or domain to watch")} />
           <button className="btn btn-sm join-item" type="submit" disabled={word.trim().length < 3}>
-            Add
+            <Text message="Add" />
           </button>
         </form>
       </div>
@@ -520,6 +526,7 @@ function WatchlistCard({
 
 /** Where the watchlist's site names come from, and how to get more of them. */
 function SiteSources({ siteNames, dnsNamesKnown, historySources }: { siteNames: SiteNames | null; dnsNamesKnown: number | null; historySources: HistorySource[] }) {
+  const { t: ui } = useLanguage();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const watcher = siteNames?.watcher ?? null;
@@ -540,10 +547,10 @@ function SiteSources({ siteNames, dnsNamesKnown, historySources }: { siteNames: 
   return (
     <div className="grid gap-3 md:grid-cols-2">
       <div className="rounded-box border border-base-300 p-3 flex flex-col gap-2">
-        <div className="text-sm font-medium">Connections</div>
+        <div className="text-sm font-medium"><Text message="Connections" /></div>
         {siteNames?.source === "dnsCache" && (
           <p className="text-base-content/60 text-xs">
-            {dnsNamesKnown ? `${dnsNamesKnown} site names learned from Windows' DNS cache.` : "Windows' DNS cache is empty right now (a security client like Netskope may resolve names itself), so connections can't be matched."}
+            {dnsNamesKnown ? `${dnsNamesKnown} site names learned from Windows' DNS cache.` : ui("Windows' DNS cache is empty right now (a security client like Netskope may resolve names itself), so connections can't be matched.")}
           </p>
         )}
         {siteNames?.watcherAvailable && (
@@ -551,27 +558,27 @@ function SiteSources({ siteNames, dnsNamesKnown, historySources }: { siteNames: 
             <p className="text-base-content/60 text-xs">
               {running
                 ? `Learning site names on ${watcher?.interface ?? "the network"}: ${watcher?.namesLearned ?? 0} so far. Covers every app, private windows included, except lookups made over encrypted DNS (iCloud Private Relay, secure DNS in browsers).`
-                : "macOS doesn't let apps read which sites others look up. Turn this on to learn site names from DNS answers and connection handshakes (never page content). It asks for your password and stops when you quit."}
+                : ui("macOS doesn't let apps read which sites others look up. Turn this on to learn site names from DNS answers and connection handshakes (never page content). It asks for your password and stops when you quit.")}
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <button className={`btn btn-sm ${running ? "" : "btn-primary"}`} onClick={toggle} disabled={busy}>
                 {busy && <span className="loading loading-spinner loading-xs" />}
-                {running ? "Stop" : "Learn site names"}
+                {running ? ui("Stop") : ui("Learn site names")}
               </button>
-              {running && <span className="badge badge-sm badge-soft badge-success">On</span>}
+              {running && <span className="badge badge-sm badge-soft badge-success"><Text message="On" /></span>}
             </div>
-            {(error || (!running && watcher?.error)) && <div className="text-error text-xs">{error ?? watcher?.error}</div>}
+            {(error || (!running && watcher?.error)) && <div className="text-error text-xs"><ErrorDetails error={error ?? watcher?.error} /></div>}
           </>
         )}
         {siteNames && siteNames.source === "none" && !siteNames.watcherAvailable && (
-          <p className="text-base-content/60 text-xs">Site names for connections aren't available on this system.</p>
+          <p className="text-base-content/60 text-xs"><Text message="Site names for connections aren't available on this system." /></p>
         )}
       </div>
       <div className="rounded-box border border-base-300 p-3 flex flex-col gap-2">
-        <div className="text-sm font-medium">Browser history</div>
-        <p className="text-base-content/60 text-xs">Checked every minute for sites matching the watchlist (site name and time only). Private and incognito windows aren't recorded by browsers.</p>
+        <div className="text-sm font-medium"><Text message="Browser history" /></div>
+        <p className="text-base-content/60 text-xs"><Text message="Checked every minute for sites matching the watchlist (site name and time only). Private and incognito windows aren't recorded by browsers." /></p>
         {historySources.length === 0 ? (
-          <p className="text-base-content/60 text-xs">Looking for browsers…</p>
+          <p className="text-base-content/60 text-xs"><Text message="Looking for browsers…" /></p>
         ) : (
           <ul className="flex flex-col gap-1 text-xs">
             {historySources.map((s) => (
@@ -584,7 +591,7 @@ function SiteSources({ siteNames, dnsNamesKnown, historySources }: { siteNames: 
                 )}
                 {s.status === "needsAccess" && (
                   <button className="btn btn-xs" onClick={() => openPrivacyPane("full-disk-access").catch(() => {})}>
-                    Open Full Disk Access
+                    <Text message="Open Full Disk Access" />
                   </button>
                 )}
               </li>
@@ -597,29 +604,30 @@ function SiteSources({ siteNames, dnsNamesKnown, historySources }: { siteNames: 
 }
 
 function SiteHitList({ hits }: { hits: SiteHit[] }) {
-  if (!hits.length) return <p className="text-base-content/60 text-xs">No matches yet.</p>;
+  const { language } = useLanguage();
+  if (!hits.length) return <p className="text-base-content/60 text-xs"><Text message="No matches yet." /></p>;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
-        <div className="text-sm font-medium">Recent matches</div>
+        <div className="text-sm font-medium"><Text message="Recent matches" /></div>
         <button className="btn btn-ghost btn-xs" onClick={recorder.clearSiteHits}>
-          Clear
+          <Text message="Clear" />
         </button>
       </div>
       <div className="overflow-x-auto max-h-72">
         <table className="table table-sm">
           <thead>
             <tr>
-              <th>When</th>
-              <th>Site</th>
-              <th>Rule</th>
-              <th>Where</th>
+              <th><Text message="When" /></th>
+              <th><Text message="Site" /></th>
+              <th><Text message="Rule" /></th>
+              <th><Text message="Where" /></th>
             </tr>
           </thead>
           <tbody>
             {hits.slice(0, 100).map((h) => (
               <tr key={h.id}>
-                <td className="whitespace-nowrap text-base-content/60">{new Date(h.at).toLocaleString()}</td>
+                <td className="whitespace-nowrap text-base-content/60">{new Date(h.at).toLocaleString(language)}</td>
                 <td className="font-medium">{h.host}</td>
                 <td>
                   <span className="badge badge-sm badge-soft badge-error">{h.label}</span>
@@ -651,9 +659,10 @@ function rangeStart(range: Range, sessionStart: number): number {
   return r && "ms" in r ? Date.now() - r.ms : 0;
 }
 
-const ALERT_LABEL: Record<Severity, string> = { high: "High risk", medium: "Worth a look", info: "New" };
+const ALERT_LABEL: Record<Severity, Message> = { high: "High risk", medium: "Worth a look", info: "New" };
 
 function AlertsCard({ alerts, onShow, onInvestigate }: { alerts: NetAlert[]; onShow: (a: NetAlert) => void; onInvestigate: (path: string) => void }) {
+  const { language, t: ui } = useLanguage();
   const [expanded, setExpanded] = useState(false);
   const [permission, setPermission] = useState(() => ("Notification" in window ? Notification.permission : "unsupported"));
   if (alerts.length === 0) return null;
@@ -664,39 +673,39 @@ function AlertsCard({ alerts, onShow, onInvestigate }: { alerts: NetAlert[]; onS
     <section className={`card card-border bg-base-100 p-4 gap-3 ${unread ? "bg-error/10" : ""}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>
-          Alerts {unread > 0 && <span className="badge badge-sm badge-soft badge-error">{unread} new</span>}
+          <Text message="Alerts" /> {unread > 0 && <span className="badge badge-sm badge-soft badge-error">{unread} new</span>}
         </h2>
         <div className="flex flex-wrap items-center gap-2">
           {permission === "default" && (
             <button className="link link-primary" onClick={() => Notification.requestPermission().then(setPermission)}>
-              Enable desktop notifications
+              <Text message="Enable desktop notifications" />
             </button>
           )}
           {unread > 0 && (
             <button className="link link-primary" onClick={recorder.markAllRead}>
-              Mark all read
+              <Text message="Mark all read" />
             </button>
           )}
           <button className="link link-primary" onClick={recorder.clearAlerts}>
-            Clear alerts
+            <Text message="Clear alerts" />
           </button>
         </div>
       </div>
       <ul className="list -mx-4 -mb-4">
         {shown.map((a) => (
           <li key={a.id} className={`list-row items-center ${a.read ? "opacity-50" : ""}`}>
-            <span className={sevBadge(a.severity)}>{ALERT_LABEL[a.severity]}</span>
-            <span className="text-base-content/60 text-xs whitespace-nowrap">{new Date(a.at).toLocaleString()}</span>
+            <span className={sevBadge(a.severity)}>{ui(ALERT_LABEL[a.severity])}</span>
+            <span className="text-base-content/60 text-xs whitespace-nowrap">{new Date(a.at).toLocaleString(language)}</span>
             <span className="min-w-0 text-sm">
-              <strong>{a.app}</strong> → {a.host}: {a.message}
+              <strong>{a.app}</strong> → {a.host}{a.code === "new-app" ? <>{" · "}<Text message="Went online for the first time since recording began" /></> : <TechnicalDetails detail={a.message} />}
             </span>
             <span className="flex gap-2 text-xs">
               <button className="link link-primary" onClick={() => onShow(a)}>
-                Show
+                <Text message="Show" />
               </button>
               {a.exePath && (
                 <button className="link link-primary" onClick={() => onInvestigate(a.exePath!)}>
-                  Investigate
+                  <Text message="Investigate" />
                 </button>
               )}
             </span>
@@ -705,7 +714,7 @@ function AlertsCard({ alerts, onShow, onInvestigate }: { alerts: NetAlert[]; onS
       </ul>
       {alerts.length > 5 && (
         <button className="link link-primary" onClick={() => setExpanded((v) => !v)}>
-          {expanded ? "Show fewer" : `Show all ${alerts.length}`}
+          {expanded ? ui("Show fewer") : `Show all ${alerts.length}`}
         </button>
       )}
     </section>
@@ -722,6 +731,7 @@ function truncate(text: string, max = MAX_LABEL) {
 }
 
 function FlowGraphView({ graph, selection, onSelect }: { graph: FlowGraph; selection: Selection; onSelect: (s: Selection) => void }) {
+  const { t: ui } = useLanguage();
   const [hover, setHover] = useState<Selection>(null);
   const focus = hover ?? selection;
 
@@ -744,7 +754,7 @@ function FlowGraphView({ graph, selection, onSelect }: { graph: FlowGraph; selec
 
   return (
     <div className="flow-graph">
-      <svg viewBox={`0 0 ${WIDTH} ${height}`} role="img" aria-label="Map of apps and the servers they connect to">
+      <svg viewBox={`0 0 ${WIDTH} ${height}`} role="img" aria-label={ui("Map of apps and the servers they connect to")}>
         <g>
           {graph.edges
             // Draw the highlighted and risky edges last so they sit on top.
@@ -805,9 +815,9 @@ function FlowGraphView({ graph, selection, onSelect }: { graph: FlowGraph; selec
       </svg>
       {(graph.hiddenApps > 0 || graph.hiddenHosts > 0) && (
         <p className="text-base-content/60 text-xs">
-          Showing the busiest and most suspicious nodes
-          {graph.hiddenApps > 0 && ` · ${graph.hiddenApps} more app(s)`}
-          {graph.hiddenHosts > 0 && ` · ${graph.hiddenHosts} more server(s)`}. Use the filter to narrow down.
+          <Text message="Showing the busiest and most suspicious nodes. Use the filter to narrow down." />
+          {graph.hiddenApps > 0 && " · " + ui("Other apps: {count}", { count: graph.hiddenApps })}
+          {graph.hiddenHosts > 0 && " · " + ui("Other servers: {count}", { count: graph.hiddenHosts })}
         </p>
       )}
     </div>
@@ -827,20 +837,20 @@ function Listeners({ listeners }: { listeners: ListenerView[] }) {
   return (
     <details className="collapse collapse-arrow card-border bg-base-100">
       <summary className="collapse-title flex flex-wrap items-baseline gap-2">
-        <h2>Local ports</h2>
+        <h2><Text message="Local ports" /></h2>
         <span className="text-base-content/60 text-xs">
-          {exposed.length} bound to all interfaces, {listeners.length - exposed.length} bound to specific addresses
+          {exposed.length} bound to all interfaces, {listeners.length - exposed.length} <Text message="bound to specific addresses" />
         </span>
       </summary>
       <div className="collapse-content overflow-x-auto">
       <table className="table table-sm">
         <thead>
           <tr>
-            <th>Port</th>
-            <th>Protocol</th>
-            <th>State</th>
-            <th>Address</th>
-            <th>App</th>
+            <th><Text message="Port" /></th>
+            <th><Text message="Protocol" /></th>
+            <th><Text message="State" /></th>
+            <th><Text message="Address" /></th>
+            <th><Text message="App" /></th>
           </tr>
         </thead>
         <tbody>
@@ -854,7 +864,7 @@ function Listeners({ listeners }: { listeners: ListenerView[] }) {
               <td className="whitespace-nowrap">{socketStateLabel(l.protocol, l.state) ?? "—"}</td>
               <td className="whitespace-nowrap">
                 {l.address}
-                {l.allInterfaces && <span className="badge badge-sm badge-soft badge-warning">all interfaces</span>}
+                {l.allInterfaces && <span className="badge badge-sm badge-soft badge-warning"><Text message="all interfaces" /></span>}
               </td>
               <td title={l.exePath ?? undefined}>
                 {l.processName} <span className="text-base-content/60 text-xs">PID {l.pid}</span>
@@ -875,18 +885,18 @@ function VirtualMachines({ vms }: { vms: VmTraffic[] }) {
   return (
     <section className="card card-border bg-base-100 p-4 gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2>Virtual machines</h2>
-        <span className="text-base-content/60 text-xs">shared network · live volume only</span>
+        <h2><Text message="Virtual machines" /></h2>
+        <span className="text-base-content/60 text-xs"><Text message="shared network · live volume only" /></span>
       </div>
       <div className="overflow-x-auto">
         <table className="table table-sm">
           <thead>
             <tr>
-              <th>Machine</th>
-              <th>Address</th>
-              <th>Download</th>
-              <th>Upload</th>
-              <th>Since it started</th>
+              <th><Text message="Machine" /></th>
+              <th><Text message="Address" /></th>
+              <th><Text message="Download" /></th>
+              <th><Text message="Upload" /></th>
+              <th><Text message="Since it started" /></th>
             </tr>
           </thead>
           <tbody>
@@ -910,8 +920,7 @@ function VirtualMachines({ vms }: { vms: VmTraffic[] }) {
         </table>
       </div>
       <p className="text-base-content/60 text-xs">
-        This Mac forwards these machines' traffic itself, so no app owns it and it isn't in the map below. To see which sites a virtual machine
-        visits (and flag adult sites), run a recording on the Privacy tab: it records the virtual network too.
+        <Text message="This Mac forwards virtual machine traffic itself. To see which sites a virtual machine visits, run a recording on the Privacy tab." />
       </p>
     </section>
   );

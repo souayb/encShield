@@ -1,3 +1,4 @@
+import { Text } from "../lib/i18n";
 import { useEffect, useRef } from "react";
 
 /**
@@ -59,9 +60,9 @@ export default function SearchField({
 export function SearchEmptyNotice({ onClear }: { onClear: () => void }) {
   return (
     <p className="text-base-content/60">
-      No entries match your current search filter.{" "}
+      <Text message="No entries match your current search filter." />{" "}
       <button className="link link-primary" onClick={onClear}>
-        Clear filter
+        <Text message="Clear filter" />
       </button>
     </p>
   );

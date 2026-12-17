@@ -124,7 +124,7 @@ async function stopProgram(file: string) {
   return Number(count);
 }
 
-export function windowsFileCommands(root: string, trashItem: (file: string) => Promise<void>, confirmEmpty: () => Promise<boolean>, testStore?: string) {
+export function windowsFileCommands(root: string, trashItem: (file: string) => Promise<void>, confirmEmpty: (language: unknown) => Promise<boolean>, testStore?: string) {
   const quarantine = testStore ?? path.join(process.env.LOCALAPPDATA ?? "", "DesktopAnalyser", "Quarantine");
   const fileArg = (value: unknown) => programPath(value, [root, quarantine]);
   // Keep copies, manifests and restores consistent when several IPC calls overlap.
@@ -162,7 +162,7 @@ export function windowsFileCommands(root: string, trashItem: (file: string) => P
 
   return {
     scan_cleaner_candidates: () => scanCleaner(),
-    clean_items: (args: Record<string, unknown>) => serial(() => cleanItems(args.request, trashItem, confirmEmpty)),
+    clean_items: (args: Record<string, unknown>) => serial(() => cleanItems(args.request, trashItem, () => confirmEmpty(args.language))),
     stop_program: async (args: Record<string, unknown>) => {
       const file = fileArg(args.path);
       await plain(file);

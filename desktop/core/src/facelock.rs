@@ -12,10 +12,12 @@ use serde_json::Value;
 const COMMANDS: &[&str] = &[
     "status", "events", "evaluate", "photo", "label", "enroll", "cameras", "person-remove", "person-rename",
     "model-add", "model-use", "model-remove", "set", "save-rules", "pause", "resume", "restart",
+    "train", "apply-training", "reset-training",
 ];
 
 /// The files "Update FaceLock" installs; the same list as live/facelock.ts.
 const FILES: &[(&str, &str)] = &[
+    ("metric_training.py", include_str!("../../facelock/metric_training.py")),
     ("facelock.py", include_str!("../../facelock/facelock.py")),
     ("install.ps1", include_str!("../../facelock/install.ps1")),
     ("uninstall.ps1", include_str!("../../facelock/uninstall.ps1")),

@@ -12,9 +12,10 @@ const productVersion = version.match(/^\d+\.\d+\.\d+/)?.[0];
 if (!productVersion) throw new Error("EncShield needs a numeric version for the Windows installer.");
 
 const resources = [
-  "dist", "dist-electron", "electron/main.mjs", "electron/preload.cjs",
+  "dist", "dist-electron", "electron/main.mjs", "electron/preload.cjs", "electron/command-watch.ps1",
+  "electron/process-audit.ps1",
   "live/system.ps1", "live/processes.ps1", "live/instances.ps1", "core/scripts",
-  "facelock/facelock.py", "facelock/install.ps1", "facelock/uninstall.ps1",
+  "facelock/facelock.py", "facelock/metric_training.py", "facelock/install.ps1", "facelock/uninstall.ps1",
   "facelock/emergency-stop.cmd", "facelock/requirements.txt",
   "facelock/install.sh", "facelock/uninstall.sh", "facelock/emergency-stop.command",
   "monitoring/setup-hub.ps1", "monitoring/setup-server.ps1", "monitoring/start-relay.ps1",
@@ -22,7 +23,7 @@ const resources = [
   "monitoring/prometheus.managed.yml", "monitoring/alerts.default.yml", "monitoring/loki.yaml",
   "monitoring/tempo.yaml", "monitoring/hub/Dockerfile", "monitoring/hub/Cargo.toml",
   "monitoring/hub/Cargo.lock", "monitoring/hub/src",
-  "monitoring/setup-server.pl", "monitoring/start-relay.sh",
+  "monitoring/setup-server.pl", "monitoring/start-relay.sh", "monitoring/server-firewall.sh",
   "monitoring/install-alloy-agent.sh", "monitoring/install-wazuh-agent.sh",
 ];
 
@@ -56,6 +57,11 @@ if (!localTest) {
   const target = join(appResources, "native", "live_bridge.exe");
   await mkdir(dirname(target), { recursive: true });
   await cp(helper, target);
+}
+
+if (process.argv.includes("--unpacked")) {
+  console.log(`Unpacked app: ${join(app, "EncShield.exe")}`);
+  process.exit(0);
 }
 
 // Remove only the files this installer owns. Keep any unrelated files and user data.

@@ -14,11 +14,21 @@ export function runFleetSetup(root: string, port: number, kind: "hub" | "server"
     const child = spawn(program, args, { windowsHide: true, timeout: kind === "hub" ? hubSetupTimeout : 440_000 });
     let output = "";
     let errors = "";
+    let pipeCleanup: ReturnType<typeof setTimeout> | undefined;
     child.stdout.setEncoding("utf8").on("data", (chunk) => { output = (output + chunk).slice(-32_768); });
     child.stderr.setEncoding("utf8").on("data", (chunk) => { errors = (errors + chunk).slice(-4096); });
     child.on("error", reject);
     child.stdin.on("error", reject);
+    child.once("exit", () => {
+      // The detached Windows relay can inherit the setup script's output pipes.
+      // Drain the setup response, then close our read handles independently.
+      pipeCleanup = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, 750);
+    });
     child.on("close", (code) => {
+      clearTimeout(pipeCleanup);
       try {
         if (code !== 0) throw new Error(errors.trim() || "The Fleet setup process could not finish.");
         resolve(JSON.parse(output));
