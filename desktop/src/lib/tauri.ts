@@ -794,7 +794,18 @@ export interface FaceLockRules {
   trust_minutes: number;
 }
 
+export interface FaceLockAngleResult {
+  frames: number;
+  original: number;
+  matched: number;
+  angles: number;
+  added: number;
+  timeouts: [number, number];
+}
+
 export interface FaceLockTrainingStatus {
+  angles?: number;
+  angle_cutoff?: number;
   active: boolean;
   saved: boolean;
   min_person: number;
@@ -803,8 +814,10 @@ export interface FaceLockTrainingStatus {
   strangers: number;
 }
 
-type TrainingScores = { rejected: number; accepted: number; gap: number };
+type TrainingScores = { rejected: number; accepted: number; gap: number; angle_rejected?: number };
 export interface FaceLockComparison {
+  angles?: number;
+  angle_cutoff?: number;
   token: string;
   eligible: boolean;
   cutoff: number;
@@ -845,6 +858,7 @@ export interface FaceLockEvent {
   /** Unix seconds. */
   time: number;
   kind: "clear" | "unclear" | "camera" | "keyboard";
+  reason?: "startup" | "dark" | "offline" | "frozen" | "no_fresh_frame" | "no_face" | "unclear" | "mismatch" | null;
   score: number | null;
   model: string;
   /** Seconds until someone signed back in; null if nobody has yet. */

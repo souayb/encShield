@@ -114,6 +114,10 @@ events = {e["id"]: e for e in fl.list_events()}
 assert [events[i]["has_photo"] for i in (with_photo, no_photo, unclear)] == [True, False, False]
 assert [events[i]["can_teach"] for i in (with_photo, no_photo, unclear)] == [True, True, False]
 assert "embedding" not in events[with_photo]
+unclear_photo = fl.record_lock(cfg, "unclear", None, "sface", crop, now=now)
+assert fl.list_events()[0]["has_photo"] and not fl.list_events()[0]["can_teach"]
+fl.cmd_label(cfg, ns(target=unclear_photo, person="Owner"))
+assert len(fl.person_samples("Owner", "sface")) == 2
 assert refused(fl.event_path, "..\\..\\config") and refused(fl.read_event, "20200101-000000-000")
 
 fl.purge_events(cfg, now + 6 * 86400)
@@ -192,7 +196,7 @@ def test_camera_feed():
             released.set()
 
     with patch.object(fl, "open_camera", return_value=FakeCapture()) as opened:
-        feed = fl.CameraFeed()
+        feed = fl.CameraFeed(isolated=False)
         try:
             feed.request(1)
             assert first_read.wait(2)
@@ -297,7 +301,8 @@ class SimFeed:
     def __init__(self):
         self.request(None)
 
-    def request(self, camera):
+    def request(self, camera, *, standby=None):
+        scene["standby"] = standby
         scene["active_camera"] = camera
         if camera is not None:
             scene["cameras"].append(camera)
@@ -570,10 +575,19 @@ def monitor_script():
         yield
     assert scene["locks"] == count, "every visible person was allowed"
 
+    turned = ME.copy()
+    turned[8] += 16  # moderate yaw, out of the original front-facing range
+    scene.update(faces=[turned], key=True)
+    for _ in range(28):
+        yield
+    assert scene["locks"] == count, "a strong new angled match must verify typing"
+    turned_unknown = STRANGER.copy()
+    turned_unknown[8] -= 16
     distant = STRANGER.copy()
     distant[2] = 30
     for feed, faces in [("stalled", [ME]), ("working", []), ("black", []), ("missing", []),
                         ("working", [ME, STRANGER]), ("working", [ME, distant]),
+                        ("working", [turned, turned_unknown]),
                         ("working", [ME, unclear_face]), ("working", [STRANGER])]:
         scene.update(feed=feed, faces=faces, key=True)
         start = clock["t"]
@@ -618,6 +632,7 @@ def monitor_script():
     def reopen(feed):
         scene.update(locked=True, key=False)
         yield
+        assert scene["active_camera"] is None and scene["standby"] == 1
         scene.update(locked=False, feed=feed, faces=[ME])
         started = clock["t"]
         yield
@@ -642,13 +657,66 @@ def monitor_script():
             assert clock["t"] - started < seconds + 0.2, mode
             yield
         assert clock["t"] - started >= seconds and fl.list_events()[0]["kind"] == "camera"
+        assert fl.list_events()[0]["reason"] == {"starting": "startup", "black": "dark", "missing": "offline"}[mode]
+
+    # A single tap during a slow post-unlock open must be checked on the first frame.
     started = yield from reopen("starting")
     scene["key"] = True
+    while clock["t"] - started < 6.5:
+        assert not scene["locked"]
+        yield
+    scene.update(feed="working", faces=[ME])
+    yield
+    scene.update(feed="stalled", faces=[])
+    for _ in range(24):
+        yield
+    assert not scene["locked"], "the first fresh allowed frame should verify the pending tap"
+    scene.update(feed="working", faces=[], key=True)
+    typed = clock["t"]
     while not scene["locked"]:
-        assert clock["t"] - started < 1.3, "startup must not extend keyboard verification"
+        assert clock["t"] - typed < 1.3, "the exception must end on the first frame"
+        yield
+    assert fl.list_events()[0]["reason"] == "no_face"
+
+    # No other rule should be needed to enforce a pending key. A second face
+    # or unverified posture must still fail, including during passive grace.
+    fl.save_config(settings)
+    for mode, faces, reason in [("working", [ME, STRANGER], "mismatch"),
+                                ("working", [unclear_face], "unclear"),
+                                ("black", [], "dark"), ("missing", [], "offline")]:
+        started = yield from reopen("starting")
+        scene["key"] = True
+        while clock["t"] - started < 2:
+            assert not scene["locked"]
+            yield
+        arrived = clock["t"]
+        scene.update(feed=mode, faces=faces)
+        while not scene["locked"]:
+            assert clock["t"] - arrived < 1.3
+            yield
+        assert fl.list_events()[0]["reason"] == reason, fl.list_events()[0]
+
+    started = yield from reopen("starting")
+    while not scene["locked"]:
+        assert clock["t"] - started < 8.3, "repeated typing must not restart the eight-second limit"
+        scene["key"] = True
+        yield
+    assert clock["t"] - started >= 8
+    assert fl.list_events()[0]["kind"] == "keyboard" and fl.list_events()[0]["reason"] == "startup"
+
+    # Unlocking while manually paused must not give a later resume eight seconds.
+    fl.set_paused(True, "test")
+    scene.update(locked=False, feed="starting")
+    yield
+    assert not scene["keyboard"] and scene["active_camera"] is None and scene["standby"] is None
+    fl.set_paused(False, "test")
+    scene["key"] = True
+    typed = clock["t"]
+    while not scene["locked"]:
+        assert clock["t"] - typed < 1.3, "manual resume requires strict verification"
         yield
     assert fl.list_events()[0]["kind"] == "keyboard"
-    print("camera startup, steady-state timeout and typing deadlines ok")
+    print("camera startup, pending unlock typing, strict checks and manual pause ok")
     raise Stop()
 
 
