@@ -12,6 +12,29 @@ It needs no cloud service and no admin rights.
 - **Any other face is a newcomer.** A clearly unknown face locks after `strikes_to_lock` checks. A newcomer whose face can't be checked (covered, turned) locks after `unclear_strikes_to_lock` checks (about 3 s).
 - While the session is locked or the monitor is paused, the camera is released so Windows Hello, Teams and other apps can use it.
 
+## Testing and training at different head angles
+
+In **Local training**, pause FaceLock, select an enrolled person and choose **Test angles**.
+Click the preview to begin a 28-second test. The camera closes when the test ends. Esc cancels it.
+The test compares the original frontal rule with the current rule on the same live frames.
+It simulates repeated typing checks without listening for keyboard input or requesting a lock.
+The preview saves no images or samples and never resumes the monitor.
+
+Front-facing views use the configured cutoff. A moderate turn or tilt must score at least
+the greater of 0.55 and the active model cutoff. The angle check requires a sufficiently
+large face and usable landmarks. Weak angled matches and extreme views remain unverified.
+The typing rule still requires a new frame and a match for every visible face.
+
+Choose **Add angles for training** for a separate, opt-in capture. Only one person may be
+visible. Each saved angle must match that person's original enrollment at 0.55 or higher
+and meet the active cutoff. Capture keeps at most eight samples per direction per run.
+FaceLock stores numerical face vectors in `people/<person>/angles/<model>.npy`.
+Keep these local biometric files private. No photos are saved by this option.
+The vectors are positive examples for **Train and compare**. They never enter the live
+allowlist. The comparison holds out a block of angles per fold and reports angle rejections
+separately against the original enrollment templates. A newly rejected previously accepted
+angle blocks application. Apply weights separately only after reviewing the comparison.
+
 ## Local training
 
 Open **Advanced → FaceLock → Local training**. Version 9 adds optional training for the
@@ -57,7 +80,14 @@ The rule starts off for new and existing installations. If the running monitor n
 updated code, the button reads **Save and restart FaceLock**. Verify that the page reports
 **Keyboard verification active**.
 
-Keyboard activity starts a one-second check. A new frame must show at least one face, and every
+Keyboard activity starts a one-second check. Immediately after a confirmed Windows unlock,
+a keypress while the camera is starting stays pending for up to 8 seconds from camera start.
+The one-second check starts as soon as the first frame arrives, even if it is dark, or the
+camera reports an error. The first frame can satisfy the pending check. If the camera never
+responds, the pending check expires at the 8-second limit, even with camera-loss locking off.
+Starting the monitor, changing cameras or resuming after a pause gives no extra typing time.
+
+A new frame must show at least one face, and every
 detected face must match an allowed person. This includes distant faces. Position tracking and a previous
 match cannot satisfy this check. More typing does not extend the
 deadline. Missing video, a covered camera or an unverified person can result in a Windows lock.
@@ -127,8 +157,18 @@ pause, enabled rules resume with a fresh camera timeout. Manual pause stays in e
 When the camera starts, FaceLock allows up to 8 seconds for the first frame, or the configured timeout
 if longer. The first frame (even a dark one) or an open/read failure ends this allowance. The ordinary
 timeout runs from camera start or the last usable frame. Dark, nearly uniform and exactly repeated frames
-do not refresh it. Driver retries do not restart the allowance. The one-second typing check still applies
-during startup.
+do not refresh it. On Windows, the monitor runs capture in a separate process. If the driver
+stalls it can stop that process and reopen the same camera. Retries do not restart the allowance.
+While locked or automatically paused, the helper can preload its libraries without opening the
+device. A manual pause releases the helper too.
+
+**Review locks** shows the reason for new camera and keyboard locks. Neither type supplies
+a face sample. Marking a clear face as an allowed person can add a sample from the stored photo
+or embedding. Marking an unclear face records the correction for review only. For more examples
+of the owner, choose **Allowed people → Add samples** in suitable lighting.
+
+Run `python test_facelock.py`, `python test_camera_recovery.py` and `python test_metric_training.py`
+for offline tests with simulated inputs. These tests do not access the webcam or lock the session.
 
 The running monitor reloads saved rules automatically. Use **Update FaceLock** from EncShield when your installed monitor predates the rule editor.
 

@@ -6,7 +6,7 @@ import { confirmAction, faceLock, FaceLockEvent, FaceLockQuality, FaceLockStatus
 import { errorMessage, hostOs } from "../lib/format";
 import FaceLockRulesEditor from "./FaceLockRulesEditor";
 import FaceLockTraining from "./FaceLockTraining";
-import type { FaceLockComparison } from "../lib/tauri";
+import type { FaceLockAngleResult, FaceLockComparison } from "../lib/tauri";
 
 const MAC = hostOs === "macos";
 const DEVICE = MAC ? "Mac" : "PC";
@@ -16,8 +16,19 @@ import LineChart from "./LineChart";
 const POLL_MS = 20_000;
 const FOLDER_KEY = "facelock.folder";
 /** The facelock.py VERSION this page was written for; an older install lacks commands the page uses. */
-const NEEDS_VERSION = 9;
+const NEEDS_VERSION = 11;
 const RULES_VERSION = 8;
+
+const LOCK_REASON: Record<NonNullable<FaceLockEvent["reason"]>, Message> = {
+  startup: "The camera did not send its first frame in time.",
+  dark: "The image was dark or uniform.",
+  offline: "FaceLock could not open or read the camera.",
+  frozen: "The camera kept sending the same frame.",
+  no_fresh_frame: "No new frame was verified in time.",
+  no_face: "No face was detected.",
+  unclear: "A face that couldn't be checked (covered or turned away)",
+  mismatch: "At least one face did not match an allowed person.",
+};
 
 const STATE: Record<FaceLockStatus["state"], { label: Message; badge: string }> = {
   watching: { label: "Watching", badge: "badge-success" },
@@ -48,6 +59,8 @@ export default function FaceLock({ active }: { active: boolean }) {
   const [photos, setPhotos] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [angleResult, setAngleResult] = useState<FaceLockAngleResult | null>(null);
+  const [reviewNote, setReviewNote] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [newPerson, setNewPerson] = useState("");
   const [modelPath, setModelPath] = useState("");
@@ -79,13 +92,13 @@ export default function FaceLock({ active }: { active: boolean }) {
   }, [active, refresh]);
 
   /** Runs one FaceLock command, then re-reads everything. */
-  async function act(label: string, args: string[], done?: string, onCompared?: (result: FaceLockComparison) => void) {
+  async function act<Result = FaceLockComparison>(label: string, args: string[], done?: string, onResult?: (result: Result) => void) {
     setBusy(label);
     setNote(null);
     let failure: string | null = null;
     try {
-      const result = await faceLock<FaceLockComparison>(folder, args);
-      onCompared?.(result);
+      const result = await faceLock<Result>(folder, args);
+      onResult?.(result);
       if (done) setNote(done);
     } catch (err) {
       failure = errorMessage(err);
@@ -97,7 +110,17 @@ export default function FaceLock({ active }: { active: boolean }) {
     return failure === null;
   }
 
+  function markPerson(id: string, name: string) {
+    setReviewNote(null);
+    return act<{ learned: number }>("Saving…", ["label", id, "--person", name], undefined, ({ learned }) => {
+      setReviewNote(learned ? ui("Added one face sample for {name}.", { name })
+        : ui("Review saved. No sample was added. Use Add samples under Allowed people for a clearer view."));
+    });
+  }
+
   function useFolder(next: string) {
+    setReviewNote(null);
+    setAngleResult(null);
     try {
       localStorage.setItem(FOLDER_KEY, next);
     } catch {
@@ -363,6 +386,15 @@ export default function FaceLock({ active }: { active: boolean }) {
         <FaceLockTraining
           key={JSON.stringify([folder, status.model, status.threshold, status.training])}
           model={status.model} training={status.training} busy={!!busy} restartNeeded={restartNeeded}
+          people={status.people.filter(p => p.samples[status.model] > 0).map(p => p.name)}
+          paused={status.paused && (!status.running || status.state === "paused")}
+          angleResult={angleResult}
+          onAngles={(person, save) => {
+            setAngleResult(null);
+            return act<FaceLockAngleResult>(ui("Follow the prompts in the camera window."), [
+              "enroll", "--person", person, "--angles", ...(save ? ["--add"] : []),
+            ], undefined, setAngleResult);
+          }}
           onCompare={callback => act(ui("Training locally…"), ["train", status.model], undefined, callback)}
           onApply={token => act(ui("Saving…"), ["apply-training", status.model, token])}
           onReset={() => act(ui("Saving…"), ["reset-training"])}
@@ -379,7 +411,7 @@ export default function FaceLock({ active }: { active: boolean }) {
         <div className="stat">
           <span className="stat-title"><Text message="Locks to review" /></span>
           <span className="stat-value text-2xl">{status.locks.to_review}</span>
-          <span className="stat-desc"><Text message="say who it was below: that is how FaceLock improves" /></span>
+          <span className="stat-desc"><Text message="Only clear faces can add samples." /></span>
         </div>
         <div className="stat">
           <span className="stat-title"><Text message="Your typical match" /></span>
@@ -420,7 +452,10 @@ export default function FaceLock({ active }: { active: boolean }) {
             <h3 className="font-medium"><Text message="Recent keyboard verification locks" /></h3>
             <ul className="list-disc pl-5 text-base-content/65">
               {keyboardLocks.map((event) => (
-                <li key={event.id}>{new Date(event.time * 1000).toLocaleString(language)}</li>
+                <li key={event.id}>
+                  {new Date(event.time * 1000).toLocaleString(language)}
+                  {event.reason && LOCK_REASON[event.reason] && <> · {ui(LOCK_REASON[event.reason])}</>}
+                </li>
               ))}
             </ul>
           </div>
@@ -430,11 +465,15 @@ export default function FaceLock({ active }: { active: boolean }) {
             <h3 className="font-medium"><Text message="Recent camera-loss locks" /></h3>
             <ul className="list-disc pl-5 text-base-content/65">
               {cameraLocks.map((event) => (
-                <li key={event.id}>{new Date(event.time * 1000).toLocaleString(language)} <Text message="· Camera stopped sending usable video" /></li>
+                <li key={event.id}>
+                  {new Date(event.time * 1000).toLocaleString(language)}{" "}
+                  {event.reason && LOCK_REASON[event.reason] ? <>· {ui(LOCK_REASON[event.reason])}</> : <Text message="· Camera stopped sending usable video" />}
+                </li>
               ))}
             </ul>
           </div>
         )}
+        {reviewNote && <div role="status" className="alert alert-info alert-soft text-sm">{reviewNote}</div>}
         {toReview.length === 0 ? (
           <div className="alert alert-info alert-soft"><Text message="Nothing to review." /></div>
         ) : (
@@ -464,15 +503,20 @@ export default function FaceLock({ active }: { active: boolean }) {
                         <span className="text-base-content/60 text-xs"><Text message="no photo" /></span>
                       )}
                     </td>
-                    <td>{e.kind === "clear" ? ui("Match {score} with {model}", { score: e.score?.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? "–", model: e.model ?? "–" }) : ui("A face that couldn't be checked (covered or turned away)")}</td>
+                    <td>
+                      {e.kind === "clear" ? ui("Match {score} with {model}", { score: e.score?.toLocaleString(language, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? "–", model: e.model ?? "–" }) : ui("A face that couldn't be checked (covered or turned away)")}
+                      {(e.kind !== "clear" || !e.can_teach) && (
+                        <p className="text-xs text-base-content/70"><Text message="Review only. This image cannot add a face sample." /></p>
+                      )}
+                    </td>
                     <td className="text-base-content/60">{e.signin_after === null ? "–" : ui("After {seconds} s", { seconds: Math.round(e.signin_after) })}</td>
                     <td className="flex flex-wrap items-center justify-end gap-1 whitespace-nowrap">
                       {names.map((n) => (
-                        <button key={n} className="link link-primary" disabled={!!busy} onClick={() => act("Saving…", ["label", e.id, "--person", n], e.kind === "clear" && e.can_teach ? `Added that face to ${n}'s samples.` : undefined)}>
+                        <button key={n} className="link link-primary" disabled={!!busy} onClick={() => markPerson(e.id, n)}>
                           {n}
                         </button>
                       ))}
-                      <button className="link link-primary text-error" disabled={!!busy} onClick={() => act("Saving…", ["label", e.id, "--stranger"])}>
+                      <button className="link link-primary text-error" disabled={!!busy} onClick={() => { setReviewNote(null); void act("Saving…", ["label", e.id, "--stranger"]); }}>
                         <Text message="A stranger" />
                       </button>
                     </td>

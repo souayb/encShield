@@ -66,7 +66,7 @@ export default function FaceLockRulesEditor({ current, model, suggested, busy, k
                 onChange={(event) => change({ lock_on_unverified_input: event.target.checked })} />
             </label>
             <p className="text-sm text-base-content/75">
-              <Text message="After keyboard activity, FaceLock locks the PC unless a fresh frame within one second shows at least one face and every detected face is allowed. A covered camera, no face or an unknown face can trigger a lock." />
+              <Text message="Typing starts a one-second check. A new frame must show at least one face and everyone must be allowed. After a Windows unlock, a pending check can wait up to 8 seconds from camera start for the first frame." />
             </p>
             <p className="text-xs text-base-content/65">
               <Text message="Includes distant faces. FaceLock records no keystrokes and skips this check while paused." />
@@ -82,7 +82,7 @@ export default function FaceLockRulesEditor({ current, model, suggested, busy, k
             </label>
             <p className="text-sm text-base-content/65">
               <Text message="While FaceLock is watching, a disconnected camera or a frozen or nearly black image can trigger a lock." />
-              {" "}<Text message="FaceLock allows at least 8 seconds for the first frame. A dark frame or camera error ends this allowance. Typing checks still take one second." />
+              {" "}<Text message="FaceLock allows at least 8 seconds for the first frame. A dark frame or camera error ends this allowance." />
             </p>
             <label className="flex flex-wrap items-center gap-2 text-sm mt-auto">
               <Text message="Time without a usable frame (sec)" />

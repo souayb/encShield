@@ -526,8 +526,8 @@ function faceLockMock([command, target, value, extra]: string[]) {
   switch (command) {
     case "status":
       return {
-        ok: true, version: 9, monitor_version: 9, keyboard_supported: true,
-        training: { active: d.trained, saved: d.trained, min_person: 10, min_strangers: 3, strangers: 6,
+        ok: true, version: 11, monitor_version: 11, keyboard_supported: true,
+        training: { active: d.trained, saved: d.trained, angles: 0, angle_cutoff: 0.55, min_person: 10, min_strangers: 3, strangers: 6,
           smallest_group: Math.min(...d.people.map(p => p.samples.sface)) },
         keyboard_active: !d.paused && d.detectionRules.lock_on_unverified_input,
         home: "C:\\Users\\demo\\FaceLock", running: true, state: d.paused ? "paused" : "watching", paused: d.paused,
@@ -553,10 +553,15 @@ function faceLockMock([command, target, value, extra]: string[]) {
       return { ok: true, events: d.events };
     case "evaluate":
       return { ok: true, models: [{ id: "sface", threshold: d.settings.threshold, samples: 75, strangers: 6, suggested: null, you: { median: 0.914, worst5: 0.658, rejected: 0 }, others: { median: 0.08, highest5: 0.08, accepted: 0 } }] };
-    case "label":
+    case "label": {
       if (event) event.label = value === "--stranger" ? "stranger" : extra;
-      return { ok: true };
+      const person = d.people.find((p) => p.name === extra);
+      const learned = event?.can_teach && person && value === "--person" ? 1 : 0;
+      if (person) person.samples.sface += learned;
+      return { ok: true, learned };
+    }
     case "enroll": {
+      if (extra === "--angles") throw new Error("Open the desktop app to use the camera.");
       const person = d.people.find((p) => p.name === value);
       if (person) person.samples.sface += 25;
       else d.people.push({ name: value, samples: { sface: 25, adaface: 25 }, crops: 25 });
