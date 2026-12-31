@@ -1,3 +1,5 @@
+import { translateKnown } from "../lib/messages";
+import { Text, useLanguage } from "../lib/i18n";
 import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { queryFleet, type FleetSource, type SecuritySeverity, type WazuhDetail, type WazuhRow, type WazuhSection } from "../lib/fleet";
 import { useFleetReading } from "../lib/useFleetReading";
@@ -36,6 +38,7 @@ interface Props {
 
 export default function FleetSecurityDetails({ source, serverId, active, refresh, interval, minutes, end, section, title,
   search: initialSearch = "", severity: initialSeverity, policy, indexerConfigured }: Props) {
+  const { language, t: ui } = useLanguage();
   const indexed = section !== "software" && section !== "checks";
   const enabled = !indexed || indexerConfigured;
   const [draft, setDraft] = useState(initialSearch);
@@ -62,40 +65,40 @@ export default function FleetSecurityDetails({ source, serverId, active, refresh
     setOffset(next);
   }
 
-  if (!enabled) return <p className="muted">Connect a Wazuh Indexer to view {title.toLowerCase()}.</p>;
+  if (!enabled) return <p className="muted">{ui("Connect a Wazuh Indexer to view {section}.", { section: translateKnown(language, title) })}</p>;
 
   return <section className="security-card">
-    <h3>{title}</h3>
+    <h3>{translateKnown(language, title)}</h3>
     <form className="fleet-toolbar" onSubmit={submit}>
-      <label>Search <input type="search" value={draft} maxLength={120} onChange={(event) => setDraft(event.target.value)} /></label>
-      <button type="submit">Search</button>
-      {indexed && <label>Severity <select value={severity ?? ""} onChange={(event) => {
+      <label><Text message="Search" /> <input type="search" value={draft} maxLength={120} onChange={(event) => setDraft(event.target.value)} /></label>
+      <button type="submit"><Text message="Search" /></button>
+      {indexed && <label><Text message="Severity" /> <select value={severity ?? ""} onChange={(event) => {
         const next = event.target.value as SecuritySeverity | "";
         setSeverity(next || undefined);
         setPinnedEnd(undefined);
         setOffset(0);
       }}>
-        <option value="">All levels</option>
-        {Object.entries(severityNames).map(([name, label]) => <option key={name} value={name}>{label}</option>)}
+        <option value="">{ui("All levels")}</option>
+        {Object.entries(severityNames).map(([name, label]) => <option key={name} value={name}>{ui(label)}</option>)}
       </select></label>}
     </form>
     <FleetFeedback reading={reading} />
     {data && <>
       {data.items.length ? <div className="overflow-x-auto">
-        <table className="table table-sm" aria-label={title}>
+        <table className="table table-sm" aria-label={translateKnown(language, title)}>
           <thead><tr>{columns[section].map((name) => <th key={name}>{name}</th>)}</tr></thead>
           <tbody>{data.items.map((item, index) => <tr key={data.offset + index}>
             {cells(item).map((value, cell) => <td key={columns[section][cell]}>{value}</td>)}
           </tr>)}</tbody>
         </table>
       </div> : <p className="muted">{section === "vulnerabilities" && !search && !severity
-        ? "No vulnerability findings are indexed for this server. The first scan can take time."
-        : "No results match these filters."}</p>}
+        ? ui("No vulnerability findings are indexed for this server. The first scan can take time.")
+        : ui("No results match these filters.")}</p>}
       {data.total > 0 && <footer className="fleet-heading-row">
-        <span className="muted small" role="status">{data.items.length ? `${data.offset + 1}–${data.offset + data.items.length} of ${data.total.toLocaleString()}` : `${data.total.toLocaleString()} results`}</span>
-        <div className="fleet-toolbar" aria-label="Security result pages">
-          <button disabled={data.offset === 0} onClick={() => move(data, Math.max(0, data.offset - data.pageSize))}>Previous</button>
-          <button disabled={!data.hasNext} onClick={() => move(data, data.offset + data.pageSize)}>Next</button>
+        <span className="muted small" role="status">{data.items.length ? ui("{first}–{last} of {total}", { first: data.offset + 1, last: data.offset + data.items.length, total: data.total }) : ui("Results: {count}", { count: data.total })}</span>
+        <div className="fleet-toolbar" aria-label={ui("Security result pages")}>
+          <button disabled={data.offset === 0} onClick={() => move(data, Math.max(0, data.offset - data.pageSize))}><Text message="Previous" /></button>
+          <button disabled={!data.hasNext} onClick={() => move(data, data.offset + data.pageSize)}><Text message="Next" /></button>
         </div>
       </footer>}
     </>}
@@ -119,7 +122,7 @@ function cells(item: WazuhRow): ReactNode[] {
     return [<details><summary>{item.title}</summary>
       {item.description && <p>{item.description}</p>}
       {item.rationale && <p className="muted">{item.rationale}</p>}
-      {item.remediation && <p><strong>Remediation</strong> {item.remediation}</p>}
+      {item.remediation && <p><strong><Text message="Remediation" /></strong> {item.remediation}</p>}
     </details>, item.result ?? item.status ?? "—"];
   }
   return [item.name, item.version, item.architecture ?? "—"];

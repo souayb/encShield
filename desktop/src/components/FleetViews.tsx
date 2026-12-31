@@ -1,3 +1,5 @@
+import ErrorDetails from "./ErrorDetails";
+import { useLanguage, Text } from "../lib/i18n";
 import { FormEvent, useCallback, useState } from "react";
 import { FleetServer, FleetSource, queryFleet } from "../lib/fleet";
 import { useFleetReading } from "../lib/useFleetReading";
@@ -29,25 +31,26 @@ export function Logs({ source, active, refresh, interval, server, minutes, end, 
     setSearch(draft);
   }
   return <section className="panel">
-    <h2>{server.name} journal</h2>
+    <h2><Text message="{server} journal" values={{ server: server.name }} /></h2>
     <form className="fleet-toolbar" onSubmit={filter}>
-      <label>Filter by text <input type="search" value={draft} maxLength={200} onChange={(event) => setDraft(event.target.value)} /></label>
-      <button type="submit">Search logs</button>
+      <label><Text message="Filter by text" /> <input type="search" value={draft} maxLength={200} onChange={(event) => setDraft(event.target.value)} /></label>
+      <button type="submit"><Text message="Search logs" /></button>
     </form>
-    {error && <p className="error" role="alert">{error}</p>}
+    {error && <p className="error" role="alert"><ErrorDetails error={error} /></p>}
     <LogResults key={JSON.stringify([minutes, end, search])} {...{ source, active, refresh, interval, server, minutes, end, search, onAiSettings }} />
   </section>;
 }
 
 function LogResults({ source, active, refresh, interval, server, minutes, end, search, onAiSettings }: DetailProps & { search: string }) {
+  const { language, t: ui } = useLanguage();
   const id = server.id;
   const logs = useFleetReading(useCallback(() => queryFleet(source, { kind: "logs", id, minutes, end, search }), [source, id, minutes, end, search]), active, refresh, interval);
   return <>
     <FleetFeedback reading={logs} />
-    {logs.data?.length === 0 && <p className="muted">No matching logs in this range.</p>}
-    {!!logs.data?.length && <div className="fleet-output" tabIndex={0} aria-label="Log results">
+    {logs.data?.length === 0 && <p className="muted"><Text message="No matching logs in this range." /></p>}
+    {!!logs.data?.length && <div className="fleet-output" tabIndex={0} aria-label={ui("Log results")}>
       {logs.data.map((line, i) => <p key={i}>
-        <span className="muted small">{new Date(Number(line.timestamp_ns) / 1e6).toLocaleString()} · {line.labels.unit ?? line.labels.job ?? "system"}</span>
+        <span className="muted small">{new Date(Number(line.timestamp_ns) / 1e6).toLocaleString(language)} · {line.labels.unit ?? line.labels.job ?? "system"}</span>
         <br />{line.message}
       </p>)}
     </div>}
@@ -63,6 +66,7 @@ function LogResults({ source, active, refresh, interval, server, minutes, end, s
 export function Traces({ source, active, enabled, onAiSettings }: {
   source: FleetSource; active: boolean; enabled?: boolean; onAiSettings: () => void;
 }) {
+  const { t: ui } = useLanguage();
   const [draft, setDraft] = useState("");
   const [id, setId] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -78,13 +82,13 @@ export function Traces({ source, active, enabled, onAiSettings }: {
     setAttempt((value) => value + 1);
   }
   return <section className="panel">
-    <h2>Tempo trace lookup</h2>
-    {enabled === false && <p className="muted">Tempo is disabled. Set TEMPO_URL and start the tracing profile on the monitoring hub.</p>}
+    <h2><Text message="Tempo trace lookup" /></h2>
+    {enabled === false && <p className="muted"><Text message="Tempo is disabled. Set TEMPO_URL and start the tracing profile on the monitoring hub." /></p>}
     <form className="fleet-toolbar" onSubmit={lookup}>
-      <label>Trace ID <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="32 hexadecimal characters" /></label>
-      <button type="submit" disabled={!enabled}>Find trace</button>
+      <label><Text message="Trace ID" /> <input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={ui("32 hexadecimal characters")} /></label>
+      <button type="submit" disabled={!enabled}><Text message="Find trace" /></button>
     </form>
-    {error && <p className="error" role="alert">{error}</p>}
+    {error && <p className="error" role="alert"><ErrorDetails error={error} /></p>}
     {id && enabled && <TraceResult key={attempt} {...{ source, active, id }} />}
     <FleetExplain key={String(enabled)} onAiSettings={onAiSettings} explanation={{
       title: "Traces",

@@ -1,9 +1,9 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashSet, VecDeque},
     fs::{self, Metadata},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{atomic::{AtomicU64, Ordering}, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -17,170 +17,20 @@ const SIZE_BUDGET: Duration = Duration::from_secs(15);
 const MAX_CANDIDATES: usize = 750;
 static NEXT_SCAN_ID: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Deserialize)]
 struct Recipe {
-    label: &'static str,
-    markers: &'static [&'static str],
-    directories: &'static [&'static str],
+    label: String,
+    markers: Vec<String>,
+    directories: Vec<String>,
 }
 
-// Each marker belongs to the directory that owns the generated paths.
-const RECIPES: &[Recipe] = &[
-    Recipe {
-        label: "Rust",
-        markers: &["Cargo.toml"],
-        directories: &["target", ".xwin-cache"],
-    },
-    Recipe {
-        label: "Node.js",
-        markers: &["package.json"],
-        directories: &["node_modules", ".angular/cache", ".next/cache"],
-    },
-    Recipe {
-        label: "React Native",
-        markers: &["package.json"],
-        directories: &[
-            "android/build",
-            "android/app/build",
-            "android/.gradle",
-            "ios/build",
-            "ios/DerivedData",
-            "ios/Pods",
-            ".expo",
-            ".metro",
-        ],
-    },
-    Recipe {
-        label: "Unity",
-        markers: &["ProjectSettings/ProjectVersion.txt"],
-        directories: &["Library", "Temp", "Obj", "Logs"],
-    },
-    Recipe {
-        label: "Unreal Engine",
-        markers: &["*.uproject"],
-        directories: &["Binaries", "DerivedDataCache", "Intermediate", "Saved/Logs"],
-    },
-    Recipe {
-        label: "Godot",
-        markers: &["project.godot"],
-        directories: &[".godot"],
-    },
-    Recipe {
-        label: "Gradle",
-        markers: &[
-            "build.gradle",
-            "build.gradle.kts",
-            "settings.gradle",
-            "settings.gradle.kts",
-        ],
-        directories: &["build", ".gradle"],
-    },
-    Recipe {
-        label: "Maven",
-        markers: &["pom.xml"],
-        directories: &["target"],
-    },
-    Recipe {
-        label: "CMake",
-        markers: &["CMakeLists.txt"],
-        directories: &["build", "cmake-build-debug", "cmake-build-release"],
-    },
-    Recipe {
-        label: "SBT",
-        markers: &["build.sbt"],
-        directories: &["target", "project/target"],
-    },
-    Recipe {
-        label: "Stack",
-        markers: &["stack.yaml"],
-        directories: &[".stack-work"],
-    },
-    Recipe {
-        label: "Cabal",
-        markers: &["cabal.project", "*.cabal"],
-        directories: &["dist-newstyle"],
-    },
-    Recipe {
-        label: "Jupyter",
-        markers: &["*.ipynb"],
-        directories: &[".ipynb_checkpoints"],
-    },
-    Recipe {
-        label: "Python",
-        markers: &[
-            "pyproject.toml",
-            "requirements.txt",
-            "Pipfile",
-            "setup.py",
-            "*.py",
-        ],
-        directories: &[
-            "__pycache__",
-            "__pypackages__",
-            ".mypy_cache",
-            ".nox",
-            ".pytest_cache",
-            ".ruff_cache",
-            ".tox",
-            ".venv",
-            "venv",
-        ],
-    },
-    Recipe {
-        label: "Pixi",
-        markers: &["pixi.toml", "pixi.lock"],
-        directories: &[".pixi"],
-    },
-    Recipe {
-        label: "Composer",
-        markers: &["composer.json"],
-        directories: &["vendor"],
-    },
-    Recipe {
-        label: "Dart / Flutter",
-        markers: &["pubspec.yaml"],
-        directories: &[
-            "build",
-            ".dart_tool",
-            "linux/flutter/ephemeral",
-            "windows/flutter/ephemeral",
-        ],
-    },
-    Recipe {
-        label: "Elixir",
-        markers: &["mix.exs"],
-        directories: &["_build", ".elixir-tools", ".elixir_ls", ".lexical"],
-    },
-    Recipe {
-        label: "Swift",
-        markers: &["Package.swift"],
-        directories: &[".build"],
-    },
-    Recipe {
-        label: "Zig",
-        markers: &["build.zig"],
-        directories: &["zig-cache", ".zig-cache", "zig-out"],
-    },
-    Recipe {
-        label: ".NET",
-        markers: &["*.csproj", "*.fsproj", "*.vbproj"],
-        directories: &["bin", "obj"],
-    },
-    Recipe {
-        label: "Turborepo",
-        markers: &["turbo.json"],
-        directories: &[".turbo"],
-    },
-    Recipe {
-        label: "Terraform",
-        markers: &[".terraform.lock.hcl", "*.tf"],
-        directories: &[".terraform"],
-    },
-    Recipe {
-        label: "CocoaPods",
-        markers: &["Podfile"],
-        directories: &["Pods"],
-    },
-];
+fn recipes() -> &'static [Recipe] {
+    static RECIPES: OnceLock<Vec<Recipe>> = OnceLock::new();
+    RECIPES.get_or_init(|| {
+        serde_json::from_str(include_str!("../data/project-cleaner.json"))
+            .expect("project cleaner catalog is valid JSON")
+    })
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -252,7 +102,7 @@ fn project_matches(recipe: &Recipe, project: &Path, files: &HashSet<String>) -> 
             None if marker.contains('/') => fs::canonicalize(project.join(marker))
                 .is_ok_and(|path| path.starts_with(project) && file_at(&project.join(marker))),
             None => {
-                files.contains(*marker)
+                files.contains(marker)
                     || (cfg!(windows) && files.iter().any(|name| name.eq_ignore_ascii_case(marker)))
             }
         });
@@ -291,7 +141,7 @@ fn artifact_metadata(
 ) -> Option<Metadata> {
     let path = project.join(directory);
     let metadata = plain_descendant(project, &path, root)?;
-    let proof = match (recipe.label, directory) {
+    let proof = match (recipe.label.as_str(), directory) {
         ("CMake", _) => Some("CMakeCache.txt"),
         ("Python", ".venv" | "venv") => Some("pyvenv.cfg"),
         ("React Native", "ios/Pods") => {
@@ -389,11 +239,11 @@ pub fn scan(root: &Path) -> Result<ProjectScanPlan, String> {
                 }
             }
         }
-        for recipe in RECIPES {
+        for recipe in recipes() {
             if !project_matches(recipe, &project, &files) {
                 continue;
             }
-            for directory in recipe.directories {
+            for directory in &recipe.directories {
                 let path = project.join(directory);
                 if let Some(metadata) =
                     artifact_metadata(recipe, &project, directory, &root_metadata)
@@ -431,7 +281,7 @@ pub fn scan(root: &Path) -> Result<ProjectScanPlan, String> {
             let (size_bytes, size_complete) = dir_size_until(&target.path, deadline);
             ProjectArtifact {
                 id,
-                kind: target.recipe.label,
+                kind: &target.recipe.label,
                 project: display(&target.project),
                 folder: display(&target.path),
                 size_bytes,

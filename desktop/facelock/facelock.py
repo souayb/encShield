@@ -5,6 +5,8 @@ Commands:
   python facelock.py enroll [--person NAME] [--add] [--camera N]
                                                   capture a person's face (default person: Owner);
                                                   --add keeps their existing samples
+  python facelock.py enroll --angles --person NAME [--add]
+                                                  compare head angles while paused, --add saves training vectors
   python facelock.py test   [--camera N]          live preview with match scores, nothing gets locked
   python facelock.py run    [--camera N]          background monitor (pythonw.exe on Windows, the LaunchAgent on macOS)
   python facelock.py pause | resume               temporarily disable / re-enable locking
@@ -12,11 +14,12 @@ Commands:
 Commands used by the EncShield app (each prints one JSON object):
   status | events | evaluate                      state, recent locks, per-model quality
   photo ID                                        a lock's face photo as base64 JPEG
-  label ID --person NAME | --stranger             say who a lock was: teaches FaceLock
+  label ID --person NAME | --stranger             review a lock, learn from clear faces only
   person-remove NAME | person-rename OLD NEW
   model-add PATH --name NAME | model-use NAME | model-remove NAME
   set KEY VALUE                                   threshold, keep_lock_photos, photo_days, strikes_to_lock, camera
   save-rules JSON                                 save the detection rules together
+  train | apply-training TOKEN | reset-training    compare, enable or remove local metric training
   restart                                         restart the login task's monitor
 
 Everything stays local, under the folder holding this file (or FACELOCK_HOME):
@@ -28,20 +31,26 @@ Everything stays local, under the folder holding this file (or FACELOCK_HOME):
 import argparse
 import base64
 import ctypes
+import hashlib
 import json
 import logging
+import multiprocessing
 import os
 import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 
 import cv2
 import numpy as np
+import metric_training as metric
 
 # Raise with every change the app's page depends on, together with NEEDS_VERSION in src/components/FaceLock.tsx.
-VERSION = 4
+VERSION = 11
+TRAINING_VERSION = 9  # Keep valid profiles across unrelated monitor updates.
+CAMERA_STARTUP_SEC = 8
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Data folder. Tests point FACELOCK_HOME at a temporary folder.
 HOME = os.environ.get("FACELOCK_HOME") or HERE
@@ -59,6 +68,7 @@ PAUSE_FILE = P("PAUSED")
 LOG_FILE = P("facelock.log")
 STATE_FILE = P("state.json")
 STATS_FILE = P("stats.json")
+TRAINING_FILE = P("training.json")
 STAMP_FILE = P("people", ".stamp")  # touched whenever samples change, so the monitor reloads
 BUILTIN_MODEL = "sface"
 DEFAULT_PERSON = "Owner"
@@ -75,13 +85,12 @@ DEFAULTS = {
     "lock_on_clear_face": True,
     "check_interval_sec": 0.3,
     "detector_score": 0.8,
-    # Only judge faces looking roughly at the camera: turned or downward faces give bad
-    # crops that score low even for the owner (the main cause of false locks).
+    # The frontal range uses the configured threshold. Moderate angles require
+    # stronger evidence and extreme poses remain unverified.
     # Tune with "test", which shows y(aw) and p(itch) for each face.
     "max_yaw": 0.3,
     "pitch_range": [0.35, 0.75],
-    # Once you are recognised (or have just signed in), your face is followed by its position,
-    # so covering it with a hand or turning away does not lock. Lost for this long = forgotten.
+    # Only a verified match can start or renew a track for the passive face rules.
     "track_timeout_sec": 2,
     # Any OTHER face that cannot be checked (covered, turned) locks after this many checks (~3 s).
     "unclear_strikes_to_lock": 10,
@@ -89,11 +98,16 @@ DEFAULTS = {
     # --- Emergency path ---
     # Short pause after you sign back in, so the lock screen fading out is not misread.
     "unlock_grace_sec": 3,
-    # If you sign back in this many times after FaceLock locks (within trust_window_min),
-    # FaceLock trusts you and does not lock for trust_minutes, then resumes automatically.
+    # Repeated confirmed unlocks after FaceLock locks can pause every automatic rule.
+    "trust_enabled": True,
     "trust_after_signins": 2,
     "trust_window_min": 10,
     "trust_minutes": 10,
+    # Require usable video while watching an unlocked session.
+    "lock_on_camera_loss": False,
+    "camera_loss_sec": 5,
+    # Opt in to verifying the person at the keyboard on Windows.
+    "lock_on_unverified_input": False,
     # --- Models ---
     # The recognition model in use: "sface" (built in) or a name registered with model-add.
     "model": BUILTIN_MODEL,
@@ -113,9 +127,16 @@ RULE_LIMITS = {
     "check_interval_sec": ("Check interval", 0.1, 5, (int, float)),
     "strikes_to_lock": ("Clear face checks", 1, 60, (int,)),
     "unclear_strikes_to_lock": ("Unverified face checks", 1, 60, (int,)),
+    "trust_after_signins": ("Successful unlocks", 2, 10, (int,)),
+    "trust_window_min": ("Unlock window", 1, 60, (int,)),
+    "trust_minutes": ("FaceLock pause", 1, 60, (int,)),
+    "camera_loss_sec": ("Camera timeout", 3, 30, (int,)),
 }
-RULE_SWITCHES = ("lock_on_clear_face", "lock_on_unverified_face")
+TRUST_KEYS = ("trust_enabled", "trust_after_signins", "trust_window_min", "trust_minutes")
+RULE_SWITCHES = ("lock_on_clear_face", "lock_on_unverified_face", "trust_enabled", "lock_on_camera_loss",
+                 "lock_on_unverified_input")
 RULE_KEYS = (*RULE_LIMITS, *RULE_SWITCHES)
+FACE_EVENTS = ("clear", "unclear")
 
 
 def load_config():
@@ -180,26 +201,137 @@ LOCK_FILE = P("monitor.lock")  # macOS single-instance lock (flock), released wh
 LAUNCH_LABEL = "com.desktopanalyser.facelock"  # macOS LaunchAgent written by install.sh
 
 if IS_WINDOWS:
+    from ctypes import wintypes
+
     user32 = ctypes.windll.user32
     kernel32 = ctypes.windll.kernel32
-DESKTOP_SWITCHDESKTOP = 0x0100
+    wtsapi = ctypes.windll.wtsapi32
+    wtsapi.WTSQuerySessionInformationW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, ctypes.c_int,
+        ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD),
+    ]
+    wtsapi.WTSQuerySessionInformationW.restype = wintypes.BOOL
+    wtsapi.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+    wtsapi.WTSFreeMemory.restype = None
+
+    class SessionInfoPrefix(ctypes.Structure):
+        _fields_ = [("session_id", wintypes.ULONG), ("state", ctypes.c_int), ("flags", wintypes.LONG)]
+
+    class SessionInfoData(ctypes.Union):
+        # WTSINFOEX_LEVEL1 also contains LARGE_INTEGER timestamps with 8-byte alignment.
+        _fields_ = [("level1", SessionInfoPrefix), ("alignment", ctypes.c_longlong)]
+
+    class SessionInfoEx(ctypes.Structure):
+        _fields_ = [("level", wintypes.DWORD), ("data", SessionInfoData)]
+
+    class InputDevice(ctypes.Structure):
+        _fields_ = [("page", wintypes.USHORT), ("usage", wintypes.USHORT),
+                    ("flags", wintypes.DWORD), ("target", wintypes.HWND)]
+
+    user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                     ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                     wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, ctypes.c_void_p]
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.RegisterRawInputDevices.argtypes = [ctypes.POINTER(InputDevice), wintypes.UINT, wintypes.UINT]
+    user32.RegisterRawInputDevices.restype = wintypes.BOOL
+    user32.PeekMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT]
+    user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.DefWindowProcW.restype = ctypes.c_ssize_t
+    user32.DestroyWindow.argtypes = [wintypes.HWND]
+
+
+class KeyboardActivity:
+    """A presence signal only. Never fetch the input payload, key codes or text."""
+    def __init__(self):
+        self.window = None
+
+    def enable(self, enabled):
+        if not enabled:
+            if self.window:
+                remove = InputDevice(1, 6, 1, None)  # RIDEV_REMOVE
+                user32.RegisterRawInputDevices(ctypes.byref(remove), 1, ctypes.sizeof(remove))
+                user32.DestroyWindow(self.window)
+                self.window = None
+            return False
+        if not IS_WINDOWS:
+            return False
+        if not self.window:
+            # Use a message-only window on the monitor thread. Register the keyboard
+            # usage alone. Mouse motion must not trigger the typing rule.
+            window = user32.CreateWindowExW(0, "STATIC", "", 0, 0, 0, 0, 0, -3, None, None, None)
+            if not window:
+                return False
+            keyboard = InputDevice(1, 6, 0x100, window)  # RIDEV_INPUTSINK
+            if not user32.RegisterRawInputDevices(ctypes.byref(keyboard), 1, ctypes.sizeof(keyboard)):
+                user32.DestroyWindow(window)
+                return False
+            self.window = window
+        return True
+
+    def activity(self):
+        if not self.window:
+            return False
+        msg = wintypes.MSG()
+        active = False
+        while user32.PeekMessageW(ctypes.byref(msg), self.window, 0xFF, 0xFF, 1):  # WM_INPUT, PM_REMOVE
+            if msg.message == 0xFF:
+                active = True
+                user32.DefWindowProcW(msg.hWnd, msg.message, msg.wParam, msg.lParam)
+        return active
+
+
+class TypingCheck:
+    """Require a new verified frame after activity. Repeated input never extends a deadline."""
+    TIMEOUT = 1.0
+
+    def __init__(self):
+        self.since = None
+
+    def start(self, tick, startup_until=None):
+        if self.since is None:
+            self.since = tick
+            self.waiting = startup_until is not None
+            self.deadline = startup_until if self.waiting else tick + self.TIMEOUT
+            self.reason = "no_fresh_frame"
+
+    def video_ready(self, tick):
+        # Keep the original key time so the first frame itself can verify it.
+        if self.since is not None and self.waiting:
+            self.waiting = False
+            if tick < self.deadline:
+                self.deadline = tick + self.TIMEOUT
+
+    def expired(self, tick):
+        return self.since is not None and tick >= self.deadline
+
+    def verify(self, captured, scores, cfg):
+        if self.since is None or captured is None or captured <= self.since:
+            return
+        if not scores:
+            self.reason = "no_face"
+        elif any(s is None for s in scores):
+            self.reason = "unclear"
+        elif not all(s >= cfg["match_threshold"] for s in scores):
+            self.reason = "mismatch"
+        else:
+            self.since = None
 
 
 def lock_workstation():
     if IS_WINDOWS:
-        user32.LockWorkStation()
-        return
+        return bool(user32.LockWorkStation())
     if IS_MAC:
         try:
             # The same call as Control-Command-Q; works for a normal user, no permissions needed.
             login = ctypes.CDLL("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login")
             if login.SACLockScreenImmediate() == 0:
-                return
+                return True
         except (OSError, AttributeError):
             pass
         # Fallback: sleep the display; locks when "Require password immediately" is set.
         import subprocess
-        subprocess.run(["/usr/bin/pmset", "displaysleepnow"], capture_output=True)
+        return subprocess.run(["/usr/bin/pmset", "displaysleepnow"], capture_output=True).returncode == 0
+    return False
 
 
 def notify(text):
@@ -321,21 +453,29 @@ def _mac_screen_locked():
 
 
 def is_session_locked():
-    """True while the lock screen is up."""
+    """True while locked, False while unlocked, or None without a confirmed active session."""
     if IS_MAC:
         try:
             return _mac_screen_locked()
         except OSError:
-            return False
+            return None
     if not IS_WINDOWS:
         return False
-    h = user32.OpenDesktopW("Default", 0, False, DESKTOP_SWITCHDESKTOP)
-    if not h:
-        return True
+    data = ctypes.c_void_p()
+    size = wintypes.DWORD()
+    # WTS_CURRENT_SESSION, WTSSessionInfoEx. Reading this state does not switch desktops.
+    if not wtsapi.WTSQuerySessionInformationW(None, 0xFFFFFFFF, 25, ctypes.byref(data), ctypes.byref(size)):
+        return None
     try:
-        return not user32.SwitchDesktop(h)
+        if size.value < ctypes.sizeof(SessionInfoEx):
+            return None
+        info = ctypes.cast(data, ctypes.POINTER(SessionInfoEx)).contents
+        if info.level != 1 or info.data.level1.state != 0:  # WTSActive
+            return None
+        flags = info.data.level1.flags
+        return flags == 0 if flags in (0, 1) else None
     finally:
-        user32.CloseDesktop(h)
+        wtsapi.WTSFreeMemory(data)
 
 
 # ---------- Face processing ----------
@@ -380,10 +520,6 @@ class FaceEngine:
     def embed(self, frame, face):
         return self.embed_crop(self.align(frame, face))
 
-    @staticmethod
-    def best_score(feat, owner):
-        return float(np.max(owner @ feat.ravel()))
-
 
 def pose(face):
     """(yaw, pitch) from YuNet landmarks; about (0, 0.55) when looking straight at the camera."""
@@ -400,6 +536,36 @@ def frontal(face, cfg):
     return abs(yaw) <= cfg["max_yaw"] and lo <= pitch <= hi
 
 
+def face_view(face, cfg):
+    """Keep the original front view. Only score moderate turns with usable landmarks."""
+    if frontal(face, cfg):
+        return "front"
+    yaw, pitch = pose(face)
+    # Yaw is measured relative to projected eye spacing, which shrinks as
+    # the head turns. Keep absolute landmark floors to reject near profiles.
+    if not (np.isfinite(face).all() and face[2] >= 64 and face[3] >= 64
+            and face[-1] >= cfg["detector_score"] and abs(yaw) <= 1.05 and 0.10 <= pitch <= 0.98):
+        return None
+    _, _, w, h, rex, rey, lex, ley, _, _, _, rmy, _, lmy, _ = face
+    if abs(lex - rex) < max(10, w * 0.12) or (rmy + lmy - rey - ley) / 2 < max(10, h * 0.12):
+        return None
+    if abs(yaw) > cfg["max_yaw"]:
+        return "side_a" if yaw < 0 else "side_b"
+    return "up" if pitch < cfg["pitch_range"][0] else "down"
+
+
+def angle_cutoff(cfg):
+    return max(0.55, cfg["match_threshold"])
+
+
+def view_score(score, view, cfg):
+    # A weak score at an angle is inconclusive. Never turn it into a clear
+    # stranger sample or let a previous match satisfy a fresh typing check.
+    if np.isfinite(score) and (view == "front" or (view is not None and score >= angle_cutoff(cfg))):
+        return score
+    return None
+
+
 def iou(a, b):
     """Overlap of two face boxes, 0..1."""
     ax, ay, aw, ah = a[:4]
@@ -408,10 +574,14 @@ def iou(a, b):
     return float(inter / (aw * ah + bw * bh - inter))
 
 
-def look(eng, owner, frame, cfg):
-    """Near faces and their best scores against the allowed people (None = not facing the camera, cannot be checked)."""
-    near = [f for f in eng.faces(frame) if f[2] >= cfg["min_face_width"]]
-    return near, [eng.best_score(eng.embed(frame, f), owner) if frontal(f, cfg) else None for f in near]
+def look(eng, owner, frame, cfg, include_distant=False):
+    """Best allowed-person score for each relevant face. None means unverified."""
+    faces = [f for f in eng.faces(frame) if include_distant or f[2] >= cfg["min_face_width"]]
+    scores = []
+    for face in faces:
+        view = face_view(face, cfg)
+        scores.append(view_score(owner.score(eng.embed(frame, face)), view, cfg) if view else None)
+    return faces, scores
 
 
 def pick_owner(faces, scores, track, cfg):
@@ -422,7 +592,7 @@ def pick_owner(faces, scores, track, cfg):
     if track is None or not faces:
         return None
     best = max(range(len(faces)), key=lambda i: iou(faces[i], track))
-    return best if iou(faces[best], track) >= 0.3 else None
+    return best if scores[best] is None and iou(faces[best], track) >= 0.3 else None
 
 
 def newcomers(scores, me, cfg):
@@ -439,7 +609,7 @@ def offender(scores, me, cfg):
     return others[0] if others else None
 
 
-def open_camera(index, attempts=3):
+def open_camera(index, attempts=3, *, warmup=True):
     """Opens a camera, retrying briefly: a camera that's waking up (or was just released by
     another app) can fail the first open on macOS, then work a second later."""
     backend = cv2.CAP_DSHOW if IS_WINDOWS else cv2.CAP_AVFOUNDATION if IS_MAC else cv2.CAP_ANY
@@ -454,10 +624,13 @@ def open_camera(index, attempts=3):
             time.sleep(1)
     if cap is None:
         return None
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-    for _ in range(5):  # let auto-exposure settle
-        cap.read()
+    # Some DirectShow drivers reopen the device even for a no-op format change.
+    for prop, size in ((cv2.CAP_PROP_FRAME_WIDTH, 640), (cv2.CAP_PROP_FRAME_HEIGHT, 480)):
+        if not IS_WINDOWS or cap.get(prop) != size:
+            cap.set(prop, size)
+    if warmup:  # Enrollment and previews can discard frames while auto-exposure settles.
+        for _ in range(5):
+            cap.read()
     return cap
 
 
@@ -477,6 +650,181 @@ def camera_error(index, kind="open"):
 def grab(cap):
     ok, frame = cap.read()
     return frame if ok and frame is not None else None
+
+
+def usable_frame(frame):
+    """Reject missing, dark and near-uniform images, including bright shutter covers."""
+    if frame is None or not frame.size:
+        return False
+    sample = frame[::8, ::8]
+    if sample.ndim == 3:
+        sample = cv2.cvtColor(sample, cv2.COLOR_BGR2GRAY)
+    dark, bright = np.percentile(sample, (5, 95))
+    return bool(bright > 8 and bright - dark >= 6)
+
+
+def _camera_worker(pipe, camera, opener):
+    """Keep blocking native calls outside the Windows monitor. One frame per request."""
+    def exit_with_monitor():
+        multiprocessing.parent_process().join()
+        os._exit(0)  # The scheduled task may have been stopped during a driver call.
+
+    threading.Thread(target=exit_with_monitor, daemon=True).start()
+    cap = None
+    try:
+        while pipe.recv_bytes() == b"read":
+            if cap is None:
+                pipe.send(None)  # Imports have finished. The driver call starts now.
+                cap = opener(camera, attempts=1, warmup=False)
+            frame = grab(cap) if cap is not None else None
+            pipe.send((time.monotonic(), frame))
+            if frame is None:
+                return
+    except (EOFError, OSError):
+        pass  # The monitor released this camera.
+    finally:
+        pipe.close()
+        if cap is not None:
+            cap.release()
+
+
+class WindowsCapture:
+    """A stalled open/read/release can be cancelled even if OpenCV never returns."""
+    LAUNCH_SEC = 30  # Worker hang detection only. The monitor independently enforces 8 s.
+    FIRST_READ_SEC = 4.5  # Leave room to reopen the same device within 8 seconds.
+    READ_SEC = 1.5
+
+    def __init__(self, camera, opener):
+        ctx = multiprocessing.get_context("spawn")
+        self.pipe, child = ctx.Pipe()
+        self.process = ctx.Process(target=_camera_worker, args=(child, camera, opener), daemon=True)
+        try:
+            self.process.start()
+        finally:
+            child.close()
+        self.first = True
+
+    def read_frame(self, cancelled):
+        # A slow interpreter launch must not consume the driver retry budget.
+        # The monitor still enforces the original start and loss deadlines.
+        deadline = time.monotonic() + (self.LAUNCH_SEC if self.first else self.READ_SEC)
+        self.pipe.send_bytes(b"read")
+        while not cancelled():
+            if self.pipe.poll(0.05):
+                response = self.pipe.recv()
+                if response is not None:
+                    return response
+                self.first = False
+                deadline = min(deadline, time.monotonic() + self.FIRST_READ_SEC)
+                continue
+            if time.monotonic() >= deadline:
+                raise TimeoutError("camera driver did not respond")
+        return None, None
+
+    def release(self):
+        self.pipe.close()
+        self.process.join(0.15)
+        if self.process.is_alive():
+            self.process.terminate()
+            self.process.join(0.25)
+        if not self.process.is_alive():
+            self.process.close()
+
+
+class CameraFeed:
+    """The monitor keeps checking for camera loss while a driver call is blocked."""
+    def __init__(self, *, isolated=IS_WINDOWS, opener=None):
+        self._isolated = isolated
+        self._open = opener or open_camera
+        self._changed = threading.Condition()
+        self._camera = self._standby = None
+        self._generation = 0
+        self._frame = self._previous = None
+        self._last_usable = None
+        self._status = "off"
+        threading.Thread(target=self._capture, name="FaceLock camera", daemon=True).start()
+
+    def request(self, camera, *, standby=None):
+        # Preload Python and OpenCV while locked. The worker cannot open the
+        # device until the monitor asks for a frame after Windows unlocks.
+        if not self._isolated or camera is not None:
+            standby = None
+        with self._changed:
+            if (self._camera, self._standby) != (camera, standby):
+                self._camera, self._standby = camera, standby
+                self._generation += 1
+                self._frame = self._previous = self._last_usable = None
+                self._status = "starting" if camera is not None else "off"
+                self._changed.notify()
+
+    def snapshot(self):
+        with self._changed:
+            return self._frame, self._last_usable, self._status
+
+    def _capture(self):
+        while True:
+            with self._changed:
+                self._changed.wait_for(lambda: self._camera is not None or self._standby is not None)
+                camera = self._camera if self._camera is not None else self._standby
+                generation = self._generation
+            cap = None
+            stalled = False
+            try:
+                # The very first frame, even a black one, ends the startup allowance.
+                cap = (WindowsCapture(camera, self._open) if self._isolated
+                       else self._open(camera, attempts=1, warmup=False))
+                with self._changed:
+                    self._changed.wait_for(lambda: self._standby != camera)
+                    if self._camera != camera:
+                        continue
+                    generation = self._generation
+                while cap is not None:
+                    with self._changed:
+                        if self._generation != generation:
+                            break
+                    if self._isolated:
+                        captured, frame = cap.read_frame(lambda: self._generation != generation)
+                    else:
+                        frame = grab(cap)
+                        captured = time.monotonic()
+                    if frame is None:
+                        break
+                    available = usable_frame(frame)
+                    with self._changed:
+                        if self._generation != generation:
+                            break
+                        # Some drivers return the last valid image indefinitely.
+                        # A duplicate frame cannot refresh either verification timer.
+                        if not available:
+                            self._status = "dark or uniform"
+                            self._frame = None
+                        elif not np.array_equal(frame, self._previous):
+                            self._status = "live"
+                            # Reopening a stalled driver can return the same cached image.
+                            self._frame = self._previous = frame
+                            self._last_usable = captured
+                        else:
+                            self._status = "repeated frame"
+                        self._changed.wait_for(lambda: self._generation != generation, timeout=0.1)
+            except TimeoutError:
+                stalled = True
+                logging.warning("Camera %s did not respond, retrying the same device", camera)
+            except Exception:
+                logging.exception("Camera capture failed")
+            finally:
+                # Reopening after an error must never restart the startup timer.
+                with self._changed:
+                    if (self._generation == generation and self._camera is not None
+                            and not (stalled and self._status == "starting")):
+                        self._status = "open or read failed"
+                        self._frame = None
+                if cap is not None:
+                    try:
+                        cap.release()
+                    except Exception:
+                        logging.exception("Camera could not be released")
+            with self._changed:
+                self._changed.wait_for(lambda: self._generation != generation, timeout=0.05 if stalled else 0.5)
 
 
 # ---------- Allowed people ----------
@@ -578,7 +926,7 @@ def event_path(event_id, ext="json"):
     return P("events", f"{event_id}.{ext}")
 
 
-def record_lock(cfg, kind, score, model, crop=None, embedding=None, now=None):
+def record_lock(cfg, kind, score, model, crop=None, embedding=None, now=None, *, reason=None):
     """Stores one lock: numbers always, the face photo only if keep_lock_photos. Returns its id."""
     now = now or time.time()
     os.makedirs(P("events"), exist_ok=True)
@@ -588,7 +936,7 @@ def record_lock(cfg, kind, score, model, crop=None, embedding=None, now=None):
         cv2.imwrite(P("events", event_id + ".jpg"), crop)
     event = {
         "id": event_id, "time": now, "kind": kind, "score": None if score is None else round(float(score), 4),
-        "model": model, "signin_after": None, "label": None,
+        "model": model, "signin_after": None, "label": None, "reason": reason,
         # Numbers, not a picture: lets a label teach FaceLock even when photos are off.
         "embedding": None if embedding is None else [round(float(x), 5) for x in embedding],
     }
@@ -625,7 +973,8 @@ def list_events(limit=200):
         except (OSError, ValueError):
             continue
         event["has_photo"] = os.path.exists(os.path.join(folder, name[:-5] + ".jpg"))
-        event["can_teach"] = event.pop("embedding", None) is not None or event["has_photo"]
+        embedding = event.pop("embedding", None)
+        event["can_teach"] = event.get("kind") == "clear" and bool(embedding or event["has_photo"])
         out.append(event)
     return out
 
@@ -648,6 +997,8 @@ def purge_events(cfg, now=None):
 
 def is_false_lock(event):
     """A lock of an allowed person: labelled as one, or (unlabelled) signed back in within 30 s."""
+    if event.get("kind", "clear") not in FACE_EVENTS:
+        return False
     if event.get("label"):
         return event["label"] != "stranger"
     return event.get("signin_after") is not None and event["signin_after"] <= 30
@@ -695,9 +1046,10 @@ class Stats:
             pass
 
 
-def set_state(state, until=None):
+def set_state(state, until=None, keyboard=False):
     try:
-        write_json(STATE_FILE, {"state": state, "until": until, "time": time.time()})
+        write_json(STATE_FILE, {"state": state, "until": until, "time": time.time(),
+                                "version": VERSION, "keyboard_active": keyboard})
     except OSError:
         pass
 
@@ -740,6 +1092,8 @@ def cmd_cameras(cfg, args):
 
 def cmd_enroll(cfg, args):
     name = check_name(args.person or DEFAULT_PERSON)
+    if getattr(args, "angles", False):
+        return guided_angles(runtime_config(cfg), name, args.add)
     specs = model_specs(cfg)
     eng = FaceEngine(cfg, models=list(specs))
     resume = borrow_camera()
@@ -787,11 +1141,319 @@ def cmd_enroll(cfg, args):
     out({"ok": True, "person": name, "added": len(crops), "samples": len(person_samples(name, active_model(cfg)))})
 
 
+def stranger_samples(model):
+    path = P("strangers", model + ".npy")
+    return np.load(path, allow_pickle=False) if os.path.exists(path) else np.zeros((0, 0), np.float32)
+
+
+def angle_path(name, model):
+    return P("people", name, "angles", model + ".npy")
+
+
+def angle_samples(name, model, base):
+    path = angle_path(name, model)
+    if not os.path.isfile(path):
+        return base[:0]
+    rows = np.load(path, allow_pickle=False)
+    if rows.ndim != 2 or rows.shape[1:] != base.shape[1:]:
+        raise ValueError("Incompatible angle samples.")
+    return rows
+
+
+def save_angles(cfg, name, rows, token):
+    """Add verified positives to the training set only, never to the live gallery."""
+    model = active_model(cfg)
+    if name not in people() or training_data(load_config())[2] != token:
+        fail("Samples or settings changed. Start the guided capture again.")
+    if not len(rows):
+        return 0
+    base = person_samples(name, model)
+    new = metric.distinct(rows)
+    if not len(base) or new.shape[1] != base.shape[1]:
+        fail("Enroll this person before adding angles.")
+    if (np.max(new @ base.T, axis=1) < angle_cutoff(cfg)).any():
+        fail("An angle could not be verified against this person's original samples.")
+    old = angle_samples(name, model, base)
+    combined = metric.distinct(np.vstack([old, new])).astype(np.float32)
+    added = len(combined) - len(old)
+    if added <= 0:
+        return 0
+    path = angle_path(name, model)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=os.path.dirname(path), delete=False) as tmp:
+        np.save(tmp, combined, allow_pickle=False)
+    os.replace(tmp.name, path)
+    touch_samples()
+    return added
+
+
+def training_data(cfg):
+    """Bind the preview to the model, cutoff, labels and exact local sample data."""
+    model = active_model(cfg)
+    spec = model_specs(cfg)[model]
+    names = people()
+    groups = [person_samples(name, model) for name in names]
+    negatives = stranger_samples(model)
+    path = spec["path"]
+    stamp = os.stat(path).st_mtime_ns if os.path.isfile(path) else None
+    digest = hashlib.sha256(json.dumps([TRAINING_VERSION, model, spec, stamp, names], sort_keys=True).encode())
+    for rows in [*groups, negatives]:
+        digest.update(str((rows.shape, rows.dtype)).encode())
+        digest.update(rows.tobytes())
+    angles = [angle_samples(n, model, g) for n, g in zip(names, groups)]
+    for i, rows in enumerate(angles):
+        if len(rows):
+            digest.update(str(("angles", i, rows.shape, rows.dtype, angle_cutoff(runtime_config(cfg)))).encode())
+            digest.update(rows.tobytes())
+    return groups, negatives, digest.hexdigest(), angles
+
+
+def active_weights(cfg, token, dim):
+    """Invalid or obsolete profiles must fall back to the original matcher."""
+    profile = read_json(TRAINING_FILE, None)
+    if not isinstance(profile, dict) or profile.get("token") != token or profile.get("model") != active_model(cfg):
+        return None
+    try:
+        weights = np.asarray(profile["weights"], dtype=np.float32)
+    except (ValueError, KeyError, TypeError, OverflowError):
+        return None
+    if (weights.shape != (dim,) or not np.isfinite(weights).all()
+            or weights.min() < np.float32(metric.MIN_WEIGHT) or weights.max() > np.float32(metric.MAX_WEIGHT)):
+        return None
+    return weights
+
+
+def training_status(cfg):
+    groups, negatives, token, angles = training_data(cfg)
+    try:
+        smallest = min((len(metric.distinct(group)) for group in groups), default=0)
+        count = len(metric.distinct(negatives))
+    except ValueError:
+        # A bad training sample should not prevent editing the other detection rules.
+        smallest = count = 0
+    active = bool(smallest and active_weights(cfg, token, groups[0].shape[1]) is not None)
+    return {"active": active, "saved": os.path.exists(TRAINING_FILE),
+            "min_person": metric.MIN_PERSON, "min_strangers": metric.MIN_STRANGERS,
+            "smallest_group": smallest, "strangers": count,
+            "angles": sum(map(len, angles)), "angle_cutoff": angle_cutoff(runtime_config(cfg))}
+
+
+def cmd_train(cfg, args):
+    groups, strangers, token, angles = training_data(cfg)
+    if args.target != active_model(cfg):
+        fail("The active model changed. Refresh FaceLock and try again.")
+    if args.command == "apply-training" and args.value != token:
+        fail("Samples or settings changed. Train again to compare the new results.")
+    try:
+        weights, report = metric.compare([metric.distinct(g) for g in groups], metric.distinct(strangers),
+                                         runtime_config(cfg)["match_threshold"],
+                                         angles=[metric.distinct(a) for a in angles],
+                                         angle_cutoff=angle_cutoff(runtime_config(cfg)))
+    except ValueError as exc:
+        fail(str(exc))
+    if args.command == "apply-training":
+        if not report["eligible"]:
+            fail("This result did not pass the comparison.")
+        if training_data(load_config())[2] != token:
+            fail("Samples or settings changed. Train again to compare the new results.")
+        # Never accept weights supplied by a client or alter the underlying embeddings.
+        write_json(TRAINING_FILE, {"model": active_model(cfg), "token": token, "weights": weights.tolist()})
+    out({"ok": True, "token": token, **report})
+
+
+def cmd_reset_training(cfg, args):
+    try:
+        os.remove(TRAINING_FILE)
+    except FileNotFoundError:
+        pass
+    out({"ok": True})
+
+
+class Gallery:
+    """Apply the same metric to saved templates and live queries, never to stored data."""
+    def __init__(self, cfg):
+        model = active_model(cfg)
+        samples, _ = allowed_samples(model)
+        self.weights = None
+        if len(samples) and os.path.exists(TRAINING_FILE):
+            self.weights = active_weights(cfg, training_data(cfg)[2], samples.shape[1])
+        self.rows = metric.project(samples, self.weights)
+
+    def __len__(self):
+        return len(self.rows)
+
+    def score(self, embedding):
+        return float(np.max(self.rows @ metric.project(embedding.ravel(), self.weights)))
+
+
 def load_allowed(cfg):
-    owner, _ = allowed_samples(active_model(cfg))
-    if not len(owner):
+    owner = Gallery(cfg)
+    if not owner:
         sys.exit("No enrolled face for this model. Run:  python facelock.py enroll")
     return owner
+
+
+class AngleTrial:
+    """Compare both pose checks on identical frames. No keyboard listener or lock requests."""
+    def __init__(self, cfg, name, engine):
+        self.cfg, self.engine = cfg, engine
+        self.gallery = load_allowed(cfg)
+        self.base = person_samples(name, engine.model)
+        if not len(self.base):
+            fail("Enroll this person before testing angles.")
+        self.templates = metric.project(self.base, self.gallery.weights)
+        self.frames = self.current = self.original = self.missing = self.multiple = 0
+        self.unclear = self.weak = 0
+        self.turns, self.samples = [], {}
+        self.last_sample = -1
+        self.checks = [TypingCheck(), TypingCheck()]
+        self.timeouts = [0, 0]
+
+    def tick(self, now):
+        for i, check in enumerate(self.checks):
+            if check.expired(now):
+                self.timeouts[i] += 1
+                check.since = None
+            check.start(now)
+
+    def assess(self, frame, captured):
+        faces = self.engine.faces(frame)
+        self.frames += 1
+        self.missing += int(not faces)
+        self.multiple += int(len(faces) > 1)
+        old, new = [], []
+        label = "No face detected" if not faces else "Only one person should be in view"
+        for face in faces:
+            view = face_view(face, self.cfg)
+            value = None
+            if view:
+                row = self.engine.embed(frame, face)
+                value = view_score(self.gallery.score(row), view, self.cfg)
+            old.append(value if view == "front" else None)
+            new.append(value)
+            if len(faces) != 1:
+                continue
+            if not view:
+                self.unclear += 1
+                label = "Move closer or turn back slightly"
+                continue
+            # A match to a different allowed person cannot train this profile.
+            score = float(np.max(self.templates @ metric.project(row, self.gallery.weights)))
+            accepted = view_score(score, view, self.cfg)
+            if accepted is None or accepted < self.cfg["match_threshold"] or not np.isfinite(score):
+                self.weak += 1
+                label = "Unverified   %.3f" % score
+                continue
+            self.current += 1
+            self.original += int(view == "front")
+            label = ("Front" if view == "front" else "Angle") + " matched   %.3f" % score
+            if view != "front":
+                self.turns.append(score)
+                bucket = self.samples.setdefault(view, [])
+                if (captured - self.last_sample >= 0.35 and len(bucket) < 8
+                        and min(score, float(np.max(self.base @ row))) >= angle_cutoff(self.cfg)
+                        and not any(float(other @ row) > 0.99999 for other in bucket)):
+                    bucket.append(row)
+                    self.last_sample = captured
+        for check, scores in zip(self.checks, (old, new)):
+            if not check.expired(time.monotonic()):
+                check.verify(captured, scores, self.cfg)
+        return label
+
+    def report(self):
+        return {"frames": self.frames, "original": self.original, "matched": self.current,
+                "angles": len(self.turns), "no_face": self.missing, "multiple": self.multiple,
+                "unclear": self.unclear, "weak": self.weak, "timeouts": self.timeouts,
+                "angle_range": np.round([min(self.turns), max(self.turns)], 3).tolist() if self.turns else [],
+                "angle_cutoff": angle_cutoff(self.cfg), "cutoff": self.cfg["match_threshold"]}
+
+
+def angles_paused():
+    if not is_paused():
+        return False
+    state = read_json(STATE_FILE, {})
+    return not monitor_running() or (state.get("state") == "paused" and not state.get("keyboard_active"))
+
+
+def guided_angles(cfg, name, save):
+    """Read-only live comparison unless the user specifically selected Add angles."""
+    if not angles_paused():
+        fail("Pause FaceLock before testing head angles.")
+    if name not in people():
+        fail("Choose an enrolled person.")
+    token = training_data(cfg)[2]
+    trial = AngleTrial(cfg, name, FaceEngine(cfg))
+    title = "FaceLock  |  Head angles  |  Locking paused"
+    cv2.namedWindow(title, cv2.WINDOW_AUTOSIZE)
+    cv2.setWindowProperty(title, cv2.WND_PROP_TOPMOST, 1)
+    start = threading.Event()
+    cv2.setMouseCallback(title, lambda event, *_: start.set() if event == cv2.EVENT_LBUTTONUP else None)
+    feed = CameraFeed()
+    steps = [(5, "Look at the camera"), (11, "Turn slowly to one side"),
+             (17, "Turn slowly to the other side"), (22, "Look slightly down, then up"),
+             (28, "Look at your screen as usual")]
+
+    def show(prompt, message, frame=None):
+        canvas = np.full((592, 640, 3), (36, 31, 26), np.uint8)
+        if frame is not None:
+            canvas[54:534] = cv2.resize(cv2.flip(frame, 1), (640, 480))
+        else:
+            cv2.putText(canvas, "Head angle training" if save else "Head angle preview",
+                        (102, 300), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 202, 119), 2, cv2.LINE_AA)
+        for text, y in ((prompt, 35), (message, 570)):
+            cv2.putText(canvas, text, (14, y), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (246, 239, 230), 2, cv2.LINE_AA)
+        cv2.imshow(title, canvas)
+        if cv2.waitKey(20) & 255 in (27, ord("q")) or cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) < 1:
+            fail("Cancelled. No samples saved.")
+        if not is_paused():
+            fail("FaceLock resumed. Capture stopped without saving.")
+
+    try:
+        until = time.monotonic() + 120
+        print("Head angle window ready. Click to start.", file=sys.stderr, flush=True)
+        while not start.is_set():
+            if time.monotonic() >= until:
+                fail("Timed out. No samples saved.")
+            show("Click to start   /   Esc to cancel",
+                 "Save verified vectors locally. No photos." if save else "Preview only. No samples saved.")
+        if not angles_paused():
+            fail("Pause FaceLock before testing head angles.")
+        opened = time.monotonic()
+        feed.request(cfg["camera"])
+        first = previous = None
+        image, label = None, "Starting camera"
+        while True:
+            now = time.monotonic()
+            frame, stamp, status = feed.snapshot()
+            if first is None:
+                if frame is None:
+                    if now - opened > 16:
+                        fail(camera_error(cfg["camera"], "picture"))
+                    show("Waiting for camera", status)
+                    continue
+                first = now
+            elapsed = now - first
+            if elapsed >= steps[-1][0]:
+                break
+            trial.tick(now)
+            if frame is not None and stamp != previous:
+                previous, image = stamp, frame
+                label = trial.assess(frame, stamp)
+            if frame is None or now - stamp > 0.6:
+                image, label = None, "Waiting for fresh video"
+            end, prompt = next(step for step in steps if elapsed < step[0])
+            show(f"{prompt}    {int(end - elapsed) + 1}s", label + "    /    Esc to cancel", image)
+    finally:
+        feed.request(None)
+        cv2.destroyAllWindows()
+        until = time.monotonic() + 2
+        while multiprocessing.active_children() and time.monotonic() < until:
+            time.sleep(0.05)
+    if not angles_paused():
+        fail("FaceLock resumed. Capture stopped without saving.")
+    rows = [row for bucket in trial.samples.values() for row in bucket]
+    added = save_angles(cfg, name, rows, token) if save else 0
+    out({"ok": True, **trial.report(), "added": added, "first_frame_sec": round(first - opened, 2)})
 
 
 def cmd_test(cfg, args):
@@ -811,7 +1473,7 @@ def cmd_test(cfg, args):
             track = None
         near, scores = look(eng, owner, frame, cfg)
         me = pick_owner(near, scores, track, cfg)
-        if me is not None:
+        if me is not None and scores[me] is not None:
             track, track_time = near[me], now
         for i, (f, s) in enumerate(zip(near, scores)):
             x, y, w, h = map(int, f[:4])
@@ -833,7 +1495,33 @@ def cmd_test(cfg, args):
 
 def data_version():
     """Changes whenever the config or anybody's samples change: the monitor then reloads both."""
-    return tuple(os.path.getmtime(p) if os.path.exists(p) else 0 for p in (CONFIG_FILE, STAMP_FILE))
+    return tuple(os.stat(p).st_mtime_ns if os.path.exists(p) else 0
+                 for p in (CONFIG_FILE, STAMP_FILE, TRAINING_FILE))
+
+
+def request_lock(feed):
+    """Wait for Windows or macOS to confirm the lock before counting any later unlock."""
+    if not lock_workstation():
+        return False
+    for _ in range(30):
+        if is_session_locked() is True:
+            feed.request(None)
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def log_observed_lock(cfg, feed, kind, score, model, crop=None, embedding=None, *, reason=None):
+    if not request_lock(feed):
+        logging.warning("Could not confirm the requested workstation lock (%s)", kind)
+        return None
+    locked_at = time.monotonic()
+    try:
+        lock_id = record_lock(cfg, kind, score, model, crop, embedding, reason=reason)
+    except (OSError, cv2.error):
+        logging.exception("Could not save FaceLock event")
+        lock_id = None
+    return lock_id, locked_at, kind
 
 
 def cmd_run(cfg, args):
@@ -850,34 +1538,44 @@ def cmd_run(cfg, args):
     purge_events(cfg)
     stats, version, last_purge = Stats(), data_version(), time.time()
     camera = args.camera
-    cap, strikes, unclear = None, 0, 0
+    feed = CameraFeed()
+    keyboard = KeyboardActivity()
+    typing = TypingCheck()
+    keyboard_active = False
+    camera_started, active_camera, last_frame = None, None, None
+    unlock_startup_until = None
+    next_check = 0.0
+    strikes = unclear = 0
     track, track_time = None, 0.0   # last box of the allowed person's face, followed across frames
-    seed_until = time.time() + 10   # just after login: the person in front is the owner
     was_locked = False
-    pending_lock = None       # (lock id, time): FaceLock locked the PC and waits for the owner to sign back in
-    signins = []              # times the owner signed back in after a FaceLock lock
+    pending_lock = None       # (lock id, time, reason) for an observed FaceLock lock
+    signins = []
     grace_until = trust_until = 0.0
-    trust_window = cfg["trust_window_min"] * 60
     state = None
     while True:
         try:
             now = time.time()
+            tick = time.monotonic()
             if data_version() != version:
                 # The app changed the settings, the model, or somebody's samples: pick them up.
                 version = data_version()
                 new_cfg = runtime_config(load_config())
-                new_owner, _ = allowed_samples(active_model(new_cfg))
+                new_owner = Gallery(new_cfg)
                 if len(new_owner):
                     if active_model(new_cfg) != eng.model:
                         eng = FaceEngine(new_cfg)
                     if new_cfg["camera"] != cfg["camera"]:
                         camera = new_cfg["camera"]
-                        if cap is not None:
-                            cap.release(); cap = None
-                    if detection_rules(new_cfg, new_cfg["match_threshold"]) != detection_rules(cfg, cfg["match_threshold"]):
+                    if (not np.array_equal(new_owner.weights, owner.weights)
+                            or detection_rules(new_cfg, new_cfg["match_threshold"]) != detection_rules(cfg, cfg["match_threshold"])):
                         strikes = unclear = 0
+                        track = None
+                        next_check = tick
+                    if any(new_cfg[key] != cfg[key] for key in TRUST_KEYS):
+                        signins, trust_until = [], 0.0
+                    if new_cfg["lock_on_camera_loss"] and not cfg["lock_on_camera_loss"]:
+                        camera_started = tick
                     cfg, owner, eng.cfg = new_cfg, new_owner, new_cfg
-                    trust_window = cfg["trust_window_min"] * 60
                     logging.info("Reloaded (model %s, threshold %.3f, %d samples)", eng.model, cfg["match_threshold"], len(owner))
                 else:
                     logging.warning("Ignored a change that left nobody enrolled for model %s", active_model(new_cfg))
@@ -885,72 +1583,134 @@ def cmd_run(cfg, args):
                 purge_events(cfg); last_purge = now
             stats.flush()
 
-            locked = is_session_locked()
-            if was_locked and not locked:
-                # Whoever just signed in is the owner, even with their face half hidden.
-                seed_until = now + cfg["unlock_grace_sec"] + 10
-            was_locked = locked
+            locked, paused = is_session_locked(), is_paused()
+            just_unlocked = was_locked and locked is False
+            if just_unlocked:
+                grace_until = tick + cfg["unlock_grace_sec"]
+            if locked is not None:
+                was_locked = locked
 
-            # Owner signed back in (PIN / password / Hello) after one of our locks = proof of identity.
-            if pending_lock and not locked:
-                lock_id, locked_at = pending_lock
+            if pending_lock and locked is False:
+                lock_id, locked_at, reason = pending_lock
                 pending_lock = None
-                update_event(lock_id, signin_after=round(now - locked_at, 1))
-                signins = [t for t in signins if now - t < trust_window] + [now]
-                grace_until = now + cfg["unlock_grace_sec"]
-                logging.info("Owner signed back in after FaceLock lock (%d of %d)",
-                             len(signins), cfg["trust_after_signins"])
-                if len(signins) >= cfg["trust_after_signins"]:
-                    trust_until = now + cfg["trust_minutes"] * 60
-                    signins = []
-                    logging.info("TRUSTED for %d min (signed in %d times after locks)",
-                                 cfg["trust_minutes"], cfg["trust_after_signins"])
-                    notify(f"You signed in {cfg['trust_after_signins']} times after FaceLock locked the PC.\n\n"
-                           f"FaceLock will not lock for the next {cfg['trust_minutes']} minutes, then resumes "
-                           "automatically.\n\nIf it keeps misrecognising you, open EncShield > FaceLock and "
-                           "mark those locks as you.")
+                if lock_id:
+                    try:
+                        update_event(lock_id, signin_after=round(tick - locked_at, 1))
+                    except (OSError, SystemExit):
+                        logging.warning("Could not update FaceLock event %s", lock_id)
+                # Only a lock requested and confirmed by this monitor sets pending_lock.
+                # Consume it once, regardless of which automatic rule caused the lock.
+                if cfg["trust_enabled"] and not paused:
+                    window = cfg["trust_window_min"] * 60
+                    signins = [t for t in signins if tick - t < window] + [tick]
+                    logging.info("Session unlocked after FaceLock (%s, %d of %d)", reason, len(signins), cfg["trust_after_signins"])
+                    if len(signins) >= cfg["trust_after_signins"]:
+                        trust_until = tick + cfg["trust_minutes"] * 60
+                        signins = []
+                        logging.info("All FaceLock rules paused for %d min", cfg["trust_minutes"])
+                        notify(f"All FaceLock rules are paused. Checks will resume in {cfg['trust_minutes']} minutes.")
 
-            if trust_until and now >= trust_until:
+            if trust_until and tick >= trust_until:
                 trust_until = 0.0
-                logging.info("Trust period ended - watching again")
+                logging.info("FaceLock automatic pause ended")
 
-            new_state = ("paused" if is_paused() else "locked" if locked else "trusted" if now < trust_until else "watching")
-            if new_state != state:
+            new_state = ("paused" if paused else "inactive" if locked is None else "locked" if locked else
+                         "trusted" if tick < trust_until else "watching")
+            watching = new_state == "watching"
+            want_keyboard = cfg["lock_on_unverified_input"] and watching
+            ready = keyboard.enable(want_keyboard)
+            state_changed = new_state != state
+            if state_changed or ready != keyboard_active:
                 state = new_state
-                set_state(state, trust_until if state == "trusted" else None)
+                keyboard_active = ready
+                set_state(state, now + trust_until - tick if state == "trusted" else None, keyboard_active)
+            if not want_keyboard:
+                typing.since = None
 
-            if state != "watching":
-                # Not watching: release the camera so Windows Hello, Teams etc. can use it.
-                if cap is not None:
-                    cap.release(); cap = None
+            desired_camera = camera if watching else None
+            if state_changed or desired_camera != active_camera:
+                standby = camera if new_state in ("locked", "trusted") else None
+                feed.request(desired_camera, standby=standby)
+            if desired_camera != active_camera:
+                active_camera = desired_camera
+                camera_started = tick if watching else None
+                unlock_startup_until = tick + CAMERA_STARTUP_SEC if just_unlocked and watching else None
+                last_frame = None
+            if not watching:
                 strikes = unclear = 0
                 track = None
                 time.sleep(1)
                 continue
-            if now < grace_until:
+
+            frame, last_usable, camera_status = feed.snapshot()
+            # Only the camera request immediately following an observed unlock
+            # can defer typing. Retries and repeated keys share its original limit.
+            if camera_status != "starting" or (unlock_startup_until is not None and tick >= unlock_startup_until):
+                unlock_startup_until = None
+            if want_keyboard and keyboard.activity():
+                typing.start(tick, unlock_startup_until)
+            if unlock_startup_until is None:
+                typing.video_ready(last_usable or tick)
+            healthy_since = max(camera_started, last_usable or camera_started)
+            timeout = cfg["camera_loss_sec"]
+            if camera_status == "starting":
+                timeout = max(timeout, CAMERA_STARTUP_SEC)
+            camera_lost = cfg["lock_on_camera_loss"] and tick - healthy_since >= timeout
+            if camera_lost or typing.expired(tick):
+                reason = "camera" if camera_lost else "keyboard"
+                logging.info("Unable to verify presence (%s) - locking workstation (camera %s, %s, %.1fs since usable video or start)",
+                             reason, camera, camera_status, tick - healthy_since)
+                detail = {"starting": "startup", "dark or uniform": "dark", "repeated frame": "frozen",
+                          "open or read failed": "offline"}.get(camera_status)
+                if detail is None:
+                    detail = "no_fresh_frame" if camera_lost else typing.reason
+                pending_lock = log_observed_lock(cfg, feed, reason, None, eng.model, reason=detail)
+                if pending_lock:
+                    was_locked, active_camera = True, None
+                    typing.since = None
+                    keyboard.enable(False)
                 strikes = unclear = 0
-                time.sleep(0.5)
+                track = None
+                time.sleep(0.2)
                 continue
-            if cap is None:
-                cap = open_camera(camera)
-                if cap is None:
-                    time.sleep(5)  # camera busy or unplugged; retry
-                    continue
-            frame = grab(cap)
-            if frame is None:
-                cap.release(); cap = None
-                time.sleep(2)
+            delay = 0.05 if want_keyboard else 0.2
+            face_checks = tick >= grace_until
+            if not face_checks:
+                strikes = unclear = 0
+                track = None
+            scheduled = face_checks and tick >= next_check
+            # A single tap must survive until a fresh frame or the deadline, even
+            # during the unlock grace period or with a long passive interval.
+            if not scheduled and typing.since is None:
+                time.sleep(min(delay, next_check - tick) if face_checks else delay)
                 continue
+            if frame is None or frame is last_frame:
+                time.sleep(delay)
+                continue
+            last_frame = frame
+            try:
+                checking_typing = typing.since is not None
+                near, scores = look(eng, owner, frame, cfg, include_distant=checking_typing)
+            except Exception:
+                logging.exception("Could not verify a camera frame")
+                time.sleep(delay)
+                continue
+            if not typing.expired(time.monotonic()):
+                typing.verify(last_usable, scores, cfg)
+            if not scheduled:
+                time.sleep(delay)
+                continue
+            if checking_typing:
+                # The passive rules still use their own distance and timing settings.
+                nearby = [(f, s) for f, s in zip(near, scores) if f[2] >= cfg["min_face_width"]]
+                near, scores = [f for f, _ in nearby], [s for _, s in nearby]
+            next_check = tick + cfg["check_interval_sec"]
             if track is not None and now - track_time > cfg["track_timeout_sec"]:
                 track = None
-            near, scores = look(eng, owner, frame, cfg)
-            if track is None and near and now < seed_until:
-                track = max(near, key=lambda f: f[2])
             me = pick_owner(near, scores, track, cfg)
-            if me is not None:
+            if me is not None and scores[me] is not None:
                 track, track_time = near[me], now
-                if scores[me] is not None:
-                    stats.add(scores[me], now)
+                stats.add(scores[me], now)
             others = newcomers(scores, me, cfg)
             clear = [s for s in others if s is not None]
             strikes = strikes + 1 if clear else 0
@@ -962,26 +1722,24 @@ def cmd_run(cfg, args):
                 crop = eng.align(frame, near[who]) if who is not None else None
                 if clear:
                     logging.info("Unknown face (score %.2f) - locking workstation", min(clear))
-                    lock_id = record_lock(cfg, "clear", min(clear), eng.model, crop,
-                                          eng.embed_crop(crop) if crop is not None else None, now)
+                    pending_lock = log_observed_lock(cfg, feed, "clear", min(clear), eng.model, crop,
+                                                     eng.embed_crop(crop) if crop is not None else None)
                 else:
                     logging.info("New face that could not be checked for %d checks - locking workstation", unclear)
-                    lock_id = record_lock(cfg, "unclear", None, eng.model, crop, None, now)
-                lock_workstation()
+                    pending_lock = log_observed_lock(cfg, feed, "unclear", None, eng.model, crop)
                 strikes = unclear = 0
                 track = None
-                cap.release(); cap = None
-                # Wait for the lock screen to appear (poll fast: Windows Hello can unlock within ~1 s).
-                for _ in range(30):
-                    if is_session_locked():
-                        break
-                    time.sleep(0.1)
-                pending_lock = (lock_id, time.time())
+                if pending_lock:
+                    was_locked, active_camera = True, None
+                    typing.since = None
+                    keyboard.enable(False)
+                else:
+                    time.sleep(0.3)
                 continue
-            time.sleep(cfg["check_interval_sec"])
+            time.sleep(min(delay, cfg["check_interval_sec"]))
         except Exception:
             logging.exception("error in monitor loop")
-            time.sleep(5)
+            time.sleep(0.2 if cfg["lock_on_unverified_input"] or cfg["lock_on_camera_loss"] else 5)
 
 
 # ---------- Commands for the app ----------
@@ -1000,6 +1758,9 @@ def cmd_status(cfg, args):
         "version": VERSION,
         "home": HOME,
         "running": running,
+        "keyboard_active": bool(running and state.get("keyboard_active")),
+        "keyboard_supported": IS_WINDOWS,
+        "monitor_version": state.get("version") if running else None,
         "state": (state.get("state") if running else "stopped") or "watching",
         "state_until": state.get("until") if running else None,
         "paused": is_paused(),
@@ -1010,6 +1771,7 @@ def cmd_status(cfg, args):
         "photo_days": cfg["photo_days"],
         "strikes_to_lock": cfg["strikes_to_lock"],
         "detection_rules": detection_rules(cfg, specs[model]["threshold"]),
+        "training": training_status(cfg),
         "people": [{"name": n, "samples": {m: int(len(person_samples(n, m))) for m in specs}, "crops": len(person_crops(n))}
                    for n in people()],
         "models": [{"id": m, "builtin": s["builtin"], "path": s["path"], "exists": os.path.exists(s["path"]),
@@ -1019,7 +1781,7 @@ def cmd_status(cfg, args):
             "day": sum(1 for e in events if now - e["time"] < 86400),
             "week": len(week),
             "false_week": sum(1 for e in week if is_false_lock(e)),
-            "to_review": sum(1 for e in events if not e.get("label")),
+            "to_review": sum(1 for e in events if e.get("kind", "clear") in FACE_EVENTS and not e.get("label")),
         },
         # The allowed person's match scores while in view, last 24 recorded hours.
         "score": {"checks": checks, "typical": round(sum(h["sum"] for h in recent) / checks, 3) if checks else None,
@@ -1043,6 +1805,8 @@ def cmd_photo(cfg, args):
 
 def cmd_label(cfg, args):
     event = read_event(args.target)
+    if event["kind"] not in FACE_EVENTS:
+        fail("This lock has no face to review.")
     if event.get("label"):
         fail(f"That lock is already marked as {event['label']}.")
     photo = event_path(args.target, "jpg")
@@ -1056,6 +1820,7 @@ def cmd_label(cfg, args):
             path = P("strangers", event["model"] + ".npy")
             new = np.asarray([event["embedding"]], np.float32)
             np.save(path, np.vstack([np.load(path), new]) if os.path.exists(path) else new)
+            touch_samples()
     elif args.person:
         label = check_name(args.person)
         # Only a face that was looking at the camera makes a good sample.
@@ -1142,9 +1907,9 @@ def cmd_model_remove(cfg, args):
     del cfg["models"][name]
     save_config(cfg)
     for person in people():
-        path = P("people", person, name + ".npy")
-        if os.path.exists(path):
-            os.remove(path)
+        for path in (P("people", person, name + ".npy"), angle_path(person, name)):
+            if os.path.exists(path):
+                os.remove(path)
     out({"ok": True, "removed": name})
 
 
@@ -1194,6 +1959,8 @@ def cmd_save_rules(cfg, args):
             fail(f"{label} must be {'a whole number' if types == (int,) else 'a number'} from {low} to {high}.")
     if any(type(rules[key]) is not bool for key in RULE_SWITCHES):
         fail("Each locking rule must be either enabled or disabled.")
+    if rules["lock_on_unverified_input"] and not IS_WINDOWS:
+        fail("Keyboard verification requires Windows.")
 
     active = active_model(cfg)
     current = detection_rules(cfg, model_specs(cfg)[active]["threshold"])
@@ -1219,16 +1986,20 @@ def best_threshold(me, others):
 def evaluate_model(cfg, model):
     """How well `model` separates the allowed people from labelled strangers, from stored embeddings."""
     spec = model_specs(cfg)[model]
+    weights = Gallery(cfg).weights if model == active_model(cfg) else None
     genuine = []
     for name in people():
         s = person_samples(name, model)
         if len(s) >= 2:
+            s = metric.project(s, weights)
             sim = s @ s.T
             np.fill_diagonal(sim, -1)
             genuine += [float(x) for x in sim.max(axis=1)]  # each sample against the person's other samples
     allowed, _ = allowed_samples(model)
-    path = P("strangers", model + ".npy")
-    strangers = np.load(path) if os.path.exists(path) else np.zeros((0, 0), np.float32)
+    allowed = metric.project(allowed, weights)
+    strangers = stranger_samples(model)
+    if len(strangers):
+        strangers = metric.project(strangers, weights)
     impostor = [float(x) for x in (strangers @ allowed.T).max(axis=1)] if len(strangers) and len(allowed) else []
     t = spec["threshold"]
     result = {"id": model, "threshold": t, "samples": int(len(allowed)), "strangers": int(len(strangers)), "suggested": None}
@@ -1240,7 +2011,7 @@ def evaluate_model(cfg, model):
         i = np.asarray(impostor)
         result["others"] = {"median": round(float(np.median(i)), 3), "highest5": round(float(np.percentile(i, 95)), 3),
                             "accepted": round(float(np.mean(i >= t)), 4)}
-    if len(genuine) >= 10 and len(impostor) >= 5:
+    if weights is None and len(genuine) >= 10 and len(impostor) >= 5:
         result["suggested"] = round(best_threshold(genuine, impostor), 3)
     return result
 
@@ -1267,6 +2038,7 @@ def cmd_restart(cfg, args):
 
 
 COMMANDS = {
+    "train": cmd_train, "apply-training": cmd_train, "reset-training": cmd_reset_training,
     "cameras": cmd_cameras, "enroll": cmd_enroll, "test": cmd_test, "run": cmd_run,
     "status": cmd_status, "events": cmd_events, "photo": cmd_photo, "label": cmd_label,
     "person-remove": cmd_person_remove, "person-rename": cmd_person_rename, "model-add": cmd_model_add, "model-use": cmd_model_use,
@@ -1283,6 +2055,7 @@ def main():
     p.add_argument("value", nargs="?", help="set: the new value")
     p.add_argument("--camera", type=int, default=cfg["camera"])
     p.add_argument("--add", action="store_true", help="enroll: add samples instead of replacing them")
+    p.add_argument("--angles", action="store_true", help="enroll: guided angle test, --add saves verified training vectors")
     p.add_argument("--person", help="enroll / label: the allowed person's name")
     p.add_argument("--stranger", action="store_true", help="label: it was nobody allowed")
     p.add_argument("--name", help="model-add: the name to give the model")

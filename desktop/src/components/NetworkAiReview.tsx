@@ -1,3 +1,5 @@
+import ErrorDetails from "./ErrorDetails";
+import { Text, useLanguage } from "../lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   addReport,
@@ -48,6 +50,7 @@ export default function NetworkAiReview({
   onSetup: () => void;
   onInvestigate: (path: string) => void;
 }) {
+  const { language, t: ui } = useLanguage();
   const [app, setApp] = useState<string | undefined>(undefined);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -89,7 +92,7 @@ export default function NetworkAiReview({
     abort.current = new AbortController();
     try {
       const label = `${PREFIX} · ${target ?? rangeLabel}`;
-      const saved = await analyseTraffic(current, snap, { window: windowId, label, focus: "suspicious" }, abort.current.signal);
+      const saved = await analyseTraffic(current, snap, { window: windowId, label, focus: "suspicious", language }, abort.current.signal);
       addReport(saved);
       setReport(saved);
     } catch (e) {
@@ -114,28 +117,27 @@ export default function NetworkAiReview({
       <section className="card card-border bg-base-100 p-4 gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2>AI review of flagged traffic</h2>
+            <h2><Text message="AI review of flagged traffic" /></h2>
             <p className="text-base-content/60 text-xs">
-              The rules above are quick heuristics and raise false alarms. The AI looks at each flagged app's connections and tells you which
-              ones are real threats.
+              <Text message="The rules above are quick heuristics and raise false alarms. The AI looks at each flagged app's connections and tells you which ones are real threats." />
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             {app && (
               <button className="link link-primary text-sm" onClick={() => setApp(undefined)} disabled={running}>
-                All flagged apps
+                <Text message="All flagged apps" />
               </button>
             )}
             <button className="link link-primary text-sm" onClick={() => setShowPreview((v) => !v)}>
-              {showPreview ? "Hide what is sent" : "See what is sent"}
+              {showPreview ? ui("Hide what is sent") : ui("See what is sent")}
             </button>
             {running ? (
               <button className="btn btn-sm" onClick={() => abort.current?.abort()}>
-                Cancel
+                <Text message="Cancel" />
               </button>
             ) : (
               <button className="btn btn-primary btn-sm" onClick={() => run(app)} disabled={!configured || flaggedCount === 0}>
-                {app ? `Analyse ${app}` : "Analyse flagged traffic"}
+                {app ? `Analyse ${app}` : ui("Analyse flagged traffic")}
               </button>
             )}
           </div>
@@ -143,27 +145,29 @@ export default function NetworkAiReview({
 
         {!configured ? (
           <div className="alert alert-info alert-soft">
-            <span>Choose an AI model first (your Claude or ChatGPT plan, a local model, or an API key).</span>
+            <span><Text message="Choose an AI model first (your Claude or ChatGPT plan, a local model, or an API key)." /></span>
             <button className="btn btn-sm" onClick={onSetup}>
-              Set up AI Analyst
+              <Text message="Set up AI Analyst" />
             </button>
           </div>
         ) : flaggedCount === 0 ? (
-          <p className="text-base-content/60 text-sm">{app ? `${app} has no flagged traffic in this period.` : "No flagged traffic in this period, nothing to review."}</p>
+          <p className="text-base-content/60 text-sm">{app ? `${app} has no flagged traffic in this period.` : ui("No flagged traffic in this period, nothing to review.")}</p>
         ) : (
           <p className="text-base-content/60 text-xs">
-            Sends {flaggedCount} flagged app{flaggedCount === 1 ? "" : "s"} ({connections} connection{connections === 1 ? "" : "s"},{" "}
-            {snapshot.alerts.length} alert{snapshot.alerts.length === 1 ? "" : "s"}, {payloadKb.toFixed(1)} KB) from {app ? "this period" : rangeLabel.toLowerCase()} to{" "}
-            {settings.provider === "claude-code" ? "Claude Code" : settings.provider === "codex" ? "Codex" : settings.baseURL}. Unflagged apps aren't sent. App
-            names, folders (user name removed), destinations, IPs and ports are included; traffic contents are not.
+            {ui("Sends {apps} flagged apps, {connections} connections and {alerts} alerts from {period} to {destination} ({size} KB).", {
+              apps: flaggedCount, connections, alerts: snapshot.alerts.length, period: app ? ui("this period") : rangeLabel,
+              destination: settings.provider === "claude-code" ? "Claude Code" : settings.provider === "codex" ? "Codex" : settings.baseURL,
+              size: Number(payloadKb.toFixed(1)),
+            })}{" "}<Text message="Unflagged apps are excluded." />{" "}
+            <Text message="Includes app names, folders with your username removed, destinations, IPs and ports. File contents and traffic payloads are excluded." />
           </p>
         )}
         {running && (
           <div className="alert alert-info alert-soft">
-            <span className="loading loading-spinner loading-sm" /> Reviewing {app ?? "the flagged apps"}… this can take a minute.
+            <span className="loading loading-spinner loading-sm" /> {app ? ui("Reviewing {app}… this can take a minute.", { app }) : ui("Reviewing traffic… this can take a minute.")}
           </div>
         )}
-        {error && <div className="alert alert-error alert-soft">{error}</div>}
+        {error && <div className="alert alert-error alert-soft"><ErrorDetails error={error} /></div>}
         {showPreview && <pre className="max-h-96 overflow-auto rounded-box border border-base-300 bg-base-200 p-3 text-xs">{JSON.stringify(snapshot, null, 2)}</pre>}
       </section>
       {report && <ReportView saved={report} exeByApp={exeByApp} onInvestigate={onInvestigate} />}

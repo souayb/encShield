@@ -12,6 +12,8 @@ owner.npy
 people/
 state.json
 stats.json
+training.json
+training.json.tmp
 strangers/
 .venv/
 monitor.lock

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { isTauri } from "./tauri";
+import { electronDesktop, isTauri } from "./tauri";
 
 export interface FleetServer {
   id: string;
@@ -224,11 +224,13 @@ export interface FleetAlertRules {
 export type FleetAlertConfiguration = { editable: false } | { editable: true; configuration: FleetAlertRules };
 
 export function loadFleetAlertConfiguration(port: number): Promise<FleetAlertConfiguration> {
+  if (electronDesktop) return electronDesktop.invoke("fleet_request", { port, route: "alert-configuration" });
   if (isTauri) return invoke("fleet_query", { port, query: { kind: "alertConfiguration" } });
   return requestAlertConfiguration();
 }
 
 export function saveFleetAlertConfiguration(port: number, configuration: FleetAlertRules): Promise<FleetAlertRules> {
+  if (electronDesktop) return electronDesktop.invoke("fleet_request", { port, route: "alert-configuration", configuration });
   if (isTauri) return invoke("fleet_query", { port, query: { kind: "saveAlertConfiguration", configuration } });
   return requestAlertConfiguration(configuration);
 }
@@ -254,12 +256,14 @@ export interface FleetHubSetupResult {
 
 export async function setupFleetHub(source: FleetSource): Promise<FleetHubSetupResult> {
   if (source.demo) throw new Error("Switch to live data to set up the local hub.");
+  if (electronDesktop) return electronDesktop.invoke("fleet_setup_hub", { port: source.port });
   if (isTauri) return invoke("fleet_setup_hub", { port: source.port });
   return postFleetSetup("hub/setup", {}, 1_810_000);
 }
 
 export async function setupFleetServer(source: FleetSource, request: ServerSetupRequest): Promise<ServerSetupResult> {
   if (source.demo) throw new Error("Switch to live data to set up a server.");
+  if (electronDesktop) return electronDesktop.invoke("fleet_setup_server", { port: source.port, request });
   if (isTauri) return invoke("fleet_setup_server", { port: source.port, request });
   return postFleetSetup("setup", request, 450_000);
 }
@@ -302,6 +306,7 @@ export async function queryFleet<K extends keyof Queries>(source: FleetSource, q
   } else if (args.kind === "trace") {
     route = `traces/${encodeURIComponent(args.id)}`;
   }
+  if (electronDesktop) return electronDesktop.invoke<Results[K]>("fleet_request", { port: source.port, route });
   const security = args.kind === "security" || args.kind === "securityDetail";
   const response = await fetch(`/__fleet/${route}`, { headers: { "x-fleet-request": "1" }, signal: AbortSignal.timeout(security ? 49_000 : 13_000) });
   if (!response.headers.get("content-type")?.includes("application/json")) {

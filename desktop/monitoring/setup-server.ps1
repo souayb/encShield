@@ -117,6 +117,9 @@ function Save-Registration {
             $agentHost = ($current.ssh_host -split '@', 2)[-1]
         }
     }
+    if ($agentHost -and $agentHost -ne ($target -split '@', 2)[1]) {
+        Stop-Setup 'Agent identity' "This server ID was enrolled on $agentHost. Use a new server ID for a different host."
+    }
     $record = [ordered]@{
         id=$id; name=$name
         group=if ($current.group) { $current.group } else { 'Managed servers' }
@@ -229,16 +232,36 @@ function Ensure-Relay([string] $probe, [string] $agent, [switch] $wazuh) {
     }
 }
 
-function Install-Agent([string] $agent, [string] $file, [string] $arguments) {
+function Invoke-AgentScript([string] $file, [string] $arguments) {
     $scriptText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $file))
-    $response = Invoke-Remote "tr -d '\r' | timeout 180 sudo -n sh -s -- $arguments" $scriptText
+    Invoke-Remote "tr -d '\r' | timeout 180 sudo -n sh -s -- $arguments" $scriptText
+}
+
+function Install-Agent([string] $agent, [string] $file, [string] $arguments) {
+    $response = Invoke-AgentScript $file $arguments
     if (!$response.ok) {
         Stop-Setup "$agent installation" "$agent setup failed on the server. Review the command output before retrying." $response.output
     }
     Add-Check "$agent installation" 'passed' "$agent is active on the server." $response.output
 }
 
+function Confirm-Alloy {
+    $response = Invoke-AgentScript 'install-alloy-agent.sh' "$id $metricsPort $logsPort verify"
+    if ($response.ok) {
+        $result.alloy = 'active'
+        Add-Check 'Alloy configuration' 'passed' "Verified Alloy is active and configured to report as $id." $response.output
+        return $true
+    }
+    $result.alloy = 'failed'
+    Add-Check 'Alloy configuration' 'warning' "Alloy could not be verified for $id. Review the agent details." $response.output
+    return $false
+}
+
 function Set-SampleStatus($reading) {
+    if (!$reading) {
+        Add-Check 'Live samples' 'warning' 'This server ID does not appear in the Fleet hub inventory.'
+        return
+    }
     if ($reading.telemetry_available -eq $false) {
         Add-Check 'Live samples' 'failed' 'The hub could not query its metrics receiver. Check Prometheus in the hub.'
         return
@@ -284,6 +307,17 @@ function Invoke-Setup {
             if ($action -ne 'diagnose') { Stop-Setup 'Registration folder' $_.Exception.Message }
             Add-Check 'Registration folder' 'failed' $_.Exception.Message
         }
+        if ($action -eq 'diagnose') {
+            try {
+                $saved = Get-RegisteredServer
+                $result.registered = $saved.ssh_host -ceq $target
+                if ($saved -and !$result.registered) {
+                    Add-Check 'Saved SSH destination' 'warning' 'The hub has a different SSH destination for this server ID.'
+                }
+            } catch {
+                Add-Check 'Saved SSH destination' 'warning' 'The hub could not verify the saved server identity.' $_.Exception.Message
+            }
+        }
     }
     if ($action -ne 'diagnose') {
         try { $record = Save-Registration }
@@ -298,9 +332,6 @@ function Invoke-Setup {
             Stop-Setup 'Wazuh' 'Connect Wazuh Manager to this hub before installing its agent.'
         }
         $hostName = ($target -split '@', 2)[1]
-        if ($record.agent_host -and $record.agent_host -ne $hostName) {
-            Stop-Setup 'Agent identity' "This server ID was enrolled on $($record.agent_host). Use a new server ID to enroll a different host."
-        }
     }
     $metricsPort = Get-Port $env:FLEET_PROMETHEUS_PORT 19090
     $logsPort = Get-Port $env:FLEET_LOKI_PORT 13100
@@ -355,11 +386,18 @@ function Invoke-Setup {
             if ($service.ok) { Add-Check "$agent service" 'passed' "$agent is active." }
             else { Add-Check "$agent service" 'warning' "$agent is inactive or has not been installed." $service.output }
         }
-        if ($config) {
+        $agentVerified = $sudo.ok -and $osId -cin 'debian', 'ubuntu' -and (Confirm-Alloy)
+        if ($config -and $result.registered -and $agentVerified) {
             try { Set-SampleStatus (Get-Overview | Where-Object id -eq $id) }
             catch { Add-Check 'Live samples' 'failed' 'The hub could not report live sample status.' $_.Exception.Message }
+        } elseif ($config) {
+            Add-Check 'Live samples' 'warning' 'Verify the saved SSH destination and Alloy identity before attributing samples to this host.'
         }
-        $result.message = if ($checks.status -contains 'failed') { 'Connection checks found issues. Review the failed steps below.' } else { 'Connection checks finished.' }
+        $result.message = if ($checks.status -contains 'failed' -or $checks.status -contains 'warning') {
+            'Connection checks finished with issues. Review the steps below.'
+        } elseif ($result.reporting) {
+            'Alloy is verified and reporting live samples.'
+        } else { 'Connection checks finished.' }
         return
     }
     if (!$receiversReady -or $checks.status -contains 'failed') {
@@ -369,12 +407,12 @@ function Invoke-Setup {
 
     $item = Join-Path $directory "host-$id.json"
     $result.alloy = 'failed'
-    Ensure-Relay $alloyProbe 'Alloy'
-    $record.agent_host = $hostName
-    Write-Registration ($record | ConvertTo-Json -Compress)
     $installationTime = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     Install-Agent 'Alloy' 'install-alloy-agent.sh' "$id $metricsPort $logsPort"
-    $result.alloy = 'active'
+    if (!(Confirm-Alloy)) { Stop-Setup 'Agent verification' 'Alloy setup completed, but verification could not confirm the expected server and receivers.' }
+    $record.agent_host = $hostName
+    Write-Registration ($record | ConvertTo-Json -Compress)
+    Ensure-Relay $alloyProbe 'Alloy'
     if ($request.installWazuh) {
         $result.wazuh = 'failed'
         Ensure-Relay $wazuhProbe 'Wazuh' -wazuh

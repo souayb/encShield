@@ -42,7 +42,7 @@ import {
 } from "./ports";
 
 export const READ_ONLY_MESSAGE =
-  "Live browser mode is read-only. Use the desktop app (npm run tauri dev, or the installer) to make changes to this PC.";
+  "Live browser mode is read-only. Use the EncShield desktop app to make changes to this PC.";
 
 const READ_ONLY_COMMANDS = new Set([
   "kill_process",
@@ -50,7 +50,6 @@ const READ_ONLY_COMMANDS = new Set([
   "set_startup_entry_enabled",
   "stop_program",
   "defender_scan",
-  "block_program_network",
   "disable_program_task",
   "quarantine_program",
   "restore_quarantined",
@@ -225,6 +224,7 @@ async function networkSnapshot(): Promise<NetworkSnapshot> {
     } else {
       listeners.push({
         protocol: s.protocol,
+        state: s.state,
         address: s.localIp,
         port: s.localPort,
         allInterfaces: isUnspecified(s.localIp),
@@ -284,21 +284,29 @@ async function investigate(args: Args): Promise<Investigation> {
 const MAX_CHILDREN = 200;
 
 /** fs_utils::dir_size_until: bytes counted before `deadline`, and whether the walk finished. */
-async function dirSizeUntil(root: string, deadline: number): Promise<[number, boolean]> {
+export async function dirSizeUntil(root: string, deadline: number): Promise<[number, boolean]> {
   let total = 0;
+  let complete = true;
   const pending = [root];
   while (pending.length) {
     if (Date.now() >= deadline) return [total, false];
     const current = pending.pop()!;
-    const entries = await fs.readdir(current, { withFileTypes: true }).catch(() => []);
+    const entries = await fs.readdir(current, { withFileTypes: true }).catch(() => {
+      complete = false;
+      return [];
+    });
     for (const e of entries) {
+      if (Date.now() >= deadline) return [total, false];
       if (e.isSymbolicLink()) continue;
       const child = path.join(current, e.name);
       if (e.isDirectory()) pending.push(child);
-      else if (e.isFile()) total += await fs.stat(child).then((st) => st.size).catch(() => 0);
+      else if (e.isFile()) total += await fs.lstat(child).then((st) => st.isFile() ? st.size : 0).catch(() => {
+        complete = false;
+        return 0;
+      });
     }
   }
-  return [total, true];
+  return [total, complete];
 }
 
 async function dirSize(p: string): Promise<number> {
@@ -350,7 +358,7 @@ async function buildTree(p: string, depth: number, maxDepth: number): Promise<Di
 
 // ---------- Cleaner (scan only) ----------
 
-async function cleanerCandidates(): Promise<CleanerCandidate[]> {
+export async function windowsJunkRoots(): Promise<[string, string, string | undefined][]> {
   const env = process.env;
   const roots: [string, string, string | undefined][] = [
     ["temp", "Windows temp file", env.TEMP],
@@ -380,6 +388,11 @@ async function cleanerCandidates(): Promise<CleanerCandidate[]> {
     for (const profile of await fs.readdir(ff).catch(() => [] as string[])) roots.push(["browser", "Firefox cache", path.join(ff, profile, "cache2")]);
   }
 
+  return roots;
+}
+
+export async function cleanerCandidates(): Promise<CleanerCandidate[]> {
+  const roots = await windowsJunkRoots();
   // Same budget and recency rule as cleaner.rs (SIZE_BUDGET, RECENTLY_USED).
   const deadline = Date.now() + 20_000;
   const recent = Date.now() - 24 * 60 * 60 * 1000;
@@ -456,7 +469,7 @@ export async function handle(command: string, args: Args): Promise<unknown> {
   // macOS / Linux: no PowerShell, so the probes go to the Rust core the desktop
   // app runs. The AI and FaceLock handlers are plain Node and work everywhere.
   // The process audit is Rust on every platform (Win32 APIs on Windows), not a PowerShell probe.
-  if (command.startsWith("recovery_") || command === "audit_processes" || command === "get_admin_access" || command === "get_site_visits" || command === "get_live_report" || command === "run_live_self_test" || command.endsWith("_firewall_rule") || command === "get_firewall_report" || command === "fix_firewall_setting" || (process.platform !== "win32" && !PORTABLE_COMMANDS.has(command))) return rustCall(command, args);
+  if (command.startsWith("recovery_") || command === "audit_processes" || command === "get_admin_access" || command === "get_site_visits" || command === "get_live_report" || command === "run_live_self_test" || (process.platform !== "win32" && !PORTABLE_COMMANDS.has(command))) return rustCall(command, args);
   const handler = HANDLERS[command];
   if (!handler) throw new Error(`Unknown command ${command}`);
   const key = `${command}:${JSON.stringify(args)}`;

@@ -86,9 +86,11 @@ tx<Flight[]>("readonly", (s) => s.getAll())
   .then((all) => set({ flights: all.map(metaOf).sort((a, b) => b.start - a.start) }))
   .catch((e) => set({ error: `Saved recordings are unavailable: ${errorMessage(e)}` }));
 
+let sampling = false;
 async function sample() {
   const rec = state.recording;
-  if (!rec) return;
+  if (!rec || sampling) return;
+  sampling = true;
   try {
     const snap = await getSystemSnapshot();
     const net = getRecorderState();
@@ -112,6 +114,8 @@ async function sample() {
     if (next.samples.length >= MAX_SAMPLES) await stopRecording();
   } catch (e) {
     set({ error: errorMessage(e) });
+  } finally {
+    sampling = false;
   }
 }
 

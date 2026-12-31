@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\setup-windows.ps1 -Build   # ...then build the installers
 #
 # Installs (via winget, skipping anything already present): Node.js LTS, Rust (rustup, MSVC
-# toolchain) and the Visual Studio 2022 C++ Build Tools with the Windows SDK. The Build Tools step
+# toolchain), NSIS, and the Visual Studio 2022 C++ Build Tools with the Windows SDK. The Build Tools step
 # asks for administrator approval once.
 
 param([switch]$Build)
@@ -33,6 +33,11 @@ if (-not (Test-Command winget)) {
 
 if (-not (Test-Command node)) { Install-Package 'OpenJS.NodeJS.LTS' 'Node.js LTS' }
 if (-not (Test-Command rustup)) { Install-Package 'Rustlang.Rustup' 'Rust (rustup)' }
+$nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+if (-not $env:ENCSHIELD_MAKENSIS -and -not (Test-Command makensis.exe)) {
+  if (-not (Test-Path -LiteralPath $nsis)) { Install-Package 'NSIS.NSIS' 'NSIS' }
+  $env:ENCSHIELD_MAKENSIS = $nsis
+}
 
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $hasCpp = (Test-Path $vswhere) -and (& $vswhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
@@ -52,10 +57,10 @@ if ($Build) {
   try {
     npm ci
     if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
-    npm run tauri build
-    if ($LASTEXITCODE -ne 0) { throw 'tauri build failed' }
-    Write-Host "`nInstallers:" -ForegroundColor Green
-    Get-ChildItem target\release\bundle\nsis\*.exe, target\release\bundle\msi\*.msi | ForEach-Object { "  $($_.FullName)" }
+    npm run build:native:windows
+    if ($LASTEXITCODE -ne 0) { throw 'Windows helper build failed' }
+    npm run package:windows
+    if ($LASTEXITCODE -ne 0) { throw 'Electron installer build failed' }
   } finally {
     Pop-Location
   }

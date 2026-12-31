@@ -1,3 +1,4 @@
+import { resolveLanguage, translate } from "./messages";
 // Watches for administrator access in the background, on every tab: counts events the user
 // hasn't looked at yet (the badge on the Admin Access menu item), raises a toast for new
 // ones while the app is open, and a desktop notification when they're allowed.
@@ -48,14 +49,17 @@ function notify(events: AdminEvent[]) {
   for (const e of events.slice(0, 3)) {
     try {
       const who = [e.user, e.app].filter(Boolean).join(" · ");
-      new Notification(`Admin access: ${e.title}`, { body: [e.detail, who].filter(Boolean).join("\n"), tag: eventKey(e) });
+      new Notification(translate(resolveLanguage([document.documentElement.lang]), "Administrator access event"), { body: who, tag: eventKey(e) });
     } catch {
       // Some webviews expose Notification but refuse to construct it.
     }
   }
 }
 
+let polling = false;
 async function poll() {
+  if (polling) return;
+  polling = true;
   try {
     const report = await getAdminAccess(HOURS);
     const known = new Set((state.report?.events ?? []).map(eventKey));
@@ -65,6 +69,8 @@ async function poll() {
     set({ report, error: null, fresh: [...arrived, ...state.fresh].slice(0, 10) });
   } catch (e) {
     set({ error: e instanceof Error ? e.message : String(e) });
+  } finally {
+    polling = false;
   }
 }
 

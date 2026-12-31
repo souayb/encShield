@@ -1,3 +1,4 @@
+import { resolveLanguage, translate, type Message } from "./messages";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm as tauriConfirm, open as tauriOpen } from "@tauri-apps/plugin-dialog";
 
@@ -105,6 +106,24 @@ export interface StartupReport {
 /** True inside the Tauri webview; false when the frontend runs in a plain browser (`npm run dev`). */
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+interface ElectronBridge {
+  invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
+  canElevateProcessAudit?(): Promise<boolean>;
+  elevateProcessAudit?(): Promise<void>;
+  elevateRecovery(): Promise<void>;
+  confirm(message: string, title: string, labels: { cancel: string; accept: string }): Promise<boolean>;
+  pickFolder(): Promise<string | null>;
+  pickFile(name: string, extensions: string[]): Promise<string | null>;
+  openExternal(url: string): Promise<void>;
+}
+
+declare global {
+  interface Window { encShieldDesktop?: ElectronBridge }
+}
+
+export const electronDesktop = typeof window !== "undefined" ? window.encShieldDesktop : undefined;
+export const isDesktop = isTauri || !!electronDesktop;
+
 /**
  * Where data comes from: the Rust backend in the app, or in a plain browser
  * (`npm run dev`) either the dev server's live bridge (real, read-only data
@@ -142,12 +161,13 @@ function checkLiveBridge(): Promise<boolean> {
 }
 
 export async function dataSource(): Promise<DataSource> {
-  if (isTauri) return "app";
+  if (isDesktop) return "app";
   if (preferredBrowserSource() === "mock") return "mock";
   return await checkLiveBridge() ? "live" : import.meta.env.DEV ? "mock" : "unavailable";
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  if (electronDesktop) return electronDesktop.invoke<T>(command, args);
   if (isTauri) return invoke<T>(command, args);
   const source = await dataSource();
   if (source === "unavailable") throw new Error("Open EncShield through the local app preview to read this computer’s data.");
@@ -166,8 +186,9 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   return mockInvoke<T>(command, args);
 }
 
+let readingSystem: Promise<SystemSnapshot> | undefined;
 export function getSystemSnapshot(): Promise<SystemSnapshot> {
-  return call("get_system_snapshot");
+  return readingSystem ??= call<SystemSnapshot>("get_system_snapshot").finally(() => { readingSystem = undefined; });
 }
 
 export function killProcess(pid: number): Promise<void> {
@@ -187,7 +208,7 @@ export function scanCleanerCandidates(): Promise<CleanerCandidate[]> {
 }
 
 export function cleanItems(paths: string[]): Promise<CleanResult[]> {
-  return call("clean_items", { request: { paths } });
+  return call("clean_items", { request: { paths }, ...(electronDesktop ? { language: document.documentElement.lang } : {}) });
 }
 
 export interface ProjectArtifact {
@@ -208,11 +229,11 @@ export interface ProjectScan {
 }
 
 export function scanProjectArtifacts(root: string): Promise<ProjectScan> {
-  return invoke("scan_project_artifacts", { root });
+  return call("scan_project_artifacts", { root });
 }
 
 export function cleanProjectArtifacts(scanId: number, ids: number[]): Promise<CleanResult[]> {
-  return invoke("clean_project_artifacts", { scanId, ids });
+  return call("clean_project_artifacts", { scanId, ids });
 }
 
 export function runSecurityChecks(): Promise<SecurityReport> {
@@ -229,13 +250,18 @@ export function setStartupEntryEnabled(id: string, enabled: boolean): Promise<vo
 
 /** Native confirmation dialog in the app; falls back to `window.confirm` in a browser. */
 export async function confirmAction(message: string, title = "EncShield"): Promise<boolean> {
-  if (isTauri) return tauriConfirm(message, { title, kind: "warning" });
+  const language = resolveLanguage([document.documentElement.lang]);
+  const cancel = translate(language, "Cancel");
+  const accept = translate(language, "Continue");
+  if (electronDesktop) return electronDesktop.confirm(message, title, { cancel, accept });
+  if (isTauri) return tauriConfirm(message, { title, kind: "warning", cancelLabel: cancel, okLabel: accept });
   return window.confirm(message);
 }
 
 /** Native folder picker; `null` if cancelled or unavailable. */
-export async function pickFolder(prompt = "Folder to scan"): Promise<string | null> {
-  if (!isTauri) return window.prompt(prompt) || null;
+export async function pickFolder(prompt: Message = "Folder to scan"): Promise<string | null> {
+  if (electronDesktop) return electronDesktop.pickFolder();
+  if (!isTauri) return window.prompt(translate(resolveLanguage([document.documentElement.lang]), prompt)) || null;
   const result = await tauriOpen({ directory: true, multiple: false });
   return typeof result === "string" ? result : null;
 }
@@ -304,7 +330,8 @@ export const getRecoveryStatus = (scan: number, from: number): Promise<RecoveryS
 export const stopRecovery = (): Promise<void> => call("recovery_stop");
 export const previewRecovered = (id: number): Promise<RecoveryPreview> => call("recovery_preview", { id });
 export const saveRecovered = (ids: number[], dest: string, keepFolders: boolean): Promise<RecoverySaveReport> => call("recovery_save", { ids, dest, keepFolders });
-export const restartAsAdmin = (): Promise<void> => call("recovery_restart_as_admin");
+export const restartAsAdmin = (): Promise<void> =>
+  electronDesktop ? electronDesktop.elevateRecovery() : call("recovery_restart_as_admin");
 
 export type IpScope = "public" | "private" | "loopback" | "linkLocal" | "multicast" | "unspecified";
 export type Severity = "info" | "medium" | "high";
@@ -342,6 +369,7 @@ export interface ConnectionView {
 
 export interface ListenerView {
   protocol: string;
+  state: string;
   address: string;
   port: number;
   allInterfaces: boolean;
@@ -595,10 +623,6 @@ export function defenderScan(path: string): Promise<ScanResult> {
   return call("defender_scan", { path });
 }
 
-export function blockProgramNetwork(path: string): Promise<void> {
-  return call("block_program_network", { path });
-}
-
 export function disableProgramTask(path: string, taskPath: string, taskName: string): Promise<void> {
   return call("disable_program_task", { path, taskPath, taskName });
 }
@@ -621,6 +645,7 @@ export function deleteQuarantined(id: string): Promise<void> {
 
 /** Opens a URL in the user's default browser. */
 export async function openExternal(url: string): Promise<void> {
+  if (electronDesktop) return electronDesktop.openExternal(url);
   if (!isTauri) {
     window.open(url, "_blank", "noopener");
     return;
@@ -813,14 +838,16 @@ export function aiCodex(request: CodexRequest): Promise<ClaudeCodeResult> {
 
 /** Native file picker; `null` if cancelled. In a browser, asks for the path. */
 export async function pickFile(name: string, extensions: string[]): Promise<string | null> {
+  if (electronDesktop) return electronDesktop.pickFile(name, extensions);
   if (!isTauri) return window.prompt(`Full path of the ${name} file`) || null;
   const result = await tauriOpen({ multiple: false, filters: [{ name, extensions }] });
   return typeof result === "string" ? result : null;
 }
 
-/** Native picker for any file (or app bundle on macOS); `null` if cancelled or unavailable. */
-export async function pickAnyFile(prompt = "Full path of the program"): Promise<string | null> {
-  if (!isTauri) return window.prompt(prompt) || null;
+/** Native picker for a file of any type; `null` if cancelled. */
+export async function pickAnyFile(prompt: Message): Promise<string | null> {
+  if (electronDesktop) return electronDesktop.pickFile("", []);
+  if (!isTauri) return window.prompt(translate(resolveLanguage([document.documentElement.lang]), prompt)) || null;
   const result = await tauriOpen({ multiple: false });
   return typeof result === "string" ? result : null;
 }
@@ -834,13 +861,58 @@ export interface FaceLockRules {
   unclear_strikes_to_lock: number;
   lock_on_clear_face: boolean;
   lock_on_unverified_face: boolean;
+  lock_on_unverified_input: boolean;
+  lock_on_camera_loss: boolean;
+  camera_loss_sec: number;
+  trust_enabled: boolean;
+  trust_after_signins: number;
+  trust_window_min: number;
+  trust_minutes: number;
+}
+
+export interface FaceLockAngleResult {
+  frames: number;
+  original: number;
+  matched: number;
+  angles: number;
+  added: number;
+  timeouts: [number, number];
+}
+
+export interface FaceLockTrainingStatus {
+  angles?: number;
+  angle_cutoff?: number;
+  active: boolean;
+  saved: boolean;
+  min_person: number;
+  min_strangers: number;
+  smallest_group: number;
+  strangers: number;
+}
+
+type TrainingScores = { rejected: number; accepted: number; gap: number; angle_rejected?: number };
+export interface FaceLockComparison {
+  angles?: number;
+  angle_cutoff?: number;
+  token: string;
+  eligible: boolean;
+  cutoff: number;
+  allowed: number;
+  strangers: number;
+  before: TrainingScores;
+  after: TrainingScores;
 }
 
 export interface FaceLockStatus {
+  training?: FaceLockTrainingStatus;
   version: number;
+  monitor_version?: number | null;
+  keyboard_supported?: boolean;
+  keyboard_active?: boolean;
   home: string;
   running: boolean;
-  state: "watching" | "paused" | "locked" | "trusted" | "stopped";
+  state: "watching" | "paused" | "locked" | "trusted" | "inactive" | "stopped";
+  state_until?: number | null;
   paused: boolean;
   model: string;
   threshold: number;
@@ -861,8 +933,8 @@ export interface FaceLockEvent {
   id: string;
   /** Unix seconds. */
   time: number;
-  /** clear: a face scored below the threshold; unclear: a face that couldn't be checked. */
-  kind: "clear" | "unclear";
+  kind: "clear" | "unclear" | "camera" | "keyboard";
+  reason?: "startup" | "dark" | "offline" | "frozen" | "no_fresh_frame" | "no_face" | "unclear" | "mismatch" | null;
   score: number | null;
   model: string;
   /** Seconds until someone signed back in; null if nobody has yet. */
@@ -967,6 +1039,8 @@ export interface ProcessFinding {
 }
 
 export interface ProcessAudit {
+  /** Older native builds omit this field. */
+  method?: "native" | "windows-lists";
   supported: boolean;
   scannedAtMs: number;
   durationMs: number;
@@ -1059,6 +1133,7 @@ export interface LiveProcRef {
 }
 
 export interface LiveIncident {
+  commandAction?: "warning" | "stopped" | "allowed" | "expired" | "failed";
   id: string;
   startedAtMs: number;
   lastAtMs: number;
@@ -1083,7 +1158,18 @@ export interface LiveStats {
   lastSocketReadMs: number | null;
 }
 
+export type CommandMode = "off" | "warning" | "lock";
+export interface CommandStatus {
+  mode: CommandMode;
+  ready: boolean;
+  native: boolean;
+  error: string | null;
+  reviewable: string[];
+  approvals: { id: string; until: number }[];
+}
+
 export interface LiveReport {
+  commandStatus?: CommandStatus;
   supported: boolean;
   running: boolean;
   stats: LiveStats;
@@ -1096,82 +1182,23 @@ export function getLiveReport(): Promise<LiveReport> {
   return call("get_live_report");
 }
 
+export function setCommandMode(mode: CommandMode): Promise<CommandMode> {
+  return call("set_command_mode", { mode, language: document.documentElement.lang });
+}
+
+export function reviewCommand(id: string): Promise<{ command: string; executable: string; parent: string }> {
+  return call("review_command", { id });
+}
+
+export function allowCommand(id: string): Promise<void> {
+  return call("allow_command_once", { id });
+}
+
+export function revokeCommand(id: string): Promise<void> {
+  return call("revoke_command", { id });
+}
+
 /** Starts a harmless process that looks like a reverse shell, to see detection working. */
 export function runLiveSelfTest(): Promise<number> {
   return call("run_live_self_test");
-}
-
-export type FwLevel = "info" | "warn" | "risk";
-
-export interface FwFinding {
-  level: FwLevel;
-  message: string;
-}
-
-export interface FwSetting {
-  id: string;
-  label: string;
-  value: string;
-  level: FwLevel | null;
-  hint: string | null;
-  fixable: boolean;
-}
-
-export interface FwRule {
-  id: string;
-  name: string;
-  direction: "in" | "out";
-  action: "allow" | "block";
-  enabled: boolean;
-  program: string | null;
-  protocol: string | null;
-  ports: string | null;
-  remote: string | null;
-  profiles: string | null;
-  origin: "system" | "user" | "encshield";
-  findings: FwFinding[];
-}
-
-export interface FirewallReport {
-  os: string;
-  backend: string;
-  available: boolean;
-  enabled: boolean | null;
-  settings: FwSetting[];
-  rules: FwRule[];
-  rulesLoaded: boolean;
-  readNeedsAdmin: boolean;
-  canEdit: boolean;
-  capabilities: { byProgram: boolean; byPort: boolean; outbound: boolean; remote: boolean; programRequired: boolean };
-  note: string | null;
-  error: string | null;
-}
-
-export interface NewFirewallRule {
-  name: string;
-  direction: "in" | "out";
-  action: "allow" | "block";
-  program?: string | null;
-  protocol?: "tcp" | "udp" | "any" | null;
-  port?: string | null;
-  remote?: string | null;
-}
-
-/** The firewall's settings and rules, each rule checked. `elevated` reads ufw's rules on Linux (password prompt). */
-export function getFirewallReport(elevated = false): Promise<FirewallReport> {
-  return call("get_firewall_report", { elevated });
-}
-
-/** Adds a rule; the OS asks for an administrator password or UAC approval. */
-export function addFirewallRule(rule: NewFirewallRule): Promise<void> {
-  return call("add_firewall_rule", { rule });
-}
-
-export function removeFirewallRule(id: string): Promise<void> {
-  return call("remove_firewall_rule", { id });
-}
-
-/** Turns on a setting the report marked fixable (the firewall, macOS stealth mode). */
-export function fixFirewallSetting(id: string): Promise<void> {
-  return call("fix_firewall_setting", { id });
 }

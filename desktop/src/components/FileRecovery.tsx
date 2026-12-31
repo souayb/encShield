@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FileCondition,
   getRecoveryStatus,
-  isTauri,
+  isDesktop,
   listRecoveryVolumes,
   pickAnyFile,
   pickFolder,
@@ -498,7 +498,7 @@ function Results({ status, files, busy, onSave }: { status: RecoveryStatus; file
           </div>
         </div>
       )}
-      {!isTauri && files.length > 0 && <p className="text-xs text-base-content/60">Saving files works in the desktop app only.</p>}
+      {!isDesktop && files.length > 0 && <p className="text-xs text-base-content/60">Saving files works in the desktop app only.</p>}
     </section>
   );
 }

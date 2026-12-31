@@ -27,10 +27,14 @@ const COMMANDS: &[&str] = &[
     "pause",
     "resume",
     "restart",
+    "train",
+    "apply-training",
+    "reset-training",
 ];
 
 /// The files "Update FaceLock" installs; the same list as live/facelock.ts.
 const FILES: &[(&str, &str)] = &[
+    ("metric_training.py", include_str!("../../facelock/metric_training.py")),
     ("facelock.py", include_str!("../../facelock/facelock.py")),
     ("install.ps1", include_str!("../../facelock/install.ps1")),
     (

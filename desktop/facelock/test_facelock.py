@@ -1,6 +1,7 @@
 """Self-check: python test_facelock.py   (no camera, no models; data goes to a temporary folder)"""
 import os
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 
@@ -31,6 +32,7 @@ cfg = DEFAULTS
 # Owner recognised clearly, then covers face (unclear) in the same spot -> still the owner, no newcomer.
 assert pick_owner([box(100, 100)], [0.6], None, cfg) == 0
 assert pick_owner([box(110, 105)], [None], box(100, 100), cfg) == 0
+assert pick_owner([box(110, 105)], [0.1], box(100, 100), cfg) is None
 assert newcomers([None], 0, cfg) == []
 # A second face elsewhere while the owner is tracked -> newcomer, clear (0.1) or unclear (None).
 assert pick_owner([box(110, 105), box(400, 100)], [None, 0.1], box(100, 100), cfg) == 0
@@ -112,6 +114,10 @@ events = {e["id"]: e for e in fl.list_events()}
 assert [events[i]["has_photo"] for i in (with_photo, no_photo, unclear)] == [True, False, False]
 assert [events[i]["can_teach"] for i in (with_photo, no_photo, unclear)] == [True, True, False]
 assert "embedding" not in events[with_photo]
+unclear_photo = fl.record_lock(cfg, "unclear", None, "sface", crop, now=now)
+assert fl.list_events()[0]["has_photo"] and not fl.list_events()[0]["can_teach"]
+fl.cmd_label(cfg, ns(target=unclear_photo, person="Owner"))
+assert len(fl.person_samples("Owner", "sface")) == 2
 assert refused(fl.event_path, "..\\..\\config") and refused(fl.read_event, "20200101-000000-000")
 
 fl.purge_events(cfg, now + 6 * 86400)
@@ -157,6 +163,68 @@ assert cfg["lock_on_clear_face"] and cfg["lock_on_unverified_face"]
 invalid = rule_request(cfg, min_face_width=0, lock_on_clear_face=False)
 assert refused(fl.cmd_save_rules, cfg, invalid) and fl.load_config()["lock_on_clear_face"]
 assert refused(fl.cmd_save_rules, cfg, rule_request(cfg, check_interval_sec=float("nan")))
+assert refused(fl.cmd_save_rules, cfg, rule_request(cfg, trust_after_signins=1))
+assert refused(fl.cmd_save_rules, cfg, rule_request(cfg, camera_loss_sec=0))
+assert refused(fl.cmd_save_rules, cfg, rule_request(cfg, lock_on_camera_loss=1))
+assert cfg["lock_on_unverified_input"] is False
+assert refused(fl.cmd_save_rules, cfg, rule_request(cfg, lock_on_unverified_input=1))
+assert not fl.usable_frame(None) and not fl.usable_frame(np.zeros((48, 64, 3), np.uint8))
+for level in (1, 50, 180, 255):
+    covered = np.full((48, 64, 3), level, np.uint8)
+    covered[0, 0] = 100
+    assert not fl.usable_frame(covered), "one bright pixel or a bright shutter cannot count as video"
+test_frame = np.full((48, 64, 3), 90, np.uint8)
+test_frame[:, 32:] = 160
+assert fl.usable_frame(test_frame)
+
+
+def test_camera_feed():
+    # Exercise the actual capture thread. Never open a device, even on failure.
+    from unittest.mock import patch
+    first_read = threading.Event()
+    send_frame = threading.Event()
+    released = threading.Event()
+
+    class FakeCapture:
+        def read(self):
+            first_read.set()
+            if not send_frame.wait(3):
+                return False, None
+            return True, np.zeros_like(test_frame)
+
+        def release(self):
+            released.set()
+
+    with patch.object(fl, "open_camera", return_value=FakeCapture()) as opened:
+        feed = fl.CameraFeed(isolated=False)
+        try:
+            feed.request(1)
+            assert first_read.wait(2)
+            opened.assert_called_once_with(1, attempts=1, warmup=False)
+            assert feed.snapshot() == (None, None, "starting")
+            send_frame.set()
+            deadline = time.monotonic() + 2
+            while feed.snapshot()[2] == "starting" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert feed.snapshot() == (None, None, "dark or uniform")
+        finally:
+            feed.request(None)
+            send_frame.set()
+            assert released.wait(2)
+        assert feed.snapshot() == (None, None, "off")
+
+
+test_camera_feed()
+check = fl.TypingCheck()
+check.start(1)
+check.start(1.9)
+for scores in ([], [None], [0.1], [0.8, None], [0.8, 0.1], [float("nan")]):
+    check.verify(1.95, scores, cfg)
+    assert check.expired(2), "missing or unverified faces must not clear the deadline"
+check.verify(1, [0.8], cfg)
+assert check.expired(2), "cached match before a key cannot grant access"
+check.verify(1.95, [0.8, 0.9], cfg)
+assert check.since is None
 custom = dict(cfg, model="mine")
 save = rule_request(custom, threshold=0.44, min_face_width=110)
 fl.cmd_save_rules(custom, save)
@@ -199,7 +267,8 @@ def sim_face(x):
 
 
 ME, STRANGER = sim_face(50), sim_face(400)
-scene = {"faces": [ME], "locked": False, "locks": 0, "cameras": [], "notified": 0, "frames": True}
+scene = {"faces": [ME], "locked": False, "locks": 0, "cameras": [], "notified": 0, "frames": True,
+         "feed": "working", "active_camera": None}
 clock = {"t": time.time()}
 
 
@@ -222,12 +291,35 @@ class SimEngine:
     def embed(self, frame, f):
         return self.embed_crop(self.align(frame, f))
 
-    best_score = staticmethod(fl.FaceEngine.best_score)
-
 
 class SimCamera:
     def release(self):
         pass
+
+
+class SimFeed:
+    def __init__(self):
+        self.request(None)
+
+    def request(self, camera, *, standby=None):
+        scene["standby"] = standby
+        scene["active_camera"] = camera
+        if camera is not None:
+            scene["cameras"].append(camera)
+        self.frame, self.last_usable = None, None
+        self.status = "starting" if camera is not None else "off"
+
+    def snapshot(self):
+        if scene["active_camera"] is None or scene["feed"] in ("starting", "stalled"):
+            return self.frame, self.last_usable, self.status
+        if scene["feed"] == "missing":
+            self.status = "open or read failed"
+            return None, self.last_usable, self.status
+        self.frame = test_frame.copy() if scene["feed"] == "working" else None
+        self.status = "live" if self.frame is not None else "dark or uniform"
+        if fl.usable_frame(self.frame):
+            self.last_usable = clock["t"]
+        return self.frame, self.last_usable, self.status
 
 
 def sim_open(index):
@@ -243,6 +335,7 @@ def sim_grab(cap):
 def sim_lock():
     scene["locked"] = True
     scene["locks"] += 1
+    return True
 
 
 def sim_sleep(seconds):
@@ -253,12 +346,26 @@ def sim_sleep(seconds):
         raise Stop(repr(e))
 
 
-fl.time = SimpleNamespace(time=lambda: clock["t"], sleep=sim_sleep, strftime=time.strftime, localtime=time.localtime)
+fl.time = SimpleNamespace(time=lambda: clock["t"], monotonic=lambda: clock["t"], sleep=sim_sleep,
+                          strftime=time.strftime, localtime=time.localtime)
 fl.FaceEngine, fl.open_camera, fl.grab, fl.lock_workstation = SimEngine, sim_open, sim_grab, sim_lock
+fl.CameraFeed = SimFeed
+class SimKeyboard:
+    def enable(self, enabled):
+        scene["keyboard"] = enabled
+        if not enabled:
+            scene["key"] = False
+        return enabled
+
+    def activity(self):
+        return scene.pop("key", False)
+
+
+fl.KeyboardActivity = SimKeyboard
 fl.is_session_locked = lambda: scene["locked"]
 fl.monitor_running = lambda: False
 fl.start_hotkey_listener = lambda: None
-fl.notify = lambda text: scene.update(notified=scene["notified"] + 1)
+fl.notify = lambda text: scene.update(notified=scene["notified"] + 1, notice=text)
 fl.MUTEX_NAME = "Local/FaceLockSelfCheck".replace("/", chr(92))
 fl.cv2.imshow = lambda *a: None
 fl.cv2.waitKey = lambda *a: -1
@@ -314,7 +421,8 @@ def monitor_script():
     unclear_face[8] += 25
     scene["faces"] = [ME, unclear_face]
     cfg = fl.load_config()
-    fl.cmd_save_rules(cfg, rule_request(cfg, lock_on_clear_face=False, lock_on_unverified_face=True, unclear_strikes_to_lock=4))
+    fl.cmd_save_rules(cfg, rule_request(cfg, lock_on_clear_face=False, lock_on_unverified_face=True,
+                                      unclear_strikes_to_lock=4, lock_on_camera_loss=True))
     configured_at = clock["t"]
     while scene["locks"] < 2:
         assert clock["t"] - configured_at < 5, "the unverified rule must work on its own"
@@ -323,10 +431,292 @@ def monitor_script():
     for _ in range(2):
         yield
     scene.update(locked=False, faces=[ME, STRANGER])
-    for _ in range(40):
+    unlocked_at = clock["t"]
+    yield
+    trusted = fl.read_json(fl.STATE_FILE, {})
+    assert trusted["state"] == "trusted" and scene["notified"] == 1 and scene["locks"] == 2
+    assert scene["active_camera"] is None and not trusted["keyboard_active"]
+    assert "All FaceLock rules" in scene["notice"] and "10 minutes" in scene["notice"]
+    assert trusted["until"] == unlocked_at + 600
+
+    # All checks stay off for the full pause, even with a closed shutter and typing.
+    fl.save_config(dict(fl.load_config(), lock_on_unverified_input=True))
+    scene.update(feed="black", faces=[STRANGER])
+    for _ in range(10):
+        scene["key"] = True
         yield
-    # Signed in twice after locks: trusted, so the stranger still in view does not lock again.
-    assert fl.read_json(fl.STATE_FILE, {})["state"] == "trusted" and scene["notified"] == 1 and scene["locks"] == 2
+    assert scene["locks"] == 2 and not scene["keyboard"] and scene["active_camera"] is None
+    assert fl.read_json(fl.STATE_FILE, {})["until"] == trusted["until"]
+    scene.update(feed="working", faces=[ME])
+    clock["t"] = trusted["until"]
+    yield
+    assert scene["keyboard"] and scene["active_camera"] == 1
+    assert fl.read_json(fl.STATE_FILE, {})["state"] == "watching"
+
+    # A brief camera interruption is tolerated, then a stalled driver locks.
+    scene["feed"] = "missing"
+    for _ in range(10):
+        yield
+    assert scene["locks"] == 2
+    scene["feed"] = "working"
+    yield
+    scene["feed"] = "stalled"
+    start = clock["t"]
+    while not scene["locked"]:
+        assert clock["t"] - start < 6
+        yield
+    event = fl.list_events()[0]
+    assert clock["t"] - start >= 4
+    assert event["kind"] == "camera" and not event["has_photo"] and not event["can_teach"]
+    assert refused(fl.cmd_label, cfg, ns(target=event["id"], stranger=True, person=None))
+    assert scene["active_camera"] is None
+    for _ in range(2):
+        yield
+    scene.update(locked=False, feed="working")
+    for _ in range(8):
+        yield
+    assert fl.read_json(fl.STATE_FILE, {})["state"] == "watching"
+    assert scene["locks"] == 3 and scene["notified"] == 1
+
+    # A manual lock and unlock cannot supply the second FaceLock unlock.
+    scene["locked"] = True
+    yield
+    scene["locked"] = False
+    yield
+    assert scene["notified"] == 1 and scene["keyboard"]
+
+    # A second camera-only lock counts even if the camera stays covered.
+    scene["feed"] = "black"
+    start = clock["t"]
+    while scene["locks"] < 4:
+        assert clock["t"] - start < 6
+        yield
+    assert fl.list_events()[0]["kind"] == "camera"
+    for _ in range(2):
+        yield
+    scene["locked"] = None
+    yield
+    assert scene["notified"] == 1, "an unknown session state cannot count as a successful unlock"
+    scene["locked"] = False
+    for _ in range(10):
+        yield
+    trusted = fl.read_json(fl.STATE_FILE, {})
+    assert trusted["state"] == "trusted" and scene["notified"] == 2 and scene["locks"] == 4
+    assert scene["active_camera"] is None and not scene["keyboard"]
+    clock["t"] = trusted["until"]
+    yield
+    assert scene["keyboard"] and scene["locks"] == 4, "camera timeout must start fresh"
+
+    def lock_and_unlock(kind):
+        before = scene["locks"]
+        start = clock["t"]
+        while not scene["locked"]:
+            assert clock["t"] - start < (1.5 if kind == "keyboard" else 6), kind
+            yield
+        assert scene["locks"] == before + 1 and fl.list_events()[0]["kind"] == kind
+        yield
+        scene["locked"] = False
+        yield
+
+    # Different automatic rules share the same unlock counter.
+    yield from lock_and_unlock("camera")
+    assert scene["notified"] == 2 and scene["keyboard"]
+    scene["key"] = True
+    yield from lock_and_unlock("keyboard")
+    trusted = fl.read_json(fl.STATE_FILE, {})
+    assert trusted["state"] == "trusted" and scene["notified"] == 3
+    assert not trusted["keyboard_active"] and scene["active_camera"] is None
+    clock["t"] = trusted["until"]
+    yield
+
+    # A single unlock expires after the window. Two new typing locks then pause all checks.
+    scene.update(feed="working", faces=[], key=True)
+    yield from lock_and_unlock("keyboard")
+    clock["t"] += 601
+    scene["key"] = True
+    yield from lock_and_unlock("keyboard")
+    assert scene["notified"] == 3 and scene["keyboard"]
+    scene["key"] = True
+    yield from lock_and_unlock("keyboard")
+    trusted = fl.read_json(fl.STATE_FILE, {})
+    assert trusted["state"] == "trusted" and scene["notified"] == 4
+    assert not scene["keyboard"] and scene["active_camera"] is None
+    assert 599 <= trusted["until"] - clock["t"] <= 600
+    clock["t"] = trusted["until"] - 1
+    scene.update(key=True, feed="black")
+    yield
+    assert not scene["keyboard"] and scene["active_camera"] is None
+    yield
+    assert scene["keyboard"] and scene["active_camera"] == 1
+    assert fl.read_json(fl.STATE_FILE, {})["state"] == "watching"
+    print("automatic pause after face, camera, keyboard and mixed unlocks ok")
+
+    # Disable the override to exercise the individual lock cases back to back.
+    count = scene["locks"]
+    fl.save_config(dict(fl.load_config(), trust_enabled=False, lock_on_unverified_input=False, lock_on_camera_loss=False))
+    scene.update(faces=[ME], feed="working")
+    for _ in range(5):
+        yield
+    assert fl.read_json(fl.STATE_FILE, {})["state"] == "watching"
+    # This entire section runs with simulated keyboard notifications. No live
+    # keyboard, actual camera, saved enrollment, or system locking is involved.
+    scene.update(faces=[], key=True)
+    for _ in range(10):
+        yield
+    assert scene["locks"] == count and not scene["keyboard"]
+    settings = dict(fl.load_config(), lock_on_unverified_input=True, lock_on_camera_loss=False,
+                    lock_on_clear_face=False, lock_on_unverified_face=False, check_interval_sec=5)
+    fl.save_config(settings)
+    for _ in range(28):
+        yield
+    assert scene["keyboard"] and scene["locks"] == count, "no input must not trigger the rule"
+    scene.update(faces=[ME, sim_face(160)], key=True)
+    for _ in range(28):
+        yield
+    assert scene["locks"] == count, "every visible person was allowed"
+
+    turned = ME.copy()
+    turned[8] += 16  # moderate yaw, out of the original front-facing range
+    scene.update(faces=[turned], key=True)
+    for _ in range(28):
+        yield
+    assert scene["locks"] == count, "a strong new angled match must verify typing"
+    turned_unknown = STRANGER.copy()
+    turned_unknown[8] -= 16
+    distant = STRANGER.copy()
+    distant[2] = 30
+    for feed, faces in [("stalled", [ME]), ("working", []), ("black", []), ("missing", []),
+                        ("working", [ME, STRANGER]), ("working", [ME, distant]),
+                        ("working", [turned, turned_unknown]),
+                        ("working", [ME, unclear_face]), ("working", [STRANGER])]:
+        scene.update(feed=feed, faces=faces, key=True)
+        start = clock["t"]
+        while not scene["locked"]:
+            assert clock["t"] - start < 1.5, (feed, "typing must trigger a prompt lock")
+            yield
+            if feed == "missing":
+                scene["key"] = True  # continued typing cannot extend the window
+        event = fl.list_events()[0]
+        assert event["kind"] == "keyboard" and not event["has_photo"] and not event["can_teach"]
+        assert not fl.is_false_lock(dict(event, signin_after=1))
+        assert refused(fl.cmd_label, cfg, ns(target=event["id"], stranger=True, person=None))
+        for _ in range(2):
+            yield
+        assert not scene["keyboard"] and scene["active_camera"] is None
+        scene.update(locked=False, feed="working", faces=[ME], key=False)
+        for _ in range(3):
+            yield
+        assert fl.read_json(fl.STATE_FILE, {})["state"] == "watching"
+    assert scene["notified"] == 4, "disabling the override must prevent automatic pauses"
+    count = scene["locks"]
+    scene.update(faces=[], key=True)
+    yield
+    fl.set_paused(True, "test")
+    for _ in range(4):
+        yield
+    assert not scene["keyboard"] and scene["locks"] == count
+    fl.set_paused(False, "test")
+    for _ in range(26):
+        yield
+    assert scene["locks"] == count
+    scene["key"] = True
+    yield
+    fl.save_config(dict(settings, lock_on_unverified_input=False))
+    for _ in range(12):
+        yield
+    assert not scene["keyboard"] and scene["locks"] == count
+    print("keyboard rule ok")
+
+    # Replay slow starts without accessing the physical camera or locking Windows.
+    fl.save_config(dict(settings, lock_on_camera_loss=True, camera_loss_sec=3))
+    def reopen(feed):
+        scene.update(locked=True, key=False)
+        yield
+        assert scene["active_camera"] is None and scene["standby"] == 1
+        scene.update(locked=False, feed=feed, faces=[ME])
+        started = clock["t"]
+        yield
+        return started
+
+    started = yield from reopen("starting")
+    while clock["t"] - started < 3.5:
+        yield
+    assert not scene["locked"], "a slow camera must get time to return its first frame"
+    scene["feed"] = "working"
+    yield
+    assert scene["keyboard"] and scene["locks"] == count
+    scene["feed"] = "stalled"
+    stalled = clock["t"]
+    while not scene["locked"]:
+        assert clock["t"] - stalled < 3.2, "a frozen frame must not get startup time"
+        yield
+    assert clock["t"] - stalled >= 2.9
+    for mode, seconds in [("starting", 8), ("black", 3), ("missing", 3)]:
+        started = yield from reopen(mode)
+        while not scene["locked"]:
+            assert clock["t"] - started < seconds + 0.2, mode
+            yield
+        assert clock["t"] - started >= seconds and fl.list_events()[0]["kind"] == "camera"
+        assert fl.list_events()[0]["reason"] == {"starting": "startup", "black": "dark", "missing": "offline"}[mode]
+
+    # A single tap during a slow post-unlock open must be checked on the first frame.
+    started = yield from reopen("starting")
+    scene["key"] = True
+    while clock["t"] - started < 6.5:
+        assert not scene["locked"]
+        yield
+    scene.update(feed="working", faces=[ME])
+    yield
+    scene.update(feed="stalled", faces=[])
+    for _ in range(24):
+        yield
+    assert not scene["locked"], "the first fresh allowed frame should verify the pending tap"
+    scene.update(feed="working", faces=[], key=True)
+    typed = clock["t"]
+    while not scene["locked"]:
+        assert clock["t"] - typed < 1.3, "the exception must end on the first frame"
+        yield
+    assert fl.list_events()[0]["reason"] == "no_face"
+
+    # No other rule should be needed to enforce a pending key. A second face
+    # or unverified posture must still fail, including during passive grace.
+    fl.save_config(settings)
+    for mode, faces, reason in [("working", [ME, STRANGER], "mismatch"),
+                                ("working", [unclear_face], "unclear"),
+                                ("black", [], "dark"), ("missing", [], "offline")]:
+        started = yield from reopen("starting")
+        scene["key"] = True
+        while clock["t"] - started < 2:
+            assert not scene["locked"]
+            yield
+        arrived = clock["t"]
+        scene.update(feed=mode, faces=faces)
+        while not scene["locked"]:
+            assert clock["t"] - arrived < 1.3
+            yield
+        assert fl.list_events()[0]["reason"] == reason, fl.list_events()[0]
+
+    started = yield from reopen("starting")
+    while not scene["locked"]:
+        assert clock["t"] - started < 8.3, "repeated typing must not restart the eight-second limit"
+        scene["key"] = True
+        yield
+    assert clock["t"] - started >= 8
+    assert fl.list_events()[0]["kind"] == "keyboard" and fl.list_events()[0]["reason"] == "startup"
+
+    # Unlocking while manually paused must not give a later resume eight seconds.
+    fl.set_paused(True, "test")
+    scene.update(locked=False, feed="starting")
+    yield
+    assert not scene["keyboard"] and scene["active_camera"] is None and scene["standby"] is None
+    fl.set_paused(False, "test")
+    scene["key"] = True
+    typed = clock["t"]
+    while not scene["locked"]:
+        assert clock["t"] - typed < 1.3, "manual resume requires strict verification"
+        yield
+    assert fl.list_events()[0]["kind"] == "keyboard"
+    print("camera startup, pending unlock typing, strict checks and manual pause ok")
     raise Stop()
 
 
