@@ -19,7 +19,16 @@ impl Config {
             database_url: std::env::var("DATABASE_URL").expect("DATABASE_URL must be set"),
             redis_url: std::env::var("REDIS_URL")
                 .unwrap_or_else(|_| "redis://localhost:6379".to_string()),
-            jwt_secret: std::env::var("JWT_SECRET").unwrap_or_else(|_| "change-me".to_string()),
+            jwt_secret: match std::env::var("JWT_SECRET") {
+                Ok(s) if !s.is_empty() && s != "change-me" => s,
+                _ => {
+                    tracing::warn!(
+                        "JWT_SECRET is unset or the example value; tokens can be forged. \
+                         Set a long random JWT_SECRET in production."
+                    );
+                    "change-me".to_string()
+                }
+            },
             ruleset_signing_seed: std::env::var("RULESET_SIGNING_SEED").ok(),
         }
     }

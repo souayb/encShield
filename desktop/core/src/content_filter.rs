@@ -14,7 +14,13 @@ pub const ADULT: &str = "adult";
 
 fn adult_set() -> &'static HashSet<&'static str> {
     static SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
-    SET.get_or_init(|| ADULT_DOMAINS.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect())
+    SET.get_or_init(|| {
+        ADULT_DOMAINS
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect()
+    })
 }
 
 /// `true` when `host` (a domain name, any case, optionally with a trailing dot) is an adult site.
@@ -23,7 +29,11 @@ pub fn is_adult(host: &str) -> bool {
     if host.is_empty() || host.parse::<std::net::IpAddr>().is_ok() {
         return false;
     }
-    if host.rsplit('.').next().is_some_and(|tld| ADULT_TLDS.contains(&tld)) {
+    if host
+        .rsplit('.')
+        .next()
+        .is_some_and(|tld| ADULT_TLDS.contains(&tld))
+    {
         return true;
     }
     let set = adult_set();
@@ -66,7 +76,17 @@ mod tests {
 
     #[test]
     fn leaves_other_sites_alone() {
-        for host in ["apple.com", "github.com", "www.google.com", "sussex.ac.uk", "essex.gov.uk", "middlesex.edu", "com", "", "104.16.1.1"] {
+        for host in [
+            "apple.com",
+            "github.com",
+            "www.google.com",
+            "sussex.ac.uk",
+            "essex.gov.uk",
+            "middlesex.edu",
+            "com",
+            "",
+            "104.16.1.1",
+        ] {
             assert!(!is_adult(host), "{host}");
         }
         // A parent match stops at two labels: an unrelated `.co.uk` site isn't matched through `co.uk`.
@@ -79,6 +99,8 @@ mod tests {
     fn list_is_well_formed() {
         let set = adult_set();
         assert!(set.len() > 40_000, "{}", set.len());
-        assert!(set.iter().all(|d| d.contains('.') && !d.starts_with("www.") && *d == d.to_ascii_lowercase()));
+        assert!(set
+            .iter()
+            .all(|d| d.contains('.') && !d.starts_with("www.") && *d == d.to_ascii_lowercase()));
     }
 }

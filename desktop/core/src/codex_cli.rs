@@ -38,8 +38,16 @@ fn configure_access_token(command: &mut std::process::Command, token: &str) {
         .env_remove("OPENAI_IDENTITY_TOKEN_FILE");
 }
 
-pub fn args(model: &str, schema_file: &Path, out_file: &Path, work_dir: &Path) -> Result<Vec<String>, String> {
-    if !model.chars().all(|c| c.is_ascii_alphanumeric() || "._:-".contains(c)) {
+pub fn args(
+    model: &str,
+    schema_file: &Path,
+    out_file: &Path,
+    work_dir: &Path,
+) -> Result<Vec<String>, String> {
+    if !model
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "._:-".contains(c))
+    {
         return Err("Invalid model name".into());
     }
     let mut a: Vec<String> = vec![
@@ -70,7 +78,9 @@ pub fn args(model: &str, schema_file: &Path, out_file: &Path, work_dir: &Path) -
 pub fn parse_events(stdout: &str) -> (u64, u64, Option<String>) {
     let (mut input, mut output, mut error) = (0u64, 0u64, None);
     for line in stdout.lines() {
-        let Ok(e) = serde_json::from_str::<Value>(line) else { continue };
+        let Ok(e) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
         match e["type"].as_str() {
             Some("turn.completed") => {
                 input += e["usage"]["input_tokens"].as_u64().unwrap_or(0);
@@ -78,7 +88,11 @@ pub fn parse_events(stdout: &str) -> (u64, u64, Option<String>) {
             }
             Some("turn.failed") | Some("error") if error.is_none() => {
                 error = Some(
-                    e["error"]["message"].as_str().or(e["message"].as_str()).unwrap_or("Codex reported an error").to_string(),
+                    e["error"]["message"]
+                        .as_str()
+                        .or(e["message"].as_str())
+                        .unwrap_or("Codex reported an error")
+                        .to_string(),
                 );
             }
             _ => {}
@@ -89,10 +103,17 @@ pub fn parse_events(stdout: &str) -> (u64, u64, Option<String>) {
 
 /// Blocking: call from a worker thread (the Tauri command uses `spawn_blocking`).
 pub fn run(req: CodexRequest) -> Result<CliResult, String> {
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("desktop-analyser-codex-{}-{stamp}", std::process::id()));
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "desktop-analyser-codex-{}-{stamp}",
+        std::process::id()
+    ));
     let work_dir = dir.join("work");
-    std::fs::create_dir_all(&work_dir).map_err(|e| format!("Couldn't create a working folder: {e}"))?;
+    std::fs::create_dir_all(&work_dir)
+        .map_err(|e| format!("Couldn't create a working folder: {e}"))?;
     let result = run_in(&req, &dir, &work_dir);
     let _ = std::fs::remove_dir_all(&dir);
     result
@@ -113,14 +134,19 @@ fn run_in(req: &CodexRequest, dir: &Path, work_dir: &Path) -> Result<CliResult, 
     };
     let schema_file = dir.join("schema.json");
     let out_file = dir.join("answer.json");
-    std::fs::write(&schema_file, &req.json_schema).map_err(|e| format!("Couldn't write the schema: {e}"))?;
+    std::fs::write(&schema_file, &req.json_schema)
+        .map_err(|e| format!("Couldn't write the schema: {e}"))?;
     let args = args(&req.model, &schema_file, &out_file, work_dir)?;
 
     let mut command = crate::cli::command("codex");
     if let Some(token) = token {
         configure_access_token(&mut command, token);
     }
-    command.args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .args(&args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -128,7 +154,8 @@ fn run_in(req: &CodexRequest, dir: &Path, work_dir: &Path) -> Result<CliResult, 
     }
     let mut child = command.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            "Codex CLI isn't installed or isn't on PATH (https://developers.openai.com/codex/cli)".to_string()
+            "Codex CLI isn't installed or isn't on PATH (https://developers.openai.com/codex/cli)"
+                .to_string()
         } else {
             format!("Couldn't start Codex: {e}")
         }
@@ -163,13 +190,21 @@ fn run_in(req: &CodexRequest, dir: &Path, work_dir: &Path) -> Result<CliResult, 
     let stdout = reader.join().unwrap_or_default();
     let stderr = err_reader.join().unwrap_or_default();
     let (input_tokens, output_tokens, error) = parse_events(&stdout);
-    let model = if req.model.is_empty() { "codex default".to_string() } else { req.model.clone() };
+    let model = if req.model.is_empty() {
+        "codex default".to_string()
+    } else {
+        req.model.clone()
+    };
 
     let answer = redact(std::fs::read_to_string(&out_file).unwrap_or_default());
     if answer.trim().is_empty() {
         let why = error.unwrap_or_else(|| {
             let tail: Vec<&str> = stderr.trim().lines().rev().take(3).collect();
-            if tail.is_empty() { format!("Codex exited with {status} without an answer") } else { tail.into_iter().rev().collect::<Vec<_>>().join(" ") }
+            if tail.is_empty() {
+                format!("Codex exited with {status} without an answer")
+            } else {
+                tail.into_iter().rev().collect::<Vec<_>>().join(" ")
+            }
         });
         return Ok(CliResult {
             structured_output: Value::Null,
@@ -181,7 +216,14 @@ fn run_in(req: &CodexRequest, dir: &Path, work_dir: &Path) -> Result<CliResult, 
         });
     }
     match serde_json::from_str::<Value>(answer.trim()) {
-        Ok(v) => Ok(CliResult { structured_output: v, is_error: false, result: String::new(), input_tokens, output_tokens, model }),
+        Ok(v) => Ok(CliResult {
+            structured_output: v,
+            is_error: false,
+            result: String::new(),
+            input_tokens,
+            output_tokens,
+            model,
+        }),
         Err(_) => Ok(CliResult {
             structured_output: Value::Null,
             is_error: true,
@@ -207,8 +249,16 @@ mod tests {
         let arguments = command.get_args().collect::<Vec<_>>();
         assert_eq!(arguments, ["-c", "shell_environment_policy.inherit=none"]);
         let variables: std::collections::HashMap<_, _> = command.get_envs().collect();
-        assert_eq!(variables[OsStr::new("CODEX_ACCESS_TOKEN")], Some(OsStr::new(token)));
-        for key in ["CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_FEDERATION_RULE_ID", "OPENAI_IDENTITY_TOKEN_FILE"] {
+        assert_eq!(
+            variables[OsStr::new("CODEX_ACCESS_TOKEN")],
+            Some(OsStr::new(token))
+        );
+        for key in [
+            "CODEX_API_KEY",
+            "OPENAI_API_KEY",
+            "OPENAI_FEDERATION_RULE_ID",
+            "OPENAI_IDENTITY_TOKEN_FILE",
+        ] {
             assert_eq!(variables[OsStr::new(key)], None);
         }
     }
@@ -230,6 +280,9 @@ mod tests {
         let out = "{\"type\":\"thread.started\"}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":120,\"output_tokens\":30}}\nnot json\n";
         assert_eq!(parse_events(out), (120, 30, None));
         let failed = "{\"type\":\"turn.failed\",\"error\":{\"message\":\"usage limit reached\"}}";
-        assert_eq!(parse_events(failed).2.as_deref(), Some("usage limit reached"));
+        assert_eq!(
+            parse_events(failed).2.as_deref(),
+            Some("usage limit reached")
+        );
     }
 }

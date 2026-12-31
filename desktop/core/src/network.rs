@@ -203,7 +203,9 @@ impl NetworkMonitor {
     }
 
     fn refresh_dns_in_background(&mut self) {
-        let stale = self.dns_refreshed.map_or(true, |t| t.elapsed() >= DNS_REFRESH_INTERVAL);
+        let stale = self
+            .dns_refreshed
+            .map_or(true, |t| t.elapsed() >= DNS_REFRESH_INTERVAL);
         if !stale || self.dns_refreshing.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -241,24 +243,43 @@ impl NetworkMonitor {
 
     fn site_names(&mut self, os: &str) -> SiteNames {
         if os == "windows" {
-            return SiteNames { source: "dnsCache", watcher_available: false, watcher: None };
+            return SiteNames {
+                source: "dnsCache",
+                watcher_available: false,
+                watcher: None,
+            };
         }
         let available = os == "macos";
         match &self.site_watch {
-            Some(w) if w.is_running() => SiteNames { source: "watcher", watcher_available: available, watcher: Some(w.status()) },
+            Some(w) if w.is_running() => SiteNames {
+                source: "watcher",
+                watcher_available: available,
+                watcher: Some(w.status()),
+            },
             Some(w) => {
                 // It stopped by itself (network change, watchdog): keep its error for the page.
                 let last = w.status();
                 self.site_watch = None;
                 self.site_watch_last = Some(last.clone());
-                SiteNames { source: "none", watcher_available: available, watcher: Some(last) }
+                SiteNames {
+                    source: "none",
+                    watcher_available: available,
+                    watcher: Some(last),
+                }
             }
-            None => SiteNames { source: "none", watcher_available: available, watcher: self.site_watch_last.clone() },
+            None => SiteNames {
+                source: "none",
+                watcher_available: available,
+                watcher: self.site_watch_last.clone(),
+            },
         }
     }
 
     pub fn snapshot(&mut self) -> NetworkSnapshot {
-        let captured_at_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let captured_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
         let os = std::env::consts::OS;
         if os != "windows" && os != "macos" {
             return NetworkSnapshot {
@@ -269,7 +290,9 @@ impl NetworkMonitor {
                 dns_names_known: 0,
                 site_names: SiteNames::default(),
                 virtual_machines: vec![],
-                error: Some("Network monitoring is currently available on Windows and macOS".into()),
+                error: Some(
+                    "Network monitoring is currently available on Windows and macOS".into(),
+                ),
             };
         }
         let site_names = self.site_names(os);
@@ -277,7 +300,8 @@ impl NetworkMonitor {
         let read = if os == "macos" {
             crate::macos::network::read_sockets()
         } else {
-            powershell::run_hidden("netstat.exe", &["-ano"], &[], NETSTAT_TIMEOUT).map(|output| parse_netstat(&output))
+            powershell::run_hidden("netstat.exe", &["-ano"], &[], NETSTAT_TIMEOUT)
+                .map(|output| parse_netstat(&output))
         };
         let sockets = match read {
             Ok(sockets) => sockets,
@@ -299,13 +323,22 @@ impl NetworkMonitor {
             self.refresh_dns_in_background();
         }
 
-        let pids: Vec<Pid> = sockets.iter().map(|s| Pid::from_u32(s.pid)).collect::<BTreeSet<_>>().into_iter().collect();
-        self.sys.refresh_processes(ProcessesToUpdate::Some(&pids), true);
+        let pids: Vec<Pid> = sockets
+            .iter()
+            .map(|s| Pid::from_u32(s.pid))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        self.sys
+            .refresh_processes(ProcessesToUpdate::Some(&pids), true);
         let processes: HashMap<u32, (String, Option<String>)> = pids
             .iter()
             .map(|pid| {
                 let info = match self.sys.process(*pid) {
-                    Some(p) => (p.name().to_string_lossy().to_string(), p.exe().map(|e| e.to_string_lossy().to_string())),
+                    Some(p) => (
+                        p.name().to_string_lossy().to_string(),
+                        p.exe().map(|e| e.to_string_lossy().to_string()),
+                    ),
                     None => (fallback_process_name(pid.as_u32()), None),
                 };
                 (pid.as_u32(), info)
@@ -323,14 +356,28 @@ impl NetworkMonitor {
             .take(MAX_SIGNATURE_CHECKS_PER_POLL)
             .collect();
         if os == "macos" {
-            let finished = std::mem::take(&mut *self.pending_signatures.lock().unwrap_or_else(|p| p.into_inner()));
+            let finished = std::mem::take(
+                &mut *self
+                    .pending_signatures
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner()),
+            );
             self.signatures.extend(finished);
-            let unchecked: Vec<String> = unchecked.into_iter().filter(|exe| !self.signatures.contains_key(exe)).collect();
+            let unchecked: Vec<String> = unchecked
+                .into_iter()
+                .filter(|exe| !self.signatures.contains_key(exe))
+                .collect();
             if !unchecked.is_empty() && !self.signatures_checking.swap(true, Ordering::AcqRel) {
-                let (pending, checking) = (self.pending_signatures.clone(), self.signatures_checking.clone());
+                let (pending, checking) = (
+                    self.pending_signatures.clone(),
+                    self.signatures_checking.clone(),
+                );
                 std::thread::spawn(move || {
                     let results = crate::macos::network::check_signatures(&unchecked);
-                    pending.lock().unwrap_or_else(|p| p.into_inner()).extend(results);
+                    pending
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .extend(results);
                     checking.store(false, Ordering::Release);
                 });
             }
@@ -347,20 +394,35 @@ impl NetworkMonitor {
         // PID 0 owns only closed (TIME_WAIT) sockets whose process is gone;
         // showing them as "System Idle Process" traffic would be misleading.
         for socket in sockets.iter().filter(|s| s.pid != 0) {
-            let (process_name, exe_path) = processes.get(&socket.pid).cloned().unwrap_or_else(|| (fallback_process_name(socket.pid), None));
+            let (process_name, exe_path) = processes
+                .get(&socket.pid)
+                .cloned()
+                .unwrap_or_else(|| (fallback_process_name(socket.pid), None));
             match socket.remote {
                 Some((remote_ip, remote_port)) => {
                     let remote_scope = classify_ip(&remote_ip);
                     let remote_hosts = dns.get(&remote_ip).map(rank_host_names).unwrap_or_default();
-                    let signature = exe_path.as_ref().and_then(|exe| self.signatures.get(exe)).cloned();
-                    let mut flags = connection_flags(remote_scope, remote_port, &remote_hosts, exe_path.as_deref(), signature.as_ref());
+                    let signature = exe_path
+                        .as_ref()
+                        .and_then(|exe| self.signatures.get(exe))
+                        .cloned();
+                    let mut flags = connection_flags(
+                        remote_scope,
+                        remote_port,
+                        &remote_hosts,
+                        exe_path.as_deref(),
+                        signature.as_ref(),
+                    );
                     if os != "windows" {
                         // Only Windows' DNS cache sees every lookup. The macOS watcher starts
                         // mid-session and can't see encrypted DNS, so a missing name proves nothing.
                         flags.retain(|f| f.code != "raw-ip");
                     }
                     connections.push(ConnectionView {
-                        id: format!("{}|{}|{}|{}|{}", socket.protocol, socket.local_port, remote_ip, remote_port, socket.pid),
+                        id: format!(
+                            "{}|{}|{}|{}|{}",
+                            socket.protocol, socket.local_port, remote_ip, remote_port, socket.pid
+                        ),
                         protocol: socket.protocol.into(),
                         state: socket.state.clone(),
                         local_address: socket.local_ip.to_string(),
@@ -368,7 +430,11 @@ impl NetworkMonitor {
                         remote_address: remote_ip.to_string(),
                         remote_port,
                         remote_scope,
-                        adult_hosts: remote_hosts.iter().filter(|h| crate::content_filter::is_adult(h)).cloned().collect(),
+                        adult_hosts: remote_hosts
+                            .iter()
+                            .filter(|h| crate::content_filter::is_adult(h))
+                            .cloned()
+                            .collect(),
                         remote_hosts,
                         service: service_name(remote_port),
                         pid: socket.pid,
@@ -390,8 +456,12 @@ impl NetworkMonitor {
                 }),
             }
         }
-        listeners.sort_by(|a, b| (a.port, &a.protocol, &a.address).cmp(&(b.port, &b.protocol, &b.address)));
-        listeners.dedup_by(|a, b| a.port == b.port && a.protocol == b.protocol && a.address == b.address && a.pid == b.pid);
+        listeners.sort_by(|a, b| {
+            (a.port, &a.protocol, &a.address).cmp(&(b.port, &b.protocol, &b.address))
+        });
+        listeners.dedup_by(|a, b| {
+            a.port == b.port && a.protocol == b.protocol && a.address == b.address && a.pid == b.pid
+        });
 
         let dns_names_known = dns.values().map(BTreeSet::len).sum();
         drop(dns);
@@ -402,7 +472,11 @@ impl NetworkMonitor {
             listeners,
             dns_names_known,
             site_names,
-            virtual_machines: if os == "macos" { self.vm_traffic(crate::macos::vms::list()) } else { vec![] },
+            virtual_machines: if os == "macos" {
+                self.vm_traffic(crate::macos::vms::list())
+            } else {
+                vec![]
+            },
             error: None,
         }
     }
@@ -418,11 +492,19 @@ impl NetworkMonitor {
                 let rates = self.vm_counters.get(&key).and_then(|(rx, tx, at)| {
                     let seconds = now.duration_since(*at).as_secs_f64();
                     // A counter that went backwards means the interface was recreated (VM restarted).
-                    (seconds > 0.0 && vm.rx_bytes >= *rx && vm.tx_bytes >= *tx)
-                        .then(|| ((vm.rx_bytes - rx) as f64 / seconds, (vm.tx_bytes - tx) as f64 / seconds))
+                    (seconds > 0.0 && vm.rx_bytes >= *rx && vm.tx_bytes >= *tx).then(|| {
+                        (
+                            (vm.rx_bytes - rx) as f64 / seconds,
+                            (vm.tx_bytes - tx) as f64 / seconds,
+                        )
+                    })
                 });
                 seen.insert(key, (vm.rx_bytes, vm.tx_bytes, now));
-                VmTraffic { rx_per_sec: rates.map(|r| r.0), tx_per_sec: rates.map(|r| r.1), vm }
+                VmTraffic {
+                    rx_per_sec: rates.map(|r| r.0),
+                    tx_per_sec: rates.map(|r| r.1),
+                    vm,
+                }
             })
             .collect();
         self.vm_counters = seen;
@@ -456,9 +538,21 @@ pub fn parse_netstat(output: &str) -> Vec<Socket> {
             }
             let pid: u32 = cols.last()?.parse().ok()?;
             let (local_ip, local_port) = parse_endpoint(cols[1])?;
-            let remote = parse_endpoint(cols[2]).filter(|(ip, port)| !ip.is_unspecified() && *port != 0);
-            let state = if cols.len() >= 5 { cols[3..cols.len() - 1].join(" ") } else { String::new() };
-            Some(Socket { protocol, local_ip, local_port, remote, state, pid })
+            let remote =
+                parse_endpoint(cols[2]).filter(|(ip, port)| !ip.is_unspecified() && *port != 0);
+            let state = if cols.len() >= 5 {
+                cols[3..cols.len() - 1].join(" ")
+            } else {
+                String::new()
+            };
+            Some(Socket {
+                protocol,
+                local_ip,
+                local_port,
+                remote,
+                state,
+                pid,
+            })
         })
         .collect()
 }
@@ -575,30 +669,61 @@ pub fn connection_flags(
     if let Some(sig) = signature {
         let flag = match sig.status.as_str() {
             "Valid" | "Unknown" => None,
-            "NotSigned" => Some((Severity::Medium, "Executable is not digitally signed".to_string())),
+            "NotSigned" => Some((
+                Severity::Medium,
+                "Executable is not digitally signed".to_string(),
+            )),
             // macOS: local builds and many Homebrew tools. Signed, but nobody vouches for it.
-            "AdHoc" => Some((Severity::Info, "Executable is signed ad hoc, with no publisher identity".to_string())),
-            "HashMismatch" | "Invalid" => Some((Severity::High, "Executable's signature doesn't match its contents (possibly tampered)".to_string())),
-            other => Some((Severity::High, format!("Executable signature is not valid ({other})"))),
+            "AdHoc" => Some((
+                Severity::Info,
+                "Executable is signed ad hoc, with no publisher identity".to_string(),
+            )),
+            "HashMismatch" | "Invalid" => Some((
+                Severity::High,
+                "Executable's signature doesn't match its contents (possibly tampered)".to_string(),
+            )),
+            other => Some((
+                Severity::High,
+                format!("Executable signature is not valid ({other})"),
+            )),
         };
         if let Some((severity, message)) = flag {
-            flags.push(Flag { code: "unsigned", severity, message });
+            flags.push(Flag {
+                code: "unsigned",
+                severity,
+                message,
+            });
         }
     }
 
     if let Some(exe) = exe_path {
         let lower = exe.to_lowercase().replace('/', "\\");
         let dirs: &[&str] = if exe.starts_with('/') {
-            &["\\downloads\\", "\\.trash\\", "\\users\\shared\\", "\\tmp\\", "\\private\\var\\tmp\\"]
+            &[
+                "\\downloads\\",
+                "\\.trash\\",
+                "\\users\\shared\\",
+                "\\tmp\\",
+                "\\private\\var\\tmp\\",
+            ]
         } else {
-            &["\\appdata\\local\\temp\\", "\\windows\\temp\\", "\\downloads\\", "\\$recycle.bin\\", "\\users\\public\\"]
+            &[
+                "\\appdata\\local\\temp\\",
+                "\\windows\\temp\\",
+                "\\downloads\\",
+                "\\$recycle.bin\\",
+                "\\users\\public\\",
+            ]
         };
         let suspicious_dir = dirs.iter().find(|dir| lower.contains(*dir));
         if let Some(dir) = suspicious_dir {
             flags.push(Flag {
                 code: "suspicious-location",
                 severity: Severity::High,
-                message: format!("Running from a user-writable folder ({})", dir.trim_matches('\\')),
+                message: format!(
+                    "Running from a user-writable folder ({})",
+                    dir.trim_matches('\\')
+                ),
             });
         }
     }
@@ -617,7 +742,9 @@ pub fn connection_flags(
             severity: Severity::Medium,
             message: format!(
                 "Uncommon remote port {remote_port}{}",
-                service_name(remote_port).map(|s| format!(" ({s})")).unwrap_or_default()
+                service_name(remote_port)
+                    .map(|s| format!(" ({s})"))
+                    .unwrap_or_default()
             ),
         });
     }
@@ -660,10 +787,16 @@ fn read_dns_cache() -> Result<Vec<(String, IpAddr)>, String> {
 pub fn parse_dns_cache(json: &str) -> Result<Vec<(String, IpAddr)>, String> {
     #[derive(Deserialize)]
     struct Wrapper(#[serde(deserialize_with = "one_or_many")] Vec<DnsEntry>);
-    let Wrapper(entries) = serde_json::from_str(json).map_err(|e| format!("Could not parse DNS cache: {e}"))?;
+    let Wrapper(entries) =
+        serde_json::from_str(json).map_err(|e| format!("Could not parse DNS cache: {e}"))?;
     Ok(entries
         .into_iter()
-        .filter_map(|e| Some((e.name.trim_end_matches('.').to_lowercase(), e.ip.parse().ok()?)))
+        .filter_map(|e| {
+            Some((
+                e.name.trim_end_matches('.').to_lowercase(),
+                e.ip.parse().ok()?,
+            ))
+        })
         .collect())
 }
 
@@ -696,17 +829,30 @@ fn check_signatures(paths: &[String]) -> Result<Vec<(String, SignatureInfo)>, St
     // Windows paths can't contain '|', so it's a safe separator.
     const SCRIPT: &str = include_str!("../scripts/signatures.ps1");
     let joined = paths.join("|");
-    let output = powershell::run_script(SCRIPT, &[("ENC_PATHS", joined.as_str())], powershell::DEFAULT_TIMEOUT)?;
+    let output = powershell::run_script(
+        SCRIPT,
+        &[("ENC_PATHS", joined.as_str())],
+        powershell::DEFAULT_TIMEOUT,
+    )?;
     parse_signatures(&output)
 }
 
 pub fn parse_signatures(json: &str) -> Result<Vec<(String, SignatureInfo)>, String> {
     #[derive(Deserialize)]
     struct Wrapper(#[serde(deserialize_with = "one_or_many")] Vec<RawSignature>);
-    let Wrapper(raw) = serde_json::from_str(json).map_err(|e| format!("Could not parse signatures: {e}"))?;
+    let Wrapper(raw) =
+        serde_json::from_str(json).map_err(|e| format!("Could not parse signatures: {e}"))?;
     Ok(raw
         .into_iter()
-        .map(|r| (r.path, SignatureInfo { status: r.status, signer: r.signer.filter(|s| !s.is_empty()) }))
+        .map(|r| {
+            (
+                r.path,
+                SignatureInfo {
+                    status: r.status,
+                    signer: r.signer.filter(|s| !s.is_empty()),
+                },
+            )
+        })
         .collect())
 }
 
@@ -734,13 +880,19 @@ Active Connections
 
         let established = &sockets[1];
         assert_eq!(established.protocol, "TCP");
-        assert_eq!(established.remote, Some(("160.79.104.10".parse().unwrap(), 443)));
+        assert_eq!(
+            established.remote,
+            Some(("160.79.104.10".parse().unwrap(), 443))
+        );
         assert_eq!(established.state, "ESTABLISHED");
         assert_eq!(established.pid, 9340);
 
         assert_eq!(sockets[0].remote, None, "listening sockets have no remote");
         assert_eq!(sockets[3].local_ip, "::".parse::<IpAddr>().unwrap());
-        assert_eq!(sockets[4].remote, Some(("2606:4700::1111".parse().unwrap(), 443)));
+        assert_eq!(
+            sockets[4].remote,
+            Some(("2606:4700::1111".parse().unwrap(), 443))
+        );
 
         let udp = &sockets[6];
         assert_eq!(udp.protocol, "UDP");
@@ -777,7 +929,10 @@ Active Connections
 
     #[test]
     fn flags_unsigned_temp_binaries_on_odd_ports() {
-        let unsigned = SignatureInfo { status: "NotSigned".into(), signer: None };
+        let unsigned = SignatureInfo {
+            status: "NotSigned".into(),
+            signer: None,
+        };
         let flags = connection_flags(
             IpScope::Public,
             4444,
@@ -786,12 +941,18 @@ Active Connections
             Some(&unsigned),
         );
         let codes: Vec<_> = flags.iter().map(|f| f.code).collect();
-        assert_eq!(codes, ["unsigned", "suspicious-location", "raw-ip", "unusual-port"]);
+        assert_eq!(
+            codes,
+            ["unsigned", "suspicious-location", "raw-ip", "unusual-port"]
+        );
     }
 
     #[test]
     fn signed_app_calling_a_named_https_host_is_clean() {
-        let valid = SignatureInfo { status: "Valid".into(), signer: Some("Microsoft Corporation".into()) };
+        let valid = SignatureInfo {
+            status: "Valid".into(),
+            signer: Some("Microsoft Corporation".into()),
+        };
         let flags = connection_flags(
             IpScope::Public,
             443,

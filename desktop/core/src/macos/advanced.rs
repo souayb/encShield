@@ -24,22 +24,34 @@ struct AppRoot {
 }
 
 fn app_roots() -> Vec<AppRoot> {
-    let mut roots = vec![AppRoot { id: "apps", dir: PathBuf::from("/Applications"), scope: "machine" }];
+    let mut roots = vec![AppRoot {
+        id: "apps",
+        dir: PathBuf::from("/Applications"),
+        scope: "machine",
+    }];
     if let Some(home) = dirs::home_dir() {
-        roots.push(AppRoot { id: "user-apps", dir: home.join("Applications"), scope: "user" });
+        roots.push(AppRoot {
+            id: "user-apps",
+            dir: home.join("Applications"),
+            scope: "user",
+        });
     }
     roots
 }
 
 fn is_app(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")) && path.is_dir()
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+        && path.is_dir()
 }
 
 /// `.app` bundles directly in the root, or one folder down (e.g. /Applications/Utilities,
 /// or vendors' own folders such as "Adobe Photoshop 2025/").
 fn find_apps(root: &Path) -> Vec<PathBuf> {
     let mut apps = Vec::new();
-    let Ok(entries) = std::fs::read_dir(root) else { return apps };
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return apps;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         if is_app(&path) {
@@ -57,8 +69,17 @@ fn find_apps(root: &Path) -> Vec<PathBuf> {
 /// Spotlight's `kMDItemDateAdded` and `kMDItemPhysicalSize` for every app in one call:
 /// `mdls -raw` prints the values NUL-separated, in order, `(null)` when unknown.
 fn spotlight_facts(apps: &[PathBuf]) -> Vec<(Option<String>, Option<u64>)> {
-    let mut args: Vec<&str> = vec!["-raw", "-name", "kMDItemDateAdded", "-name", "kMDItemPhysicalSize"];
-    let paths: Vec<String> = apps.iter().map(|p| p.to_string_lossy().to_string()).collect();
+    let mut args: Vec<&str> = vec![
+        "-raw",
+        "-name",
+        "kMDItemDateAdded",
+        "-name",
+        "kMDItemPhysicalSize",
+    ];
+    let paths: Vec<String> = apps
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
     args.extend(paths.iter().map(String::as_str));
     let values: Vec<String> = match run("/usr/bin/mdls", &args, PROBE_TIMEOUT) {
         Ok(out) => out.stdout.split('\0').map(str::to_string).collect(),
@@ -67,10 +88,16 @@ fn spotlight_facts(apps: &[PathBuf]) -> Vec<(Option<String>, Option<u64>)> {
     parse_spotlight_values(&values, apps.len())
 }
 
-pub fn parse_spotlight_values(values: &[String], count: usize) -> Vec<(Option<String>, Option<u64>)> {
+pub fn parse_spotlight_values(
+    values: &[String],
+    count: usize,
+) -> Vec<(Option<String>, Option<u64>)> {
     (0..count)
         .map(|i| {
-            let date = values.get(i * 2).filter(|v| v.len() >= 10 && v.as_bytes()[4] == b'-').map(|v| v[..10].to_string());
+            let date = values
+                .get(i * 2)
+                .filter(|v| v.len() >= 10 && v.as_bytes()[4] == b'-')
+                .map(|v| v[..10].to_string());
             let size = values.get(i * 2 + 1).and_then(|v| v.trim().parse().ok());
             (date, size)
         })
@@ -78,7 +105,9 @@ pub fn parse_spotlight_values(values: &[String], count: usize) -> Vec<(Option<St
 }
 
 fn info_plist(app: &Path) -> Option<plist::Dictionary> {
-    plist::Value::from_file(app.join("Contents/Info.plist")).ok()?.into_dictionary()
+    plist::Value::from_file(app.join("Contents/Info.plist"))
+        .ok()?
+        .into_dictionary()
 }
 
 /// `Google LLC (EQHXZ8M8AV)` → `Google LLC`.
@@ -99,8 +128,14 @@ pub fn list_installed_apps() -> Result<Value, String> {
     let facts = spotlight_facts(&paths);
     // codesign -dv is fast (no verification) but still a process per app; run them side by side.
     let signatures: Vec<(String, bool)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = paths.iter().map(|p| scope.spawn(move || code_signature_details(&p.to_string_lossy()))).collect();
-        handles.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+        let handles: Vec<_> = paths
+            .iter()
+            .map(|p| scope.spawn(move || code_signature_details(&p.to_string_lossy())))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_default())
+            .collect()
     });
 
     let apps: Vec<Value> = found
@@ -139,10 +174,16 @@ pub fn resolve_app_id(id: &str) -> Option<PathBuf> {
     let root = app_roots().into_iter().find(|r| r.id == root_id)?;
     let relative = Path::new(relative);
     let parts: Vec<Component> = relative.components().collect();
-    if parts.is_empty() || parts.len() > 2 || !parts.iter().all(|c| matches!(c, Component::Normal(_))) {
+    if parts.is_empty()
+        || parts.len() > 2
+        || !parts.iter().all(|c| matches!(c, Component::Normal(_)))
+    {
         return None;
     }
-    if !relative.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")) {
+    if !relative
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+    {
         return None;
     }
     Some(root.dir.join(relative))
@@ -157,9 +198,13 @@ pub fn uninstall_app(id: &str) -> Result<(), String> {
     }
     // The app as it really is on disk must still be inside its root (no symlink tricks).
     let real = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
-    let root_ok = app_roots().iter().any(|r| std::fs::canonicalize(&r.dir).is_ok_and(|dir| real.starts_with(dir)));
+    let root_ok = app_roots()
+        .iter()
+        .any(|r| std::fs::canonicalize(&r.dir).is_ok_and(|dir| real.starts_with(dir)));
     if !root_ok {
-        return Err("Refusing to remove an app that resolves outside the Applications folders".into());
+        return Err(
+            "Refusing to remove an app that resolves outside the Applications folders".into(),
+        );
     }
     if code_signature_details(&real.to_string_lossy()).1 {
         return Err("This app is part of macOS and can't be removed.".into());
@@ -172,7 +217,11 @@ pub fn uninstall_app(id: &str) -> Result<(), String> {
 
 pub fn list_drivers() -> Result<Value, String> {
     let mut drivers = Vec::new();
-    if let Ok(out) = run("/usr/bin/kmutil", &["showloaded", "--list-only"], PROBE_TIMEOUT) {
+    if let Ok(out) = run(
+        "/usr/bin/kmutil",
+        &["showloaded", "--list-only"],
+        PROBE_TIMEOUT,
+    ) {
         drivers.extend(parse_kmutil(&out.stdout));
     }
     if let Ok(out) = run("/usr/bin/systemextensionsctl", &["list"], PROBE_TIMEOUT) {
@@ -241,22 +290,43 @@ fn vendor(bundle: &str) -> String {
 }
 
 pub fn get_power_info() -> Result<Value, String> {
-    let sysctl = |name: &str| run("/usr/sbin/sysctl", &["-n", name], PROBE_TIMEOUT).ok().filter(|o| o.code == 0).map(|o| o.stdout.trim().to_string());
+    let sysctl = |name: &str| {
+        run("/usr/sbin/sysctl", &["-n", name], PROBE_TIMEOUT)
+            .ok()
+            .filter(|o| o.code == 0)
+            .map(|o| o.stdout.trim().to_string())
+    };
     let num = |name: &str| sysctl(name).and_then(|v| v.parse::<u64>().ok());
-    let pmset = |args: &[&str]| run("/usr/bin/pmset", args, PROBE_TIMEOUT).map(|o| o.stdout).unwrap_or_default();
+    let pmset = |args: &[&str]| {
+        run("/usr/bin/pmset", args, PROBE_TIMEOUT)
+            .map(|o| o.stdout)
+            .unwrap_or_default()
+    };
 
     let base_mhz = num("hw.cpufrequency").map(|hz| hz / 1_000_000).unwrap_or(0);
     let therm = parse_therm(&pmset(&["-g", "therm"]));
     let (battery, on_ac) = parse_battery(&pmset(&["-g", "batt"]));
     // Intel Macs report a speed limit (100 = not throttled); Apple silicon exposes no clock to non-root.
-    let performance = if base_mhz > 0 { therm.speed_limit.unwrap_or(100) } else { 0 };
+    let performance = if base_mhz > 0 {
+        therm.speed_limit.unwrap_or(100)
+    } else {
+        0
+    };
     let logical = num("hw.logicalcpu").unwrap_or(0);
     // Apple silicon: live clocks (IOReport) and temperatures (HID sensors), no admin rights needed.
-    let hw = if base_mhz == 0 { crate::macos::hw_sensors::read(std::time::Duration::from_millis(250)) } else { None };
+    let hw = if base_mhz == 0 {
+        crate::macos::hw_sensors::read(std::time::Duration::from_millis(250))
+    } else {
+        None
+    };
     let sensors = hw.as_ref().map(|h| h.sensors.clone()).unwrap_or_default();
     let zones: Vec<Value> = sensors.iter().map(|s| json!({ "name": crate::macos::hw_sensors::sensor_label(&s.name), "sensor": s.name, "celsius": s.celsius })).collect();
     let has_clocks = hw.as_ref().is_some_and(|h| !h.clusters.is_empty());
-    let power = mac_power(on_ac, hw.as_ref().map(|h| h.power.clone()).unwrap_or_default(), base_mhz > 0);
+    let power = mac_power(
+        on_ac,
+        hw.as_ref().map(|h| h.power.clone()).unwrap_or_default(),
+        base_mhz > 0,
+    );
     Ok(json!({
         "cpuName": sysctl("machdep.cpu.brand_string").unwrap_or_default(),
         "baseMhz": base_mhz,
@@ -291,7 +361,11 @@ pub fn get_power_info() -> Result<Value, String> {
 }
 
 /// Whole-computer draw from the battery gauge plus the chip's components (Apple silicon).
-fn mac_power(on_ac: bool, components: Vec<crate::power_draw::PowerComponent>, intel: bool) -> Option<crate::power_draw::PowerDraw> {
+fn mac_power(
+    on_ac: bool,
+    components: Vec<crate::power_draw::PowerComponent>,
+    intel: bool,
+) -> Option<crate::power_draw::PowerDraw> {
     let mut power = crate::macos::hw_sensors::battery_telemetry(on_ac);
     power.components = components;
     if power.system_watts.is_none() {
@@ -312,7 +386,10 @@ pub struct Therm {
 /// `pmset -g therm`: "No thermal warning level has been recorded" when all is well,
 /// otherwise a warning level, and on Intel `CPU_Speed_Limit = 100`.
 pub fn parse_therm(text: &str) -> Therm {
-    let speed_limit = text.lines().find_map(|l| l.trim().strip_prefix("CPU_Speed_Limit")).and_then(|v| v.trim().trim_start_matches('=').trim().parse().ok());
+    let speed_limit = text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("CPU_Speed_Limit"))
+        .and_then(|v| v.trim().trim_start_matches('=').trim().parse().ok());
     let level = text
         .lines()
         .find(|l| l.to_lowercase().contains("thermal warning level") && !l.contains("No thermal"))
@@ -344,7 +421,9 @@ pub fn parse_power_mode(text: &str) -> Option<String> {
     let value = |key: &str| {
         text.lines().find_map(|l| {
             let mut parts = l.split_whitespace();
-            (parts.next() == Some(key)).then(|| parts.next().and_then(|v| v.parse::<u32>().ok())).flatten()
+            (parts.next() == Some(key))
+                .then(|| parts.next().and_then(|v| v.parse::<u32>().ok()))
+                .flatten()
         })
     };
     match (value("powermode"), value("lowpowermode")) {
@@ -361,7 +440,10 @@ mod tests {
 
     #[test]
     fn spotlight_values_pair_up_per_app() {
-        let raw: Vec<String> = "2026-10-28 20:24:18 +0000\x00338722816\x00(null)\x00(null)".split('\0').map(String::from).collect();
+        let raw: Vec<String> = "2026-10-28 20:24:18 +0000\x00338722816\x00(null)\x00(null)"
+            .split('\0')
+            .map(String::from)
+            .collect();
         let facts = parse_spotlight_values(&raw, 2);
         assert_eq!(facts[0], (Some("2026-10-28".into()), Some(338_722_816)));
         assert_eq!(facts[1], (None, None));
@@ -370,8 +452,14 @@ mod tests {
 
     #[test]
     fn app_ids_stay_inside_the_application_folders() {
-        assert_eq!(resolve_app_id("apps|Slack.app"), Some(PathBuf::from("/Applications/Slack.app")));
-        assert_eq!(resolve_app_id("apps|Utilities/Tool.app"), Some(PathBuf::from("/Applications/Utilities/Tool.app")));
+        assert_eq!(
+            resolve_app_id("apps|Slack.app"),
+            Some(PathBuf::from("/Applications/Slack.app"))
+        );
+        assert_eq!(
+            resolve_app_id("apps|Utilities/Tool.app"),
+            Some(PathBuf::from("/Applications/Utilities/Tool.app"))
+        );
         assert!(resolve_app_id("apps|../Users/x/evil.app").is_none());
         assert!(resolve_app_id("apps|/etc/x.app").is_none());
         assert!(resolve_app_id("apps|a/b/c.app").is_none());
@@ -408,14 +496,26 @@ mod tests {
     fn reads_power_state() {
         assert_eq!(parse_battery("Now drawing from 'Battery Power'\n -InternalBattery-0 (id=23986275)\t35%; discharging; 0:43 remaining present: true\n"), (Some(35), false));
         assert_eq!(parse_battery("Now drawing from 'AC Power'\n"), (None, true));
-        assert_eq!(parse_power_mode(" lowpowermode         0\n").as_deref(), Some("Automatic"));
-        assert_eq!(parse_power_mode(" lowpowermode         1\n").as_deref(), Some("Low Power Mode"));
-        assert_eq!(parse_power_mode(" powermode            2\n").as_deref(), Some("High Power Mode"));
+        assert_eq!(
+            parse_power_mode(" lowpowermode         0\n").as_deref(),
+            Some("Automatic")
+        );
+        assert_eq!(
+            parse_power_mode(" lowpowermode         1\n").as_deref(),
+            Some("Low Power Mode")
+        );
+        assert_eq!(
+            parse_power_mode(" powermode            2\n").as_deref(),
+            Some("High Power Mode")
+        );
         assert_eq!(parse_power_mode("nothing"), None);
         let calm = parse_therm("Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\n");
         assert_eq!((calm.state.as_str(), calm.speed_limit), ("Nominal", None));
         let hot = parse_therm("Thermal Warning Level = 70\nCPU_Speed_Limit \t= 80\n");
-        assert_eq!((hot.state.as_str(), hot.speed_limit), ("Critical (heavy throttling)", Some(80)));
+        assert_eq!(
+            (hot.state.as_str(), hot.speed_limit),
+            ("Critical (heavy throttling)", Some(80))
+        );
     }
 
     #[test]
@@ -424,10 +524,19 @@ mod tests {
             return;
         }
         let apps = list_installed_apps().unwrap();
-        assert!(apps["apps"].as_array().is_some_and(|a| !a.is_empty()), "{apps}");
+        assert!(
+            apps["apps"].as_array().is_some_and(|a| !a.is_empty()),
+            "{apps}"
+        );
         let power = get_power_info().unwrap();
         eprintln!("{}", power["power"]);
-        assert!(power["cpuName"].as_str().is_some_and(|n| !n.is_empty()) && power["logical"].as_u64() > Some(0), "{power}");
-        assert!(list_drivers().unwrap()["drivers"].as_array().is_some_and(|d| !d.is_empty()));
+        assert!(
+            power["cpuName"].as_str().is_some_and(|n| !n.is_empty())
+                && power["logical"].as_u64() > Some(0),
+            "{power}"
+        );
+        assert!(list_drivers().unwrap()["drivers"]
+            .as_array()
+            .is_some_and(|d| !d.is_empty()));
     }
 }

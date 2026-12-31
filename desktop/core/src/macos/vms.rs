@@ -46,10 +46,20 @@ pub fn normalize_mac(raw: &str) -> Option<String> {
     let raw = raw.trim();
     let raw = raw.strip_prefix("1,").unwrap_or(raw);
     let octets: Vec<&str> = raw.split(':').collect();
-    if octets.len() != 6 || !octets.iter().all(|o| (1..=2).contains(&o.len()) && o.chars().all(|c| c.is_ascii_hexdigit())) {
+    if octets.len() != 6
+        || !octets
+            .iter()
+            .all(|o| (1..=2).contains(&o.len()) && o.chars().all(|c| c.is_ascii_hexdigit()))
+    {
         return None;
     }
-    Some(octets.iter().map(|o| format!("{:0>2}", o.to_ascii_lowercase())).collect::<Vec<_>>().join(":"))
+    Some(
+        octets
+            .iter()
+            .map(|o| format!("{:0>2}", o.to_ascii_lowercase()))
+            .collect::<Vec<_>>()
+            .join(":"),
+    )
 }
 
 /// `ifconfig bridge100 addr`: `3a:e8:5c:54:f9:b3 Vlan1 vmenet0 1199 flags=0<>` → (MAC, member).
@@ -67,20 +77,32 @@ pub fn parse_bridge_addresses(text: &str) -> Vec<(String, String)> {
 /// `netstat -ibn`: interface → (received, sent) bytes, from the `<Link#N>` rows (64-bit counters).
 pub fn parse_netstat_bytes(text: &str) -> HashMap<String, (u64, u64)> {
     let mut lines = text.lines();
-    let Some(header) = lines.next() else { return HashMap::new() };
+    let Some(header) = lines.next() else {
+        return HashMap::new();
+    };
     let columns: Vec<&str> = header.split_whitespace().collect();
-    let (Some(ibytes), Some(obytes)) = (columns.iter().position(|c| *c == "Ibytes"), columns.iter().position(|c| *c == "Obytes")) else {
+    let (Some(ibytes), Some(obytes)) = (
+        columns.iter().position(|c| *c == "Ibytes"),
+        columns.iter().position(|c| *c == "Obytes"),
+    ) else {
         return HashMap::new();
     };
     let mut out = HashMap::new();
     for line in lines {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.get(2).is_none_or(|network| !network.starts_with("<Link#")) {
+        if fields
+            .get(2)
+            .is_none_or(|network| !network.starts_with("<Link#"))
+        {
             continue;
         }
         // Link rows without a MAC address have one column fewer before the counters.
         let shift = columns.len().saturating_sub(fields.len());
-        let get = |i: usize| fields.get(i.saturating_sub(shift)).and_then(|v| v.parse::<u64>().ok());
+        let get = |i: usize| {
+            fields
+                .get(i.saturating_sub(shift))
+                .and_then(|v| v.parse::<u64>().ok())
+        };
         if let (Some(name), Some(rx), Some(tx)) = (fields.first(), get(ibytes), get(obytes)) {
             out.entry(name.to_string()).or_insert((rx, tx));
         }
@@ -101,10 +123,26 @@ pub fn parse_leases(text: &str) -> HashMap<String, Lease> {
     let mut out: HashMap<String, Lease> = HashMap::new();
     for block in text.split('{').skip(1) {
         let block = block.split('}').next().unwrap_or_default();
-        let field = |key: &str| block.lines().find_map(|l| l.trim().strip_prefix(key).and_then(|v| v.strip_prefix('='))).map(str::trim);
-        let (Some(mac), Some(ip)) = (field("hw_address").and_then(normalize_mac), field("ip_address")) else { continue };
-        let expires = field("lease").and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
-        let lease = Lease { ip: ip.to_string(), hostname: field("name").filter(|n| !n.is_empty()).map(String::from), expires };
+        let field = |key: &str| {
+            block
+                .lines()
+                .find_map(|l| l.trim().strip_prefix(key).and_then(|v| v.strip_prefix('=')))
+                .map(str::trim)
+        };
+        let (Some(mac), Some(ip)) = (
+            field("hw_address").and_then(normalize_mac),
+            field("ip_address"),
+        ) else {
+            continue;
+        };
+        let expires = field("lease")
+            .and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok())
+            .unwrap_or(0);
+        let lease = Lease {
+            ip: ip.to_string(),
+            hostname: field("name").filter(|n| !n.is_empty()).map(String::from),
+            expires,
+        };
         match out.get(&mac) {
             Some(existing) if existing.expires >= lease.expires => {}
             _ => {
@@ -118,17 +156,33 @@ pub fn parse_leases(text: &str) -> HashMap<String, Lease> {
 /// UTM VM names by MAC, from each `*.utm/config.plist` (`Network[].MacAddress`) under `documents`.
 pub fn utm_names(documents: &Path) -> HashMap<String, String> {
     let mut out = HashMap::new();
-    let Ok(entries) = std::fs::read_dir(documents) else { return out };
+    let Ok(entries) = std::fs::read_dir(documents) else {
+        return out;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("utm") {
             continue;
         }
-        let Some(name) = path.file_stem().and_then(|s| s.to_str()).map(String::from) else { continue };
-        let Ok(config) = plist::Value::from_file(path.join("config.plist")) else { continue };
-        let networks = config.as_dictionary().and_then(|d| d.get("Network")).and_then(|n| n.as_array()).cloned().unwrap_or_default();
+        let Some(name) = path.file_stem().and_then(|s| s.to_str()).map(String::from) else {
+            continue;
+        };
+        let Ok(config) = plist::Value::from_file(path.join("config.plist")) else {
+            continue;
+        };
+        let networks = config
+            .as_dictionary()
+            .and_then(|d| d.get("Network"))
+            .and_then(|n| n.as_array())
+            .cloned()
+            .unwrap_or_default();
         for network in networks {
-            if let Some(mac) = network.as_dictionary().and_then(|d| d.get("MacAddress")).and_then(|m| m.as_string()).and_then(normalize_mac) {
+            if let Some(mac) = network
+                .as_dictionary()
+                .and_then(|d| d.get("MacAddress"))
+                .and_then(|m| m.as_string())
+                .and_then(normalize_mac)
+            {
                 out.insert(mac, name.clone());
             }
         }
@@ -156,7 +210,11 @@ pub fn assemble(
             // On a vmenet interface, output is what the Mac delivers to the VM.
             let (to_mac, to_vm) = counters.get(interface).copied().unwrap_or((0, 0));
             out.push(VirtualMachine {
-                name: utm.get(mac).cloned().or_else(|| hostname.clone()).unwrap_or_else(|| format!("Virtual machine {mac}")),
+                name: utm
+                    .get(mac)
+                    .cloned()
+                    .or_else(|| hostname.clone())
+                    .unwrap_or_else(|| format!("Virtual machine {mac}")),
                 hostname,
                 ip: lease.map(|l| l.ip.clone()),
                 mac: mac.clone(),
@@ -174,11 +232,19 @@ pub fn assemble(
 
 /// vmnet bridges (`bridge100` and up) and their members.
 fn bridges() -> Vec<(String, Vec<(String, String)>)> {
-    let list = run("/sbin/ifconfig", &["-l"], TIMEOUT).map(|o| o.stdout).unwrap_or_default();
+    let list = run("/sbin/ifconfig", &["-l"], TIMEOUT)
+        .map(|o| o.stdout)
+        .unwrap_or_default();
     list.split_whitespace()
-        .filter(|n| n.strip_prefix("bridge").and_then(|d| d.parse::<u32>().ok()).is_some_and(|n| n >= 100))
+        .filter(|n| {
+            n.strip_prefix("bridge")
+                .and_then(|d| d.parse::<u32>().ok())
+                .is_some_and(|n| n >= 100)
+        })
         .map(|bridge| {
-            let addresses = run("/sbin/ifconfig", &[bridge, "addr"], TIMEOUT).map(|o| o.stdout).unwrap_or_default();
+            let addresses = run("/sbin/ifconfig", &[bridge, "addr"], TIMEOUT)
+                .map(|o| o.stdout)
+                .unwrap_or_default();
             (bridge.to_string(), parse_bridge_addresses(&addresses))
         })
         .collect()
@@ -186,7 +252,11 @@ fn bridges() -> Vec<(String, Vec<(String, String)>)> {
 
 /// The vmnet bridge names (the Privacy capture records them alongside the default interface).
 pub fn bridge_names() -> Vec<String> {
-    bridges().into_iter().filter(|(_, members)| members.iter().any(|(_, m)| m.starts_with("vmenet"))).map(|(b, _)| b).collect()
+    bridges()
+        .into_iter()
+        .filter(|(_, members)| members.iter().any(|(_, m)| m.starts_with("vmenet")))
+        .map(|(b, _)| b)
+        .collect()
 }
 
 /// Every VM currently on a vmnet bridge. Empty when none is running (or not on macOS).
@@ -198,9 +268,15 @@ pub fn list() -> Vec<VirtualMachine> {
     if bridges.iter().all(|(_, members)| members.is_empty()) {
         return Vec::new();
     }
-    let counters = parse_netstat_bytes(&run("/usr/sbin/netstat", &["-ibn"], TIMEOUT).map(|o| o.stdout).unwrap_or_default());
+    let counters = parse_netstat_bytes(
+        &run("/usr/sbin/netstat", &["-ibn"], TIMEOUT)
+            .map(|o| o.stdout)
+            .unwrap_or_default(),
+    );
     let leases = parse_leases(&std::fs::read_to_string("/var/db/dhcpd_leases").unwrap_or_default());
-    let utm = dirs::home_dir().map(|h| utm_names(&h.join("Library/Containers/com.utmapp.UTM/Data/Documents"))).unwrap_or_default();
+    let utm = dirs::home_dir()
+        .map(|h| utm_names(&h.join("Library/Containers/com.utmapp.UTM/Data/Documents")))
+        .unwrap_or_default();
     assemble(&bridges, &counters, &leases, &utm)
 }
 
@@ -238,32 +314,63 @@ utun0      1380  <Link#18>                         1000     0     123456      90
 
     #[test]
     fn macs_are_normalized() {
-        assert_eq!(normalize_mac("1,be:f4:48:1d:75:81").as_deref(), Some("be:f4:48:1d:75:81"));
-        assert_eq!(normalize_mac("3A:E8:5C:54:F9:B3").as_deref(), Some("3a:e8:5c:54:f9:b3"));
-        assert_eq!(normalize_mac("2:0:5e:0:0:fb").as_deref(), Some("02:00:5e:00:00:fb"));
+        assert_eq!(
+            normalize_mac("1,be:f4:48:1d:75:81").as_deref(),
+            Some("be:f4:48:1d:75:81")
+        );
+        assert_eq!(
+            normalize_mac("3A:E8:5C:54:F9:B3").as_deref(),
+            Some("3a:e8:5c:54:f9:b3")
+        );
+        assert_eq!(
+            normalize_mac("2:0:5e:0:0:fb").as_deref(),
+            Some("02:00:5e:00:00:fb")
+        );
         assert_eq!(normalize_mac("ff,f1:f5:dd:7f:0:2:0:0:ab:11"), None);
     }
 
     #[test]
     fn parses_bridge_counters_and_leases() {
-        assert_eq!(parse_bridge_addresses("3a:e8:5c:54:f9:b3 Vlan1 vmenet0 1199 flags=0<>\n"), vec![("3a:e8:5c:54:f9:b3".into(), "vmenet0".into())]);
+        assert_eq!(
+            parse_bridge_addresses("3a:e8:5c:54:f9:b3 Vlan1 vmenet0 1199 flags=0<>\n"),
+            vec![("3a:e8:5c:54:f9:b3".into(), "vmenet0".into())]
+        );
         let counters = parse_netstat_bytes(NETSTAT);
         assert_eq!(counters["vmenet0"], (49_175_957, 1_999_100_280));
         assert_eq!(counters["bridge100"], (49_133_914, 3_998_204_328));
         assert_eq!(counters["utun0"], (123_456, 654_321));
         let leases = parse_leases(LEASES);
-        assert_eq!(leases.len(), 1, "client-id leases without a MAC are skipped");
-        assert_eq!(leases["3a:e8:5c:54:f9:b3"], Lease { ip: "192.168.64.3".into(), hostname: Some("WIN-14CRHVVFN4F".into()), expires: 0x6b071283 });
+        assert_eq!(
+            leases.len(),
+            1,
+            "client-id leases without a MAC are skipped"
+        );
+        assert_eq!(
+            leases["3a:e8:5c:54:f9:b3"],
+            Lease {
+                ip: "192.168.64.3".into(),
+                hostname: Some("WIN-14CRHVVFN4F".into()),
+                expires: 0x6b071283
+            }
+        );
     }
 
     #[test]
     fn assembles_named_vms() {
         let bridges = vec![(
             "bridge100".to_string(),
-            vec![("3a:e8:5c:54:f9:b3".to_string(), "vmenet0".to_string()), ("aa:bb:cc:dd:ee:ff".to_string(), "en0".to_string())],
+            vec![
+                ("3a:e8:5c:54:f9:b3".to_string(), "vmenet0".to_string()),
+                ("aa:bb:cc:dd:ee:ff".to_string(), "en0".to_string()),
+            ],
         )];
         let utm = HashMap::from([("3a:e8:5c:54:f9:b3".to_string(), "Windows".to_string())]);
-        let vms = assemble(&bridges, &parse_netstat_bytes(NETSTAT), &parse_leases(LEASES), &utm);
+        let vms = assemble(
+            &bridges,
+            &parse_netstat_bytes(NETSTAT),
+            &parse_leases(LEASES),
+            &utm,
+        );
         assert_eq!(
             vms,
             vec![VirtualMachine {
@@ -279,7 +386,12 @@ utun0      1380  <Link#18>                         1000     0     123456      90
             }]
         );
         // Without UTM: the host name, then the MAC.
-        let vms = assemble(&bridges, &HashMap::new(), &parse_leases(LEASES), &HashMap::new());
+        let vms = assemble(
+            &bridges,
+            &HashMap::new(),
+            &parse_leases(LEASES),
+            &HashMap::new(),
+        );
         assert_eq!(vms[0].name, "WIN-14CRHVVFN4F");
         let vms = assemble(&bridges, &HashMap::new(), &HashMap::new(), &HashMap::new());
         assert_eq!(vms[0].name, "Virtual machine 3a:e8:5c:54:f9:b3");

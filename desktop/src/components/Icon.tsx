@@ -11,6 +11,7 @@ const PATHS = {
   eye: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z|M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
   camera: "M15 10l5-3v10l-5-3|M3 7h12v10H3z",
   disk: "M4 5h16v14H4z|M4 13h16|M8 16.5h.01|M12 16.5h4",
+  restore: "M4 12a8 8 0 1 0 2.6-5.9L4 8.5|M4 4v4.5h4.5|M12 8v4.5l3 1.8",
   broom: "M14 4l-4 8|M6.5 12h7l1.5 8H5z|M9 16v4|M12 16v4",
   power: "M12 3v8|M6.3 6.6a8 8 0 1 0 11.4 0",
   apps: "M4 4h6v6H4z|M14 4h6v6h-6z|M4 14h6v6H4z|M14 14h6v6h-6z",

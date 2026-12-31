@@ -11,7 +11,11 @@ const SIZE_BUDGET: Duration = Duration::from_secs(20);
 const RECENTLY_USED: Duration = Duration::from_secs(24 * 60 * 60);
 
 fn modified_within(metadata: &std::fs::Metadata, window: Duration) -> bool {
-    metadata.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|age| age < window)
+    metadata
+        .modified()
+        .ok()
+        .and_then(|m| m.elapsed().ok())
+        .is_some_and(|age| age < window)
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -64,8 +68,12 @@ pub fn scan_cleaner_candidates() -> Vec<CleanerCandidate> {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            let Ok(metadata) = std::fs::symlink_metadata(&path) else { continue };
-            if metadata.is_symlink() || (root.category == "temp" && modified_within(&metadata, RECENTLY_USED)) {
+            let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if metadata.is_symlink()
+                || (root.category == "temp" && modified_within(&metadata, RECENTLY_USED))
+            {
                 continue;
             }
             // Past the budget, items are still listed (so they can be cleaned)
@@ -136,9 +144,10 @@ pub fn clean_items(request: CleanRequest) -> Vec<CleanResult> {
                     success: false,
                     error: Some("Refusing to delete a path outside known junk locations".into()),
                 },
-                Some(root) if root.category == "trash" => {
-                    to_result(path_str, remove_permanently(&path).map_err(|e| e.to_string()))
-                }
+                Some(root) if root.category == "trash" => to_result(
+                    path_str,
+                    remove_permanently(&path).map_err(|e| e.to_string()),
+                ),
                 Some(_) => to_result(path_str, trash::delete(&path).map_err(|e| e.to_string())),
             }
         })
@@ -147,8 +156,16 @@ pub fn clean_items(request: CleanRequest) -> Vec<CleanResult> {
 
 fn to_result(path: String, outcome: Result<(), String>) -> CleanResult {
     match outcome {
-        Ok(()) => CleanResult { path, success: true, error: None },
-        Err(e) => CleanResult { path, success: false, error: Some(e) },
+        Ok(()) => CleanResult {
+            path,
+            success: true,
+            error: None,
+        },
+        Err(e) => CleanResult {
+            path,
+            success: false,
+            error: Some(e),
+        },
     }
 }
 
@@ -184,7 +201,11 @@ fn junk_roots_for_current_os() -> Vec<JunkRoot> {
     let home = dirs::home_dir().unwrap_or_default();
     let mut roots = Vec::new();
     let mut add = |category: &'static str, description: &str, path: PathBuf| {
-        roots.push(JunkRoot { category, description: description.to_string(), path });
+        roots.push(JunkRoot {
+            category,
+            description: description.to_string(),
+            path,
+        });
     };
 
     // Runtime OS branching (not #[cfg(target_os)]) so this whole function
@@ -192,7 +213,11 @@ fn junk_roots_for_current_os() -> Vec<JunkRoot> {
     // ever meaningful at runtime on a given machine.
     match std::env::consts::OS {
         "macos" => {
-            add("cache", "User application cache", home.join("Library/Caches"));
+            add(
+                "cache",
+                "User application cache",
+                home.join("Library/Caches"),
+            );
             add("logs", "User application log", home.join("Library/Logs"));
             add("trash", "Finder trash item", home.join(".Trash"));
         }
@@ -205,23 +230,46 @@ fn junk_roots_for_current_os() -> Vec<JunkRoot> {
             if let Some(system_root) = env_path("SystemRoot") {
                 // Usually admin-only; unreadable roots are skipped silently.
                 add("temp", "System temp file", system_root.join("Temp"));
-                add("updates", "Windows Update download cache", system_root.join("SoftwareDistribution").join("Download"));
+                add(
+                    "updates",
+                    "Windows Update download cache",
+                    system_root.join("SoftwareDistribution").join("Download"),
+                );
             }
             if let Some(local) = env_path("LOCALAPPDATA") {
                 add("temp", "Local app data temp", local.join("Temp"));
-                add("crash-dumps", "Application crash dump", local.join("CrashDumps"));
-                add("logs", "Windows error report", local.join(r"Microsoft\Windows\WER\ReportArchive"));
-                add("cache", "Internet cache", local.join(r"Microsoft\Windows\INetCache"));
+                add(
+                    "crash-dumps",
+                    "Application crash dump",
+                    local.join("CrashDumps"),
+                );
+                add(
+                    "logs",
+                    "Windows error report",
+                    local.join(r"Microsoft\Windows\WER\ReportArchive"),
+                );
+                add(
+                    "cache",
+                    "Internet cache",
+                    local.join(r"Microsoft\Windows\INetCache"),
+                );
                 add("cache", "DirectX shader cache", local.join("D3DSCache"));
 
                 for (browser, user_data) in [
                     ("Microsoft Edge", local.join(r"Microsoft\Edge\User Data")),
                     ("Google Chrome", local.join(r"Google\Chrome\User Data")),
-                    ("Brave", local.join(r"BraveSoftware\Brave-Browser\User Data")),
+                    (
+                        "Brave",
+                        local.join(r"BraveSoftware\Brave-Browser\User Data"),
+                    ),
                 ] {
                     for profile in chromium_profiles(&user_data) {
                         for cache_dir in ["Cache", "Code Cache", "GPUCache"] {
-                            add("browser", &format!("{browser} {cache_dir}"), profile.join(cache_dir));
+                            add(
+                                "browser",
+                                &format!("{browser} {cache_dir}"),
+                                profile.join(cache_dir),
+                            );
                         }
                     }
                 }
@@ -234,7 +282,14 @@ fn junk_roots_for_current_os() -> Vec<JunkRoot> {
             // Linux and other Unixes: the XDG cache holds browser, thumbnail
             // and app caches. The trash is left alone; emptying it here would
             // orphan its `.trashinfo` records.
-            add("cache", "User cache directory", std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".cache")));
+            add(
+                "cache",
+                "User cache directory",
+                std::env::var_os("XDG_CACHE_HOME")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+                    .unwrap_or_else(|| home.join(".cache")),
+            );
         }
     }
 
@@ -247,13 +302,21 @@ fn dedupe_roots(roots: Vec<JunkRoot>) -> Vec<JunkRoot> {
     let mut seen = std::collections::HashSet::new();
     roots
         .into_iter()
-        .filter(|root| seen.insert(std::fs::canonicalize(&root.path).unwrap_or_else(|_| root.path.clone())))
+        .filter(|root| {
+            seen.insert(std::fs::canonicalize(&root.path).unwrap_or_else(|_| root.path.clone()))
+        })
         .collect()
 }
 
 fn subdirectories(path: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(path)
-        .map(|entries| entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -261,7 +324,10 @@ fn chromium_profiles(user_data: &Path) -> Vec<PathBuf> {
     subdirectories(user_data)
         .into_iter()
         .filter(|p| {
-            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
             name == "Default" || name.starts_with("Profile ")
         })
         .collect()
@@ -282,7 +348,11 @@ mod recycle_bin {
     const SHERB_NOSOUND: u32 = 0x4;
 
     pub fn query() -> Option<RecycleBinInfo> {
-        let mut info = SHQUERYRBINFO { cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32, i64Size: 0, i64NumItems: 0 };
+        let mut info = SHQUERYRBINFO {
+            cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32,
+            i64Size: 0,
+            i64NumItems: 0,
+        };
         // A null root path queries the bins of all drives at once.
         let hr = unsafe { SHQueryRecycleBinW(std::ptr::null(), &mut info) };
         (hr == 0).then(|| RecycleBinInfo {
@@ -300,7 +370,10 @@ mod recycle_bin {
         if hr == 0 {
             Ok(())
         } else {
-            Err(format!("Could not empty the Recycle Bin (HRESULT 0x{:08X})", hr as u32))
+            Err(format!(
+                "Could not empty the Recycle Bin (HRESULT 0x{:08X})",
+                hr as u32
+            ))
         }
     }
 }
@@ -326,7 +399,11 @@ mod tests {
     use tempfile::tempdir;
 
     fn root_at(path: &Path) -> Vec<JunkRoot> {
-        vec![JunkRoot { category: "temp", description: "test".into(), path: path.to_path_buf() }]
+        vec![JunkRoot {
+            category: "temp",
+            description: "test".into(),
+            path: path.to_path_buf(),
+        }]
     }
 
     #[test]
@@ -337,11 +414,16 @@ mod tests {
         let target = outside.path().join("not_junk.txt");
         write(&target, b"important").unwrap();
 
-        let results = clean_items(CleanRequest { paths: vec![target.to_string_lossy().to_string()] });
+        let results = clean_items(CleanRequest {
+            paths: vec![target.to_string_lossy().to_string()],
+        });
 
         assert_eq!(results.len(), 1);
         assert!(!results[0].success);
-        assert!(target.exists(), "file outside junk roots must not be deleted");
+        assert!(
+            target.exists(),
+            "file outside junk roots must not be deleted"
+        );
     }
 
     #[test]
@@ -352,7 +434,10 @@ mod tests {
 
         let roots = root_at(junk.path());
         assert!(junk_root_for_path(&inside, &roots).is_some());
-        assert!(junk_root_for_path(junk.path(), &roots).is_none(), "the root itself must not be deletable");
+        assert!(
+            junk_root_for_path(junk.path(), &roots).is_none(),
+            "the root itself must not be deletable"
+        );
     }
 
     #[test]
@@ -372,8 +457,16 @@ mod tests {
     fn duplicate_roots_are_collapsed() {
         let dir = tempdir().unwrap();
         let roots = vec![
-            JunkRoot { category: "temp", description: "a".into(), path: dir.path().to_path_buf() },
-            JunkRoot { category: "cache", description: "b".into(), path: dir.path().join(".") },
+            JunkRoot {
+                category: "temp",
+                description: "a".into(),
+                path: dir.path().to_path_buf(),
+            },
+            JunkRoot {
+                category: "cache",
+                description: "b".into(),
+                path: dir.path().join("."),
+            },
         ];
         assert_eq!(dedupe_roots(roots).len(), 1);
     }
@@ -388,7 +481,8 @@ mod tests {
         let (_, finished) = dir_size_until(root.path(), Instant::now());
         assert!(!finished, "an already-passed deadline must stop the walk");
 
-        let (size, finished) = dir_size_until(root.path(), Instant::now() + Duration::from_secs(30));
+        let (size, finished) =
+            dir_size_until(root.path(), Instant::now() + Duration::from_secs(30));
         assert!(finished);
         assert_eq!(size, 15);
     }

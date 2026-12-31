@@ -18,12 +18,16 @@ const PKEXEC_CANDIDATES: [&str; 2] = ["/usr/bin/pkexec", "/bin/pkexec"];
 const TIMED_OUT: i32 = 124;
 
 pub fn capture(dir: &Path, seconds: u32) -> Result<(PathBuf, Option<String>), String> {
-    let pkexec = first_existing(&PKEXEC_CANDIDATES).ok_or("pkexec (polkit) isn't installed, so the app can't ask for administrator rights.")?;
+    let pkexec = first_existing(&PKEXEC_CANDIDATES)
+        .ok_or("pkexec (polkit) isn't installed, so the app can't ask for administrator rights.")?;
     let tcpdump = first_existing(&TCPDUMP_CANDIDATES)
         .ok_or("tcpdump isn't installed. Install it with your package manager (for example `sudo apt install tcpdump`) and try again.")?;
-    let timeout = first_existing(&TIMEOUT_CANDIDATES).ok_or("The `timeout` command (coreutils) wasn't found.")?;
+    let timeout = first_existing(&TIMEOUT_CANDIDATES)
+        .ok_or("The `timeout` command (coreutils) wasn't found.")?;
 
-    let interface = std::fs::read_to_string("/proc/net/route").ok().and_then(|t| parse_default_interface(&t));
+    let interface = std::fs::read_to_string("/proc/net/route")
+        .ok()
+        .and_then(|t| parse_default_interface(&t));
     let file = dir.join("capture.pcap");
     let args = build_args(timeout, tcpdump, interface.as_deref(), &file, seconds)?;
 
@@ -59,7 +63,9 @@ pub fn capture(dir: &Path, seconds: u32) -> Result<(PathBuf, Option<String>), St
         return Err(explain_failure(code, &stderr));
     }
     if !file.exists() {
-        return Err("tcpdump produced no capture file. Check that the network interface is up.".into());
+        return Err(
+            "tcpdump produced no capture file. Check that the network interface is up.".into(),
+        );
     }
     Ok((file, interface))
 }
@@ -81,16 +87,36 @@ pub fn explain_failure(code: i32, stderr: &str) -> String {
 /// tcpdump flush and close the file cleanly. `-Z root` stops distributions'
 /// tcpdump from dropping to an unprivileged user that couldn't write into the
 /// app's private (0700) folder.
-pub fn build_args(timeout: &str, tcpdump: &str, interface: Option<&str>, file: &Path, seconds: u32) -> Result<Vec<String>, String> {
+pub fn build_args(
+    timeout: &str,
+    tcpdump: &str,
+    interface: Option<&str>,
+    file: &Path,
+    seconds: u32,
+) -> Result<Vec<String>, String> {
     let interface = interface.unwrap_or("any");
-    if interface.is_empty() || !interface.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-') {
+    if interface.is_empty()
+        || !interface
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+    {
         return Err(format!("Unexpected network interface name: {interface}"));
     }
-    let path = file.to_str().ok_or("The temporary folder path isn't valid text")?;
-    if !path.starts_with('/') || !path.chars().all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c)) {
+    let path = file
+        .to_str()
+        .ok_or("The temporary folder path isn't valid text")?;
+    if !path.starts_with('/')
+        || !path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
+    {
         return Err("The temporary folder path has unusual characters; refusing to run a privileged command with it".into());
     }
-    let filter = CAPTURE_PORTS.iter().map(|p| format!("port {p}")).collect::<Vec<_>>().join(" or ");
+    let filter = CAPTURE_PORTS
+        .iter()
+        .map(|p| format!("port {p}"))
+        .collect::<Vec<_>>()
+        .join(" or ");
     Ok(vec![
         timeout.into(),
         "-s".into(),

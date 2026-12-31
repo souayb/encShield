@@ -14,6 +14,7 @@ class PhoneConnectedPackage : ReactPackage {
             AppProbeModule(reactContext),
             PrivacyProbeModule(reactContext),
             AdminProbeModule(reactContext),
+            PhoneToolsModule(reactContext),
             SecurityEngineModule(reactContext),
         )
 

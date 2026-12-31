@@ -39,7 +39,11 @@ pub struct ClaudeCodeResult {
 const TIMEOUT: Duration = Duration::from_secs(600);
 
 pub fn args(req: &ClaudeCodeRequest) -> Result<Vec<String>, String> {
-    let valid = req.model.starts_with("claude-") && req.model.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    let valid = req.model.starts_with("claude-")
+        && req
+            .model
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
     if !valid {
         return Err("Invalid model name".into());
     }
@@ -66,16 +70,22 @@ pub fn args(req: &ClaudeCodeRequest) -> Result<Vec<String>, String> {
 
 /// Parses `claude -p --output-format json` output.
 pub fn parse_output(stdout: &str) -> Result<ClaudeCodeResult, String> {
-    let j: Value = serde_json::from_str(stdout.trim()).map_err(|e| format!("Unexpected output from Claude Code: {e}"))?;
+    let j: Value = serde_json::from_str(stdout.trim())
+        .map_err(|e| format!("Unexpected output from Claude Code: {e}"))?;
     let usage = &j["usage"];
     let n = |k: &str| usage[k].as_u64().unwrap_or(0);
     Ok(ClaudeCodeResult {
         structured_output: j["structured_output"].clone(),
         is_error: j["is_error"].as_bool().unwrap_or(false),
         result: j["result"].as_str().unwrap_or("").to_string(),
-        input_tokens: n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens"),
+        input_tokens: n("input_tokens")
+            + n("cache_read_input_tokens")
+            + n("cache_creation_input_tokens"),
         output_tokens: n("output_tokens"),
-        model: j["modelUsage"].as_object().and_then(|m| m.keys().next().cloned()).unwrap_or_default(),
+        model: j["modelUsage"]
+            .as_object()
+            .and_then(|m| m.keys().next().cloned())
+            .unwrap_or_default(),
     })
 }
 
@@ -83,10 +93,21 @@ pub fn parse_output(stdout: &str) -> Result<ClaudeCodeResult, String> {
 pub fn run(req: ClaudeCodeRequest) -> Result<ClaudeCodeResult, String> {
     let args = args(&req)?;
     let mut command = crate::cli::command("claude");
-    command.args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .args(&args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     // The plan's credential only: a key in the environment would win in Claude Code and bill the API instead.
-    command.env_remove("ANTHROPIC_API_KEY").env_remove("ANTHROPIC_AUTH_TOKEN");
-    if let Some(token) = req.oauth_token.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+    command
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_AUTH_TOKEN");
+    if let Some(token) = req
+        .oauth_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
         if !token.starts_with("sk-ant-oat") {
             return Err("That isn't a Claude subscription token (from `claude setup-token`, starting sk-ant-oat)".into());
         }
@@ -100,22 +121,32 @@ pub fn run(req: ClaudeCodeRequest) -> Result<ClaudeCodeResult, String> {
     }
     let mut child = command.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            "Claude Code isn't installed or isn't on PATH (https://claude.com/claude-code)".to_string()
+            "Claude Code isn't installed or isn't on PATH (https://claude.com/claude-code)"
+                .to_string()
         } else {
             format!("Couldn't start Claude Code: {e}")
         }
     })?;
 
     // Write the prompt on a thread so a full stdout pipe can't deadlock us.
-    let mut stdin = child.stdin.take().ok_or("Couldn't open Claude Code's input")?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or("Couldn't open Claude Code's input")?;
     let prompt = req.prompt;
     let writer = std::thread::spawn(move || stdin.write_all(prompt.as_bytes()));
-    let mut stdout_pipe = child.stdout.take().ok_or("Couldn't read Claude Code's output")?;
+    let mut stdout_pipe = child
+        .stdout
+        .take()
+        .ok_or("Couldn't read Claude Code's output")?;
     let reader = std::thread::spawn(move || {
         let mut out = String::new();
         stdout_pipe.read_to_string(&mut out).map(|_| out)
     });
-    let mut stderr_pipe = child.stderr.take().ok_or("Couldn't read Claude Code's errors")?;
+    let mut stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or("Couldn't read Claude Code's errors")?;
     let err_reader = std::thread::spawn(move || {
         let mut err = String::new();
         let _ = stderr_pipe.read_to_string(&mut err);
@@ -134,11 +165,21 @@ pub fn run(req: ClaudeCodeRequest) -> Result<ClaudeCodeResult, String> {
         std::thread::sleep(Duration::from_millis(200));
     };
     let _ = writer.join();
-    let stdout = reader.join().map_err(|_| "Output reader failed")?.map_err(|e| e.to_string())?;
+    let stdout = reader
+        .join()
+        .map_err(|_| "Output reader failed")?
+        .map_err(|e| e.to_string())?;
     let stderr = err_reader.join().unwrap_or_default();
     parse_output(&stdout).map_err(|_| {
-        let detail = if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() };
-        format!("Claude Code exited with {status}: {}", detail.chars().take(400).collect::<String>())
+        let detail = if stderr.trim().is_empty() {
+            stdout.trim()
+        } else {
+            stderr.trim()
+        };
+        format!(
+            "Claude Code exited with {status}: {}",
+            detail.chars().take(400).collect::<String>()
+        )
     })
 }
 
@@ -147,7 +188,13 @@ mod tests {
     use super::*;
 
     fn req(model: &str) -> ClaudeCodeRequest {
-        ClaudeCodeRequest { model: model.into(), system_prompt: "s".into(), json_schema: "{}".into(), prompt: "p".into(), oauth_token: None }
+        ClaudeCodeRequest {
+            model: model.into(),
+            system_prompt: "s".into(),
+            json_schema: "{}".into(),
+            prompt: "p".into(),
+            oauth_token: None,
+        }
     }
 
     #[test]

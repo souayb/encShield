@@ -234,11 +234,77 @@ export async function confirmAction(message: string, title = "EncShield"): Promi
 }
 
 /** Native folder picker; `null` if cancelled or unavailable. */
-export async function pickFolder(): Promise<string | null> {
-  if (!isTauri) return window.prompt("Folder to scan") || null;
+export async function pickFolder(prompt = "Folder to scan"): Promise<string | null> {
+  if (!isTauri) return window.prompt(prompt) || null;
   const result = await tauriOpen({ directory: true, multiple: false });
   return typeof result === "string" ? result : null;
 }
+
+// ---------- File recovery ----------
+
+export interface RecoveryVolume {
+  id: string;
+  name: string;
+  fileSystem: string;
+  sizeBytes: number;
+  mountPoint: string | null;
+  removable: boolean;
+  ssd: boolean;
+  /** Why it can't be scanned; null when it can. */
+  blocked: string | null;
+}
+
+/** good: checked · unknown: probably fine, not provable · damaged: incomplete · lost: overwritten or erased. */
+export type FileCondition = "good" | "unknown" | "damaged" | "lost";
+
+export interface RecoveredFile {
+  id: number;
+  name: string;
+  folder: string | null;
+  sizeBytes: number;
+  modifiedMs: number | null;
+  condition: FileCondition;
+  /** Found by its contents; the original name is gone. */
+  carved: boolean;
+}
+
+export type RecoveryPhase = "idle" | "opening" | "records" | "searching" | "done" | "stopped" | "failed";
+
+export interface RecoveryStatus {
+  scan: number;
+  phase: RecoveryPhase;
+  sourceName: string | null;
+  fileSystem: string | null;
+  doneBytes: number;
+  totalBytes: number;
+  notes: string[];
+  error: string | null;
+  found: number;
+  files: RecoveredFile[];
+  saving: boolean;
+  savedBytes: number;
+  savingTotal: number;
+}
+
+export type RecoveryTarget = { kind: "volume"; id: string } | { kind: "image"; path: string };
+export type RecoveryPreview = { kind: "image"; dataUrl: string } | { kind: "text"; text: string } | { kind: "none"; reason: string };
+
+export interface RecoverySaveReport {
+  folder: string;
+  saved: number;
+  savedBytes: number;
+  stopped: boolean;
+  failed: { name: string; error: string }[];
+}
+
+export const listRecoveryVolumes = (): Promise<RecoveryVolume[]> => call("recovery_volumes");
+export const startRecovery = (target: RecoveryTarget, deep: boolean): Promise<void> => call("recovery_start", { target, deep });
+/** Progress plus the files found since index `from`; a different `scan` starts from 0. */
+export const getRecoveryStatus = (scan: number, from: number): Promise<RecoveryStatus> => call("recovery_status", { scan, from });
+export const stopRecovery = (): Promise<void> => call("recovery_stop");
+export const previewRecovered = (id: number): Promise<RecoveryPreview> => call("recovery_preview", { id });
+export const saveRecovered = (ids: number[], dest: string, keepFolders: boolean): Promise<RecoverySaveReport> => call("recovery_save", { ids, dest, keepFolders });
+export const restartAsAdmin = (): Promise<void> => call("recovery_restart_as_admin");
 
 export type IpScope = "public" | "private" | "loopback" | "linkLocal" | "multicast" | "unspecified";
 export type Severity = "info" | "medium" | "high";

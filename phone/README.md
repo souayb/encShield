@@ -63,9 +63,20 @@ Four tabs, in the same dark/light palette as the desktop Analyser:
     settings and package installs while the app runs, so those changes are timed to the second; anything else is
     shown as "between" two checks. New changes badge the tab.
 - **Device** and **Network** pages (from Overview): model, system, storage, memory, time since restart, and the
-  live checks for each.
+  live checks for each. Network also shows the connection itself: type, interface, IP addresses, DNS servers,
+  Private DNS, metered/Low Data, VPN, and on Android Wi-Fi signal, link speed and band.
+- **Storage & cleanup** (`PhoneToolsModule.kt` / `PhoneTools.swift`, rules in `src/lib/cleanup.ts`): how full the
+  phone is, clearing this app's own cache, and the system "Free up space" tool (Android). With **Usage access**,
+  which the page asks the user to allow in Settings, Android also lists caches over 50 MB (each opens that app's
+  settings, since only the system may clear another app's cache) and apps not opened in 30 days (uninstall).
+- **Apps** (Android): every installed app by size, last use, install date or name, with search, the system apps on
+  request, and per app its source, sizes, App settings and **Uninstall**, which opens Android's own confirmation
+  (`REQUEST_DELETE_PACKAGES`); nothing is removed without the user tapping OK there.
+- On **iOS** an app can't see, size, clean or uninstall other apps, so Storage keeps to this app's cache and points
+  to Settings › General › iPhone Storage, and Apps explains the same.
 
-`phoneconnected://overview`, `…/scan`, `…/admin`, `…/history`, `…/device` and `…/network` open a page directly.
+`phoneconnected://overview`, `…/scan`, `…/admin`, `…/history`, `…/device`, `…/network`, `…/storage` and `…/apps`
+open a page directly.
 
 ## Local dev
 

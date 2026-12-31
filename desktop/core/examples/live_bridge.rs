@@ -31,6 +31,7 @@ struct State {
     history: Mutex<desktop_core::browser_history::HistoryReader>,
     // Started on first use, so a preview that never opens the page doesn't run it.
     live: OnceLock<desktop_core::live_watch::LiveWatch>,
+    recovery: desktop_core::recovery::Recovery,
 }
 
 fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
@@ -68,6 +69,25 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
             let depth = args.get("maxDepth").and_then(Value::as_u64).unwrap_or(2) as usize;
             disk_analyzer::scan_directory(&text("path"), depth).and_then(to_json)
         }
+        // Recovery only reads the drive. Saving files stays in the desktop app.
+        "recovery_volumes" => desktop_core::recovery::volumes::list().and_then(to_json),
+        "recovery_start" => {
+            let target = serde_json::from_value(args.get("target").cloned().unwrap_or(Value::Null)).map_err(|e| e.to_string())?;
+            let deep = args.get("deep").and_then(Value::as_bool).unwrap_or(true);
+            state.recovery.start(target, deep).map(|()| Value::Null)
+        }
+        "recovery_status" => {
+            let number = |key: &str| args.get(key).and_then(Value::as_u64).unwrap_or(0);
+            to_json(state.recovery.status(number("scan"), number("from") as usize))
+        }
+        "recovery_stop" => {
+            state.recovery.stop();
+            Ok(Value::Null)
+        }
+        "recovery_preview" => {
+            let id = args.get("id").and_then(Value::as_u64).unwrap_or(u64::MAX) as usize;
+            state.recovery.preview(id).and_then(to_json)
+        }
         "get_privacy_info" => to_json(privacy::info()),
         "investigate_program" => threat::investigate(&text("path")).and_then(to_json),
         "list_quarantine" => threat::list_quarantine().and_then(to_json),
@@ -99,6 +119,7 @@ fn main() {
         admin: Mutex::default(),
         history: Mutex::default(),
         live: OnceLock::new(),
+        recovery: Default::default(),
     });
     let stdout = Arc::new(Mutex::new(std::io::stdout()));
     for line in std::io::stdin().lock().lines() {

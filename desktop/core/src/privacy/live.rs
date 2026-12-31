@@ -49,7 +49,9 @@ impl NameLearner {
                         if quic.len() > 5_000 {
                             quic.clear();
                         }
-                        let assembler = quic.entry((pkt.src, pkt.src_port, pkt.dst, pkt.dst_port)).or_default();
+                        let assembler = quic
+                            .entry((pkt.src, pkt.src_port, pkt.dst, pkt.dst_port))
+                            .or_default();
                         if let Some(name) = assembler.add(initial.crypto).and_then(|h| h.sni) {
                             out.push((name, pkt.dst));
                         }

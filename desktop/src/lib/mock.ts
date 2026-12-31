@@ -9,6 +9,9 @@ import type {
   IpScope,
   NetFlag,
   QuarantineItem,
+  RecoveredFile,
+  RecoveryStatus,
+  RecoveryVolume,
   NetworkSnapshot,
   PrivacyReport,
   SignatureInfo,
@@ -295,6 +298,43 @@ const DRIVERS = [
   { device: "HID Keyboard Device", deviceClass: "KEYBOARD", provider: "Microsoft", version: "10.0.26100.1", date: "2006-06-21", signed: true, signer: "Microsoft Windows", inf: "keyboard.inf" },
 ];
 
+const recovery = { scan: 0, startedAt: 0, stopped: false, deep: true };
+const RECOVERY_MOCK_MS = 6000;
+const recoveryFiles: RecoveredFile[] = Array.from({ length: 240 }, (_, id): RecoveredFile => {
+  const named = id < 90;
+  const [group, ext, size] = ([["Photo", "jpg", 3_400_000], ["Photo", "png", 820_000], ["Video", "mp4", 86_000_000], ["Document", "pdf", 410_000], ["Document", "docx", 58_000]] as const)[id % 5];
+  return {
+    id,
+    name: named ? `${ext === "jpg" || ext === "mp4" ? "IMG_" : "Report "}${1200 + id}.${ext}` : `${group} ${String(id + 1).padStart(5, "0")}.${ext}`,
+    folder: named ? (id % 2 ? "DCIM/100APPLE" : "Documents/2026") : null,
+    sizeBytes: size + id * 1311,
+    modifiedMs: named ? Date.UTC(2026, 10, 1) + id * 3_600_000 : null,
+    condition: id % 17 === 3 ? "lost" : id % 11 === 5 ? "damaged" : ext === "jpg" || ext === "png" ? "good" : "unknown",
+    carved: !named,
+  };
+});
+
+function recoveryStatus(scan: number, from: number): RecoveryStatus {
+  const part = recovery.scan ? Math.min(1, (Date.now() - recovery.startedAt) / RECOVERY_MOCK_MS) : 0;
+  const count = recovery.deep ? Math.floor(90 + 150 * part) : 90;
+  const total = 31_900_000_000;
+  return {
+    scan: recovery.scan,
+    phase: !recovery.scan ? "idle" : recovery.stopped ? "stopped" : part < 1 && recovery.deep ? "searching" : "done",
+    sourceName: recovery.scan ? "SD CARD" : null,
+    fileSystem: recovery.scan ? "exFAT" : null,
+    doneBytes: total * part,
+    totalBytes: recovery.deep ? total : 0,
+    notes: [],
+    error: null,
+    found: recovery.scan ? count : 0,
+    files: recovery.scan ? recoveryFiles.slice(scan === recovery.scan ? from : 0, count) : [],
+    saving: false,
+    savedBytes: 0,
+    savingTotal: 0,
+  };
+}
+
 export async function mockInvoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
   switch (command) {
     case "get_system_snapshot":
@@ -305,6 +345,29 @@ export async function mockInvoke<T>(command: string, args: Record<string, unknow
     case "scan_directory":
       await delay(600);
       return tree(String(args.path), 0) as T;
+    case "recovery_volumes":
+      await delay(300);
+      return [
+        { id: "E", name: "SD CARD", fileSystem: "exFAT", sizeBytes: 31_900_000_000, mountPoint: "E:\\", removable: true, ssd: false, blocked: null },
+        { id: "D", name: "Data", fileSystem: "NTFS", sizeBytes: 2_000_000_000_000, mountPoint: "D:\\", removable: false, ssd: false, blocked: null },
+        { id: "C", name: "Windows", fileSystem: "NTFS", sizeBytes: 512_000_000_000, mountPoint: "C:\\", removable: false, ssd: true, blocked: null },
+        { id: "F", name: "Backup", fileSystem: "BitLocker", sizeBytes: 1_000_000_000_000, mountPoint: "F:\\", removable: true, ssd: false, blocked: "This volume is encrypted. Unlock it first, then refresh." },
+      ] satisfies RecoveryVolume[] as T;
+    case "recovery_start":
+      Object.assign(recovery, { scan: recovery.scan + 1, startedAt: Date.now(), stopped: false, deep: Boolean(args.deep) });
+      return undefined as T;
+    case "recovery_status":
+      return recoveryStatus(Number(args.scan), Number(args.from)) as T;
+    case "recovery_stop":
+      recovery.stopped = true;
+      return undefined as T;
+    case "recovery_preview":
+      return { kind: "none", reason: "No preview in demo mode" } as T;
+    case "recovery_save": {
+      await delay(1200);
+      const ids = args.ids as number[];
+      return { folder: `${args.dest}\\Recovered files`, saved: ids.length, savedBytes: ids.reduce((n, id) => n + recoveryFiles[id].sizeBytes, 0), stopped: false, failed: [] } as T;
+    }
     case "get_network_snapshot":
       return network() as T;
     case "get_privacy_info":

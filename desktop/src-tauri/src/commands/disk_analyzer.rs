@@ -9,5 +9,6 @@ pub async fn scan_directory(path: String, max_depth: usize) -> Result<DirEntryNo
 
 #[tauri::command]
 pub async fn reveal_in_file_manager(path: String) -> Result<(), String> {
-    blocking(move || desktop_core::fs_utils::reveal_in_file_manager(std::path::Path::new(&path))).await?
+    blocking(move || desktop_core::fs_utils::reveal_in_file_manager(std::path::Path::new(&path)))
+        .await?
 }

@@ -92,7 +92,9 @@ impl SensorMonitor {
         {
             let _ = hours;
             SensorReport {
-                error: Some("Camera and microphone activity is available on Windows and macOS.".into()),
+                error: Some(
+                    "Camera and microphone activity is available on Windows and macOS.".into(),
+                ),
                 ..Default::default()
             }
         }
@@ -136,5 +138,9 @@ pub fn open_privacy_pane(pane: &str) -> Result<(), String> {
         _ => return Err("Unknown privacy pane".into()),
     };
     let url = format!("x-apple.systempreferences:com.apple.preference.security?{anchor}");
-    std::process::Command::new("/usr/bin/open").arg(url).spawn().map(|_| ()).map_err(|e| e.to_string())
+    std::process::Command::new("/usr/bin/open")
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }

@@ -29,11 +29,19 @@ struct Endian(bool); // true = little endian
 impl Endian {
     fn u16(self, b: &[u8]) -> u16 {
         let a = [b[0], b[1]];
-        if self.0 { u16::from_le_bytes(a) } else { u16::from_be_bytes(a) }
+        if self.0 {
+            u16::from_le_bytes(a)
+        } else {
+            u16::from_be_bytes(a)
+        }
     }
     fn u32(self, b: &[u8]) -> u32 {
         let a = [b[0], b[1], b[2], b[3]];
-        if self.0 { u32::from_le_bytes(a) } else { u32::from_be_bytes(a) }
+        if self.0 {
+            u32::from_le_bytes(a)
+        } else {
+            u32::from_be_bytes(a)
+        }
     }
 }
 
@@ -52,7 +60,11 @@ pub fn for_each_frame<'a>(bytes: &'a [u8], mut visit: impl FnMut(Frame<'a>)) -> 
     }
 }
 
-fn read_pcap<'a>(bytes: &'a [u8], endian: Endian, visit: &mut impl FnMut(Frame<'a>)) -> Result<(), String> {
+fn read_pcap<'a>(
+    bytes: &'a [u8],
+    endian: Endian,
+    visit: &mut impl FnMut(Frame<'a>),
+) -> Result<(), String> {
     if bytes.len() < 24 {
         return Err("The capture file header is truncated".into());
     }
@@ -65,7 +77,11 @@ fn read_pcap<'a>(bytes: &'a [u8], endian: Endian, visit: &mut impl FnMut(Frame<'
         if pos + incl > bytes.len() {
             break;
         }
-        visit(Frame { link_type, orig_len: orig, data: &bytes[pos..pos + incl] });
+        visit(Frame {
+            link_type,
+            orig_len: orig,
+            data: &bytes[pos..pos + incl],
+        });
         pos += incl;
     }
     Ok(())
@@ -87,11 +103,12 @@ impl PcapStream {
             if self.buf.len() < 24 {
                 return Ok(());
             }
-            let endian = match u32::from_le_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]) {
-                0xa1b2_c3d4 | 0xa1b2_3c4d => Endian(true),
-                0xd4c3_b2a1 | 0x4d3c_b2a1 => Endian(false),
-                _ => return Err("The live capture isn't in pcap format".into()),
-            };
+            let endian =
+                match u32::from_le_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]) {
+                    0xa1b2_c3d4 | 0xa1b2_3c4d => Endian(true),
+                    0xd4c3_b2a1 | 0x4d3c_b2a1 => Endian(false),
+                    _ => return Err("The live capture isn't in pcap format".into()),
+                };
             self.header = Some((endian, endian.u32(&self.buf[20..24])));
             self.buf.drain(..24);
         }
@@ -106,7 +123,11 @@ impl PcapStream {
             if pos + 16 + incl > self.buf.len() {
                 break;
             }
-            visit(Frame { link_type, orig_len: orig, data: &self.buf[pos + 16..pos + 16 + incl] });
+            visit(Frame {
+                link_type,
+                orig_len: orig,
+                data: &self.buf[pos + 16..pos + 16 + incl],
+            });
             pos += 16 + incl;
         }
         self.buf.drain(..pos);
@@ -148,7 +169,11 @@ fn read_pcapng<'a>(bytes: &'a [u8], visit: &mut impl FnMut(Frame<'a>)) -> Result
                 let orig = endian.u32(&body[16..20]);
                 if 20 + caplen <= body.len() {
                     let link_type = interfaces.get(iface).copied().unwrap_or(LINK_ETHERNET);
-                    visit(Frame { link_type, orig_len: orig, data: &body[20..20 + caplen] });
+                    visit(Frame {
+                        link_type,
+                        orig_len: orig,
+                        data: &body[20..20 + caplen],
+                    });
                 }
             }
             // Simple packet (always interface 0)
@@ -156,7 +181,11 @@ fn read_pcapng<'a>(bytes: &'a [u8], visit: &mut impl FnMut(Frame<'a>)) -> Result
                 let orig = endian.u32(&body[0..4]);
                 let data = &body[4..];
                 let data = &data[..data.len().min(orig as usize)];
-                visit(Frame { link_type: interfaces.first().copied().unwrap_or(LINK_ETHERNET), orig_len: orig, data });
+                visit(Frame {
+                    link_type: interfaces.first().copied().unwrap_or(LINK_ETHERNET),
+                    orig_len: orig,
+                    data,
+                });
             }
             _ => {}
         }
@@ -205,7 +234,9 @@ fn ip_payload(link_type: u32, data: &[u8]) -> Option<&[u8]> {
                 ethertype = u16::from_be_bytes([*data.get(offset + 2)?, *data.get(offset + 3)?]);
                 offset += 4;
             }
-            matches!(ethertype, 0x0800 | 0x86dd).then(|| data.get(offset..)).flatten()
+            matches!(ethertype, 0x0800 | 0x86dd)
+                .then(|| data.get(offset..))
+                .flatten()
         }
         // BSD loopback / utun: a 4-byte address family precedes the IP header.
         LINK_NULL | LINK_LOOP => data.get(4..),
@@ -225,7 +256,11 @@ fn decode_v4(ip: &[u8]) -> Option<Packet<'_>> {
     let fragment_offset = u16::from_be_bytes([ip[6], ip[7]]) & 0x1fff;
     let src = IpAddr::V4(Ipv4Addr::new(ip[12], ip[13], ip[14], ip[15]));
     let dst = IpAddr::V4(Ipv4Addr::new(ip[16], ip[17], ip[18], ip[19]));
-    let end = if total >= ihl { total.min(ip.len()) } else { ip.len() };
+    let end = if total >= ihl {
+        total.min(ip.len())
+    } else {
+        ip.len()
+    };
     let body = ip.get(ihl..end)?;
     if fragment_offset != 0 {
         return Some(other(src, dst));
@@ -263,7 +298,15 @@ fn decode_v6(ip: &[u8]) -> Option<Packet<'_>> {
 }
 
 fn other<'a>(src: IpAddr, dst: IpAddr) -> Packet<'a> {
-    Packet { src, dst, transport: Transport::Other, src_port: 0, dst_port: 0, tcp_seq: 0, payload: &[] }
+    Packet {
+        src,
+        dst,
+        transport: Transport::Other,
+        src_port: 0,
+        dst_port: 0,
+        tcp_seq: 0,
+        payload: &[],
+    }
 }
 
 fn transport<'a>(src: IpAddr, dst: IpAddr, proto: u8, body: &'a [u8]) -> Option<Packet<'a>> {
@@ -294,7 +337,7 @@ fn transport<'a>(src: IpAddr, dst: IpAddr, proto: u8, body: &'a [u8]) -> Option<
                 src_port: u16::from_be_bytes([body[0], body[1]]),
                 dst_port: u16::from_be_bytes([body[2], body[3]]),
                 tcp_seq: 0,
-               
+
                 payload: &body[8..],
             })
         }

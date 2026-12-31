@@ -9,6 +9,12 @@
          feature; Play Store requires a declared-use justification for this permission. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:node="merge" />
+    <!-- Apps page: opens the system's own uninstall confirmation (ACTION_DELETE). -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- Storage and Apps pages: per-app size and last use. Granted by the user in
+         Settings > Usage access; the app works without it and asks first. -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
 
     <application
         android:name=".MainApplication"

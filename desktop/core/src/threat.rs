@@ -126,17 +126,25 @@ pub fn investigate(path: &str) -> Result<Investigation, String> {
     }
 
     let file = if std::env::consts::OS == "windows" {
-        let output = powershell::run_script(INVESTIGATE_SCRIPT, &[("ENC_PATH", path)], PROBE_TIMEOUT)?;
+        let output =
+            powershell::run_script(INVESTIGATE_SCRIPT, &[("ENC_PATH", path)], PROBE_TIMEOUT)?;
         parse_file_facts(&output)?
     } else if std::env::consts::OS == "macos" {
         crate::macos::provenance::file_facts(&path_buf)
     } else {
-        FileFacts { exists: path_buf.exists(), ..Default::default() }
+        FileFacts {
+            exists: path_buf.exists(),
+            ..Default::default()
+        }
     };
 
     let (startup_entries, is_admin) = match startup::list_startup_entries() {
         Ok(report) => {
-            let entries = report.entries.into_iter().filter(|e| command_references(&e.command, path)).collect();
+            let entries = report
+                .entries
+                .into_iter()
+                .filter(|e| command_references(&e.command, path))
+                .collect();
             (entries, report.is_admin)
         }
         Err(_) => (vec![], false),
@@ -172,34 +180,61 @@ pub fn origin_summary(file: &FileFacts, instances: &[RunningInstance]) -> Vec<St
         leads.push(format!("Downloaded from {}", redact_url(host)));
     }
     if let Some(referrer) = &file.referrer_url {
-        leads.push(format!("The download was started from the page {}", redact_url(referrer)));
+        leads.push(format!(
+            "The download was started from the page {}",
+            redact_url(referrer)
+        ));
     }
     if let Some(agent) = &file.download_agent {
         leads.push(format!("Downloaded by {agent}"));
     }
     if file.zone_id.is_some() && file.host_url.is_none() {
-        leads.push("The system marked this file as coming from the internet, but recorded no URL".into());
+        leads.push(
+            "The system marked this file as coming from the internet, but recorded no URL".into(),
+        );
     }
     if let Some(program) = &file.installed_program {
-        let by = if program.publisher.is_empty() { String::new() } else { format!(" by {}", program.publisher) };
-        leads.push(format!("Part of the installed program \"{}\"{by}", program.name));
+        let by = if program.publisher.is_empty() {
+            String::new()
+        } else {
+            format!(" by {}", program.publisher)
+        };
+        leads.push(format!(
+            "Part of the installed program \"{}\"{by}",
+            program.name
+        ));
     }
-    let mut parents: Vec<&str> = instances.iter().filter_map(|i| i.parent_name.as_deref()).collect();
+    let mut parents: Vec<&str> = instances
+        .iter()
+        .filter_map(|i| i.parent_name.as_deref())
+        .collect();
     parents.sort_unstable();
     parents.dedup();
     if !parents.is_empty() {
         leads.push(format!("Currently launched by {}", parents.join(", ")));
     }
     for task in &file.scheduled_tasks {
-        leads.push(format!("Started by the scheduled task {}{}", task.path, task.name));
+        leads.push(format!(
+            "Started by the scheduled task {}{}",
+            task.path, task.name
+        ));
     }
     for service in &file.services {
-        leads.push(format!("Runs as the Windows service \"{}\"", service.display_name));
+        leads.push(format!(
+            "Runs as the Windows service \"{}\"",
+            service.display_name
+        ));
     }
     match (&file.signature_status, &file.signer) {
-        (Some(status), Some(signer)) if status == "Valid" => leads.push(format!("Digitally signed by {signer}")),
-        (Some(status), _) if status == "NotSigned" => leads.push("Not digitally signed: the publisher can't be verified".into()),
-        (Some(status), _) if status == "AdHoc" => leads.push("Signed ad hoc, with no publisher identity: the publisher can't be verified".into()),
+        (Some(status), Some(signer)) if status == "Valid" => {
+            leads.push(format!("Digitally signed by {signer}"))
+        }
+        (Some(status), _) if status == "NotSigned" => {
+            leads.push("Not digitally signed: the publisher can't be verified".into())
+        }
+        (Some(status), _) if status == "AdHoc" => leads.push(
+            "Signed ad hoc, with no publisher identity: the publisher can't be verified".into(),
+        ),
         (Some(status), _) if status == "Unknown" => {}
         (Some(status), _) => leads.push(format!("Signature problem: {status}")),
         _ => {}
@@ -233,10 +268,24 @@ pub fn protected_reason(path: &Path) -> Result<(), String> {
         // Compared case-insensitively: macOS volumes usually are, and on Linux
         // erring towards "protected" is the safe direction.
         let system = [
-            "/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/usr/lib/", "/usr/libexec/", "/lib/", "/lib64/", "/system/", "/library/apple/",
+            "/bin/",
+            "/sbin/",
+            "/usr/bin/",
+            "/usr/sbin/",
+            "/usr/lib/",
+            "/usr/libexec/",
+            "/lib/",
+            "/lib64/",
+            "/system/",
+            "/library/apple/",
         ];
-        if system.iter().any(|dir| lower.starts_with(&dir.replace('/', "\\"))) {
-            return Err("This is an operating system file. Removing it could break the system.".into());
+        if system
+            .iter()
+            .any(|dir| lower.starts_with(&dir.replace('/', "\\")))
+        {
+            return Err(
+                "This is an operating system file. Removing it could break the system.".into(),
+            );
         }
     }
     if let Ok(own) = std::env::current_exe() {
@@ -252,7 +301,9 @@ fn running_instances(exe: &Path) -> Vec<RunningInstance> {
     sys.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
-        sysinfo::ProcessRefreshKind::new().with_exe(UpdateKind::Always).with_cmd(UpdateKind::Always),
+        sysinfo::ProcessRefreshKind::new()
+            .with_exe(UpdateKind::Always)
+            .with_cmd(UpdateKind::Always),
     );
     sys.processes()
         .values()
@@ -261,18 +312,26 @@ fn running_instances(exe: &Path) -> Vec<RunningInstance> {
             let parent = p.parent().and_then(|ppid| sys.process(ppid));
             RunningInstance {
                 pid: p.pid().as_u32(),
-                command_line: p.cmd().iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" "),
+                command_line: p
+                    .cmd()
+                    .iter()
+                    .map(|a| a.to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join(" "),
                 started_at_ms: p.start_time() * 1000,
                 parent_pid: p.parent().map(|pp| pp.as_u32()),
                 parent_name: parent.map(|pp| pp.name().to_string_lossy().to_string()),
-                parent_exe: parent.and_then(|pp| pp.exe()).map(|e| e.to_string_lossy().to_string()),
+                parent_exe: parent
+                    .and_then(|pp| pp.exe())
+                    .map(|e| e.to_string_lossy().to_string()),
             }
         })
         .collect()
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+    a.to_string_lossy()
+        .eq_ignore_ascii_case(&b.to_string_lossy())
 }
 
 /// Ends every running process whose executable is `path`.
@@ -285,8 +344,12 @@ pub fn stop_program(path: &str) -> Result<usize, String> {
         true,
         sysinfo::ProcessRefreshKind::new().with_exe(UpdateKind::Always),
     );
-    let targets: Vec<Pid> =
-        sys.processes().values().filter(|p| p.exe().is_some_and(|e| same_path(e, &exe))).map(|p| p.pid()).collect();
+    let targets: Vec<Pid> = sys
+        .processes()
+        .values()
+        .filter(|p| p.exe().is_some_and(|e| same_path(e, &exe)))
+        .map(|p| p.pid())
+        .collect();
     let mut stopped = 0;
     for pid in &targets {
         if sys.process(*pid).is_some_and(|p| p.kill()) {
@@ -308,10 +371,15 @@ pub fn stop_program(path: &str) -> Result<usize, String> {
 /// own (its own quarantine), which is the safest removal for real malware.
 pub fn defender_scan(path: &str) -> Result<ScanResult, String> {
     windows_only()?;
-    let program_files = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
+    let program_files =
+        std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
     let mpcmdrun = format!(r"{program_files}\Windows Defender\MpCmdRun.exe");
-    let (code, output) =
-        powershell::run_hidden_with_code(&mpcmdrun, &["-Scan", "-ScanType", "3", "-File", path], &[], DEFENDER_TIMEOUT)?;
+    let (code, output) = powershell::run_hidden_with_code(
+        &mpcmdrun,
+        &["-Scan", "-ScanType", "3", "-File", path],
+        &[],
+        DEFENDER_TIMEOUT,
+    )?;
     match code {
         0 => Ok(ScanResult { threat_found: false, message: "Microsoft Defender found no threats in this file.".into() }),
         2 => Ok(ScanResult {
@@ -333,16 +401,31 @@ pub fn block_network(path: &str) -> Result<(), String> {
 }
 
 /// Disables a scheduled task found by `investigate` for this program.
-pub fn disable_scheduled_task(program_path: &str, task_path: &str, task_name: &str) -> Result<(), String> {
+pub fn disable_scheduled_task(
+    program_path: &str,
+    task_path: &str,
+    task_name: &str,
+) -> Result<(), String> {
     windows_only()?;
     protected_reason(Path::new(program_path))?;
     // Only tasks that actually launch this program can be disabled from here.
-    let output = powershell::run_script(INVESTIGATE_SCRIPT, &[("ENC_PATH", program_path)], PROBE_TIMEOUT)?;
+    let output = powershell::run_script(
+        INVESTIGATE_SCRIPT,
+        &[("ENC_PATH", program_path)],
+        PROBE_TIMEOUT,
+    )?;
     let facts = parse_file_facts(&output)?;
-    if !facts.scheduled_tasks.iter().any(|t| t.path == task_path && t.name == task_name) {
+    if !facts
+        .scheduled_tasks
+        .iter()
+        .any(|t| t.path == task_path && t.name == task_name)
+    {
         return Err("That scheduled task doesn't launch this program".into());
     }
-    run_action(DISABLE_TASK_SCRIPT, &[("ENC_TASK_PATH", task_path), ("ENC_TASK_NAME", task_name)])
+    run_action(
+        DISABLE_TASK_SCRIPT,
+        &[("ENC_TASK_PATH", task_path), ("ENC_TASK_NAME", task_name)],
+    )
 }
 
 fn windows_only() -> Result<(), String> {
@@ -360,14 +443,19 @@ fn run_action(script: &str, env: &[(&str, &str)]) -> Result<(), String> {
     } else if output.contains("Access is denied") || output.contains("0x80070005") {
         Err("Windows denied the change. Restart EncShield with \"Run as administrator\" and try again.".into())
     } else {
-        Err(if output.is_empty() { "The action failed".into() } else { output })
+        Err(if output.is_empty() {
+            "The action failed".into()
+        } else {
+            output
+        })
     }
 }
 
 fn quarantine_dir() -> Result<PathBuf, String> {
     let base = dirs::data_local_dir().ok_or("No local app data folder")?;
     let dir = base.join("DesktopAnalyser").join("Quarantine");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create the quarantine folder: {e}"))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Could not create the quarantine folder: {e}"))?;
     Ok(dir)
 }
 
@@ -376,7 +464,8 @@ fn quarantine_dir() -> Result<PathBuf, String> {
 pub fn quarantine(path: &str) -> Result<QuarantineItem, String> {
     let source = PathBuf::from(path);
     protected_reason(&source)?;
-    let metadata = std::fs::symlink_metadata(&source).map_err(|e| format!("Can't read {path}: {e}"))?;
+    let metadata =
+        std::fs::symlink_metadata(&source).map_err(|e| format!("Can't read {path}: {e}"))?;
     if !metadata.is_file() {
         return Err("Only individual files can be quarantined".into());
     }
@@ -384,8 +473,14 @@ pub fn quarantine(path: &str) -> Result<QuarantineItem, String> {
     let _ = stop_program(path);
 
     let dir = quarantine_dir()?;
-    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    let file_name = source.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let file_name = source
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
     let id = format!("{now_ms}-{}", sanitize(&file_name));
     let item = QuarantineItem {
         id: id.clone(),
@@ -397,7 +492,8 @@ pub fn quarantine(path: &str) -> Result<QuarantineItem, String> {
     };
 
     let target = dir.join(format!("{id}.quarantine"));
-    move_file(&source, &target).map_err(|e| format!("Could not move the file into quarantine: {e}"))?;
+    move_file(&source, &target)
+        .map_err(|e| format!("Could not move the file into quarantine: {e}"))?;
     let manifest = serde_json::to_string_pretty(&item).map_err(|e| e.to_string())?;
     if let Err(e) = std::fs::write(dir.join(format!("{id}.json")), manifest) {
         // Without a manifest it couldn't be restored; put it back.
@@ -427,7 +523,8 @@ fn find_item(id: &str) -> Result<(PathBuf, QuarantineItem), String> {
         return Err("Invalid quarantine id".into());
     }
     let dir = quarantine_dir()?;
-    let text = std::fs::read_to_string(dir.join(format!("{id}.json"))).map_err(|_| "Quarantine item not found".to_string())?;
+    let text = std::fs::read_to_string(dir.join(format!("{id}.json")))
+        .map_err(|_| "Quarantine item not found".to_string())?;
     let item: QuarantineItem = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     Ok((dir, item))
 }
@@ -436,19 +533,24 @@ pub fn restore_quarantined(id: &str) -> Result<(), String> {
     let (dir, item) = find_item(id)?;
     let original = PathBuf::from(&item.original_path);
     if original.exists() {
-        return Err(format!("{} already exists; move it away before restoring", item.original_path));
+        return Err(format!(
+            "{} already exists; move it away before restoring",
+            item.original_path
+        ));
     }
     if let Some(parent) = original.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    move_file(&dir.join(format!("{id}.quarantine")), &original).map_err(|e| format!("Could not restore: {e}"))?;
+    move_file(&dir.join(format!("{id}.quarantine")), &original)
+        .map_err(|e| format!("Could not restore: {e}"))?;
     let _ = std::fs::remove_file(dir.join(format!("{id}.json")));
     Ok(())
 }
 
 pub fn delete_quarantined(id: &str) -> Result<(), String> {
     let (dir, _) = find_item(id)?;
-    std::fs::remove_file(dir.join(format!("{id}.quarantine"))).map_err(|e| format!("Could not delete: {e}"))?;
+    std::fs::remove_file(dir.join(format!("{id}.quarantine")))
+        .map_err(|e| format!("Could not delete: {e}"))?;
     let _ = std::fs::remove_file(dir.join(format!("{id}.json")));
     Ok(())
 }
@@ -464,7 +566,15 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 fn sanitize(name: &str) -> String {
-    name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' }).collect()
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 fn sha256_of(path: &str) -> Option<String> {
@@ -503,15 +613,27 @@ mod tests {
 
     #[test]
     fn redacts_query_strings_that_may_hold_tokens() {
-        assert_eq!(redact_url("https://x.example/dl/file.exe?token=secret&a=1"), "https://x.example/dl/file.exe?…");
-        assert_eq!(redact_url("https://x.example/a#frag"), "https://x.example/a?…");
-        assert_eq!(redact_url("https://x.example/plain"), "https://x.example/plain");
+        assert_eq!(
+            redact_url("https://x.example/dl/file.exe?token=secret&a=1"),
+            "https://x.example/dl/file.exe?…"
+        );
+        assert_eq!(
+            redact_url("https://x.example/a#frag"),
+            "https://x.example/a?…"
+        );
+        assert_eq!(
+            redact_url("https://x.example/plain"),
+            "https://x.example/plain"
+        );
     }
 
     #[test]
     fn matches_commands_regardless_of_case_quotes_and_slashes() {
         let exe = r"C:\Users\me\Downloads\updater.exe";
-        assert!(command_references(r#""C:\USERS\me\downloads\Updater.exe" /silent"#, exe));
+        assert!(command_references(
+            r#""C:\USERS\me\downloads\Updater.exe" /silent"#,
+            exe
+        ));
         assert!(command_references("c:/users/me/downloads/updater.exe", exe));
         assert!(!command_references(r"C:\Program Files\App\app.exe", exe));
         assert!(!command_references("anything", ""));
@@ -536,7 +658,10 @@ mod tests {
             parent_exe: None,
         };
         let leads = origin_summary(&file, &[instance]);
-        assert_eq!(leads[0], "Downloaded from https://files.example/payload.exe?…");
+        assert_eq!(
+            leads[0],
+            "Downloaded from https://files.example/payload.exe?…"
+        );
         assert!(leads[1].contains("forum.example/thread"));
         assert!(leads.iter().any(|l| l.contains("explorer.exe")));
         assert!(leads.iter().any(|l| l.starts_with("Not digitally signed")));
@@ -579,7 +704,10 @@ mod tests {
     fn refuses_unix_system_files() {
         if cfg!(unix) {
             assert!(protected_reason(Path::new("/usr/bin/ssh")).is_err());
-            assert!(protected_reason(Path::new("/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder")).is_err());
+            assert!(protected_reason(Path::new(
+                "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"
+            ))
+            .is_err());
             assert!(protected_reason(Path::new("/tmp/payload")).is_ok());
             assert!(protected_reason(Path::new("/usr/local/bin/tool")).is_ok());
         }

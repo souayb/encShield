@@ -36,12 +36,19 @@ pub fn file_facts(path: &Path) -> FileFacts {
     let app = enclosing_app(path);
     let candidates: Vec<&Path> = std::iter::once(path).chain(app).collect();
 
-    if let Some(q) = candidates.iter().find_map(|p| read_xattr(p, "com.apple.quarantine")) {
+    if let Some(q) = candidates
+        .iter()
+        .find_map(|p| read_xattr(p, "com.apple.quarantine"))
+    {
         let q = String::from_utf8_lossy(&q).to_string();
         facts.zone_id = Some(ZONE_INTERNET);
         facts.download_agent = parse_quarantine_agent(&q);
     }
-    if let Some(urls) = candidates.iter().find_map(|p| read_xattr(p, "com.apple.metadata:kMDItemWhereFroms")).and_then(|b| parse_where_froms(&b)) {
+    if let Some(urls) = candidates
+        .iter()
+        .find_map(|p| read_xattr(p, "com.apple.metadata:kMDItemWhereFroms"))
+        .and_then(|b| parse_where_froms(&b))
+    {
         let mut urls = urls.into_iter();
         facts.host_url = urls.next();
         facts.referrer_url = urls.next();
@@ -49,13 +56,24 @@ pub fn file_facts(path: &Path) -> FileFacts {
 
     if let Some(app) = app {
         if let Ok(value) = plist::Value::from_file(app.join("Contents/Info.plist")) {
-            let field = |k: &str| value.as_dictionary().and_then(|d| d.get(k)).and_then(|v| v.as_string()).map(str::to_string);
+            let field = |k: &str| {
+                value
+                    .as_dictionary()
+                    .and_then(|d| d.get(k))
+                    .and_then(|v| v.as_string())
+                    .map(str::to_string)
+            };
             let name = field("CFBundleDisplayName").or_else(|| field("CFBundleName"));
             facts.product_name = name.clone();
-            facts.file_description = field("CFBundleShortVersionString").map(|v| format!("Version {v}"));
+            facts.file_description =
+                field("CFBundleShortVersionString").map(|v| format!("Version {v}"));
             facts.company_name = signature.signer.as_deref().map(publisher_name);
             facts.installed_program = Some(InstalledProgram {
-                name: name.unwrap_or_else(|| app.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()),
+                name: name.unwrap_or_else(|| {
+                    app.file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                }),
                 publisher: facts.company_name.clone().unwrap_or_default(),
                 install_location: app.to_string_lossy().to_string(),
             });
@@ -75,7 +93,13 @@ fn sha256(path: &Path) -> Option<String> {
         }
         hasher.update(&buffer[..n]);
     }
-    Some(hasher.finalize().iter().map(|b| format!("{b:02X}")).collect())
+    Some(
+        hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect(),
+    )
 }
 
 /// `xattr -px` prints the value as hex, which works for binary plists too.
@@ -101,13 +125,25 @@ pub fn decode_hex(text: &str) -> Option<Vec<u8>> {
 
 /// `0083;6560f1a2;Google Chrome;8C7D…` → `Google Chrome`.
 pub fn parse_quarantine_agent(value: &str) -> Option<String> {
-    value.trim().split(';').nth(2).map(str::trim).filter(|a| !a.is_empty()).map(str::to_string)
+    value
+        .trim()
+        .split(';')
+        .nth(2)
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+        .map(str::to_string)
 }
 
 /// The attribute is a (usually binary) plist array: `[download URL, page URL]`.
 pub fn parse_where_froms(bytes: &[u8]) -> Option<Vec<String>> {
     let value = plist::Value::from_reader(std::io::Cursor::new(bytes)).ok()?;
-    let urls: Vec<String> = value.as_array()?.iter().filter_map(|v| v.as_string()).filter(|s| !s.is_empty()).map(str::to_string).collect();
+    let urls: Vec<String> = value
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.as_string())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
     (!urls.is_empty()).then_some(urls)
 }
 

@@ -20,6 +20,7 @@ pub mod powershell;
 pub mod privacy;
 pub mod processes;
 pub mod project_cleaner;
+pub mod recovery;
 pub mod security;
 pub mod sensors;
 pub mod startup;

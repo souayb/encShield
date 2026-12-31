@@ -10,27 +10,58 @@ use serde_json::Value;
 
 /// The FaceLock commands the page may run; anything else (run, test, cameras) is refused.
 const COMMANDS: &[&str] = &[
-    "status", "events", "evaluate", "photo", "label", "enroll", "cameras", "person-remove", "person-rename",
-    "model-add", "model-use", "model-remove", "set", "save-rules", "pause", "resume", "restart",
+    "status",
+    "events",
+    "evaluate",
+    "photo",
+    "label",
+    "enroll",
+    "cameras",
+    "person-remove",
+    "person-rename",
+    "model-add",
+    "model-use",
+    "model-remove",
+    "set",
+    "save-rules",
+    "pause",
+    "resume",
+    "restart",
 ];
 
 /// The files "Update FaceLock" installs; the same list as live/facelock.ts.
 const FILES: &[(&str, &str)] = &[
     ("facelock.py", include_str!("../../facelock/facelock.py")),
     ("install.ps1", include_str!("../../facelock/install.ps1")),
-    ("uninstall.ps1", include_str!("../../facelock/uninstall.ps1")),
-    ("emergency-stop.cmd", include_str!("../../facelock/emergency-stop.cmd")),
-    ("requirements.txt", include_str!("../../facelock/requirements.txt")),
+    (
+        "uninstall.ps1",
+        include_str!("../../facelock/uninstall.ps1"),
+    ),
+    (
+        "emergency-stop.cmd",
+        include_str!("../../facelock/emergency-stop.cmd"),
+    ),
+    (
+        "requirements.txt",
+        include_str!("../../facelock/requirements.txt"),
+    ),
     // macOS: a LaunchAgent instead of a scheduled task, and a private Python environment.
     ("install.sh", include_str!("../../facelock/install.sh")),
     ("uninstall.sh", include_str!("../../facelock/uninstall.sh")),
-    ("emergency-stop.command", include_str!("../../facelock/emergency-stop.command")),
+    (
+        "emergency-stop.command",
+        include_str!("../../facelock/emergency-stop.command"),
+    ),
 ];
 
 /// The installer for this system and how to start it.
 fn installer() -> (&'static str, &'static [&'static str], &'static str) {
     if cfg!(windows) {
-        ("powershell.exe", &["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"], "install.ps1")
+        (
+            "powershell.exe",
+            &["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"],
+            "install.ps1",
+        )
     } else {
         ("/bin/bash", &[], "install.sh")
     }
@@ -59,11 +90,23 @@ fn check_folder(folder: &str) -> Result<PathBuf, String> {
 /// private environment in the FaceLock folder elsewhere; else whatever is on PATH.
 fn python(folder: &Path) -> PathBuf {
     if cfg!(windows) {
-        let local = std::env::var_os("LOCALAPPDATA").map(|d| Path::new(&d).join("Programs").join("Python").join("Python312").join("python.exe"));
-        return local.filter(|p| p.exists()).unwrap_or_else(|| PathBuf::from("python"));
+        let local = std::env::var_os("LOCALAPPDATA").map(|d| {
+            Path::new(&d)
+                .join("Programs")
+                .join("Python")
+                .join("Python312")
+                .join("python.exe")
+        });
+        return local
+            .filter(|p| p.exists())
+            .unwrap_or_else(|| PathBuf::from("python"));
     }
     let venv = folder.join(".venv").join("bin").join("python");
-    if venv.exists() { venv } else { PathBuf::from("python3") }
+    if venv.exists() {
+        venv
+    } else {
+        PathBuf::from("python3")
+    }
 }
 
 /// FaceLock prints one JSON object as its last line; `ok: false` carries the reason.
@@ -73,15 +116,35 @@ pub fn parse_output(stdout: &str, stderr: &str) -> Result<Value, String> {
         if stderr.contains("invalid choice") {
             "OUTDATED: this folder has an older FaceLock. Use “Update FaceLock” first.".to_string()
         } else if stderr.contains("No module named") {
-            format!("FaceLock's Python packages are missing. Run {} in the FaceLock folder.", installer().2)
+            format!(
+                "FaceLock's Python packages are missing. Run {} in the FaceLock folder.",
+                installer().2
+            )
         } else {
-            let detail = if stderr.trim().is_empty() { stdout.trim() } else { stderr.trim() };
-            let tail: String = detail.chars().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect();
-            format!("FaceLock failed: {}", if tail.is_empty() { "no output" } else { &tail })
+            let detail = if stderr.trim().is_empty() {
+                stdout.trim()
+            } else {
+                stderr.trim()
+            };
+            let tail: String = detail
+                .chars()
+                .rev()
+                .take(400)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            format!(
+                "FaceLock failed: {}",
+                if tail.is_empty() { "no output" } else { &tail }
+            )
         }
     })?;
     if value["ok"].as_bool() != Some(true) {
-        return Err(value["error"].as_str().unwrap_or("FaceLock failed").to_string());
+        return Err(value["error"]
+            .as_str()
+            .unwrap_or("FaceLock failed")
+            .to_string());
     }
     Ok(value)
 }
@@ -112,7 +175,10 @@ pub fn run(folder: &str, args: &[String]) -> Result<Value, String> {
             format!("Couldn't start FaceLock: {e}")
         }
     })?;
-    parse_output(&String::from_utf8_lossy(&output.stdout), &String::from_utf8_lossy(&output.stderr))
+    parse_output(
+        &String::from_utf8_lossy(&output.stdout),
+        &String::from_utf8_lossy(&output.stderr),
+    )
 }
 
 /// Copies this app's FaceLock scripts into the folder (the previous facelock.py is kept as .bak), then
@@ -131,21 +197,40 @@ pub fn update(folder: &str) -> Result<String, String> {
         #[cfg(unix)]
         if name.ends_with(".sh") || name.ends_with(".command") {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| e.to_string())?;
         }
     }
     let (program, args, script) = installer();
     let mut command = Command::new(program);
-    command.args(args).arg(folder.join(script)).current_dir(&folder);
+    command
+        .args(args)
+        .arg(folder.join(script))
+        .current_dir(&folder);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
-    let output = command.output().map_err(|e| format!("Couldn't start FaceLock's installer: {e}"))?;
-    let text = format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)).trim().to_string();
+    let output = command
+        .output()
+        .map_err(|e| format!("Couldn't start FaceLock's installer: {e}"))?;
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+    .trim()
+    .to_string();
     if !output.status.success() {
-        let tail: String = text.chars().rev().take(600).collect::<Vec<_>>().into_iter().rev().collect();
+        let tail: String = text
+            .chars()
+            .rev()
+            .take(600)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
         return Err(format!("FaceLock's installer failed: {tail}"));
     }
     Ok(text)
@@ -157,10 +242,22 @@ mod tests {
 
     #[test]
     fn reads_the_last_line_and_surfaces_refusals() {
-        assert_eq!(parse_output("warning\n{\"ok\": true, \"model\": \"sface\"}\n", "").unwrap()["model"], "sface");
-        assert_eq!(parse_output("{\"ok\": false, \"error\": \"No model named x.\"}", "").unwrap_err(), "No model named x.");
-        assert!(parse_output("", "error: argument command: invalid choice: 'status'").unwrap_err().starts_with("OUTDATED"));
-        assert!(parse_output("", "Traceback: boom").unwrap_err().contains("boom"));
+        assert_eq!(
+            parse_output("warning\n{\"ok\": true, \"model\": \"sface\"}\n", "").unwrap()["model"],
+            "sface"
+        );
+        assert_eq!(
+            parse_output("{\"ok\": false, \"error\": \"No model named x.\"}", "").unwrap_err(),
+            "No model named x."
+        );
+        assert!(
+            parse_output("", "error: argument command: invalid choice: 'status'")
+                .unwrap_err()
+                .starts_with("OUTDATED")
+        );
+        assert!(parse_output("", "Traceback: boom")
+            .unwrap_err()
+            .contains("boom"));
     }
 
     #[test]
@@ -168,7 +265,10 @@ mod tests {
         assert!(run("FaceLock", &["status".into()]).is_err());
         let here = std::env::temp_dir();
         let here = here.to_str().unwrap();
-        assert_eq!(run(here, &["run".into()]).unwrap_err(), "Unknown FaceLock command");
+        assert_eq!(
+            run(here, &["run".into()]).unwrap_err(),
+            "Unknown FaceLock command"
+        );
         assert_eq!(run(here, &[]).unwrap_err(), "Unknown FaceLock command");
     }
 }

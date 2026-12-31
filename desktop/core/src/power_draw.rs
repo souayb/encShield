@@ -41,7 +41,10 @@ pub struct PowerDraw {
 
 impl PowerDraw {
     pub fn is_empty(&self) -> bool {
-        self.system_watts.is_none() && self.adapter_watts.is_none() && self.battery_watts.is_none() && self.components.is_empty()
+        self.system_watts.is_none()
+            && self.adapter_watts.is_none()
+            && self.battery_watts.is_none()
+            && self.components.is_empty()
     }
 }
 
@@ -65,7 +68,10 @@ pub fn energy_joules(value: i64, unit: &str) -> Option<f64> {
 /// The component an Apple silicon "Energy Model" channel belongs to. Multi-die chips prefix
 /// channels with the die (`DIE_0_CPU Energy`), so they are summed per component.
 pub fn apple_energy_component(channel: &str) -> Option<&'static str> {
-    let name = channel.strip_prefix("DIE_").and_then(|rest| rest.split_once('_').map(|(_, n)| n)).unwrap_or(channel);
+    let name = channel
+        .strip_prefix("DIE_")
+        .and_then(|rest| rest.split_once('_').map(|(_, n)| n))
+        .unwrap_or(channel);
     if name == "CPU Energy" {
         Some("CPU")
     } else if name == "GPU Energy" {
@@ -87,24 +93,44 @@ pub fn apple_components(energies: &[(String, String, i64)], seconds: f64) -> Vec
     let order = ["CPU", "GPU", "Neural Engine", "Memory"];
     let mut sums = [None::<f64>; 4];
     for (channel, unit, value) in energies {
-        let (Some(component), Some(joules)) = (apple_energy_component(channel), energy_joules(*value, unit)) else { continue };
-        let slot = order.iter().position(|o| *o == component).expect("known component");
+        let (Some(component), Some(joules)) =
+            (apple_energy_component(channel), energy_joules(*value, unit))
+        else {
+            continue;
+        };
+        let slot = order
+            .iter()
+            .position(|o| *o == component)
+            .expect("known component");
         *sums[slot].get_or_insert(0.0) += joules;
     }
     order
         .iter()
         .zip(sums)
-        .filter_map(|(name, joules)| joules.map(|j| PowerComponent { name: (*name).into(), watts: round_watts((j / seconds).max(0.0)), part_of: None }))
+        .filter_map(|(name, joules)| {
+            joules.map(|j| PowerComponent {
+                name: (*name).into(),
+                watts: round_watts((j / seconds).max(0.0)),
+                part_of: None,
+            })
+        })
         .collect()
 }
 
 /// `PowerTelemetryData` from the battery gauge (values in mW). `SystemLoad` is what the computer
 /// uses, `SystemPowerIn` what comes from the charger, and `BatteryPower` the battery's share
 /// (the gauge stores signed values in unsigned fields, so they are read as i64).
-pub fn apple_telemetry(system_load_mw: Option<i64>, system_power_in_mw: Option<i64>, battery_power_mw: Option<i64>, on_ac: bool) -> PowerDraw {
+pub fn apple_telemetry(
+    system_load_mw: Option<i64>,
+    system_power_in_mw: Option<i64>,
+    battery_power_mw: Option<i64>,
+    on_ac: bool,
+) -> PowerDraw {
     let watts = |mw: i64| round_watts(mw as f64 / 1000.0);
     // A gauge without live telemetry reports zero everywhere.
-    let live = [system_load_mw, system_power_in_mw, battery_power_mw].iter().any(|v| v.is_some_and(|v| v != 0));
+    let live = [system_load_mw, system_power_in_mw, battery_power_mw]
+        .iter()
+        .any(|v| v.is_some_and(|v| v != 0));
     if !live {
         return PowerDraw::default();
     }
@@ -151,15 +177,33 @@ mod tests {
         let e = |c: &str, u: &str, v: i64| (c.to_string(), u.to_string(), v);
         // 250 ms window: 1 J -> 4 W.
         let parts = apple_components(
-            &[e("DIE_0_CPU Energy", "mJ", 500), e("DIE_1_CPU Energy", "mJ", 500), e("GPU Energy", "nJ", 250_000_000), e("ANE0", "mJ", 0), e("PCPU0", "mJ", 999)],
+            &[
+                e("DIE_0_CPU Energy", "mJ", 500),
+                e("DIE_1_CPU Energy", "mJ", 500),
+                e("GPU Energy", "nJ", 250_000_000),
+                e("ANE0", "mJ", 0),
+                e("PCPU0", "mJ", 999),
+            ],
             0.25,
         );
         assert_eq!(
             parts,
             vec![
-                PowerComponent { name: "CPU".into(), watts: 4.0, part_of: None },
-                PowerComponent { name: "GPU".into(), watts: 1.0, part_of: None },
-                PowerComponent { name: "Neural Engine".into(), watts: 0.0, part_of: None },
+                PowerComponent {
+                    name: "CPU".into(),
+                    watts: 4.0,
+                    part_of: None
+                },
+                PowerComponent {
+                    name: "GPU".into(),
+                    watts: 1.0,
+                    part_of: None
+                },
+                PowerComponent {
+                    name: "Neural Engine".into(),
+                    watts: 0.0,
+                    part_of: None
+                },
             ]
         );
         assert!(apple_components(&[e("CPU Energy", "mJ", 1)], 0.0).is_empty());

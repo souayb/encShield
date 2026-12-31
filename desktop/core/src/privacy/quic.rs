@@ -22,8 +22,14 @@ use super::protocols::{parse_client_hello, ClientHello};
 
 const V1: u32 = 0x0000_0001;
 const V2: u32 = 0x6b33_43cf;
-const V1_SALT: [u8; 20] = [0x38, 0x76, 0x2c, 0xf7, 0xf5, 0x59, 0x34, 0xb3, 0x4d, 0x17, 0x9a, 0xe6, 0xa4, 0xc8, 0x0c, 0xad, 0xcc, 0xbb, 0x7f, 0x0a];
-const V2_SALT: [u8; 20] = [0x0d, 0xed, 0xe3, 0xde, 0xf7, 0x00, 0xa6, 0xdb, 0x81, 0x93, 0x81, 0xbe, 0x6e, 0x26, 0x9d, 0xcb, 0xf9, 0xbd, 0x2e, 0xd9];
+const V1_SALT: [u8; 20] = [
+    0x38, 0x76, 0x2c, 0xf7, 0xf5, 0x59, 0x34, 0xb3, 0x4d, 0x17, 0x9a, 0xe6, 0xa4, 0xc8, 0x0c, 0xad,
+    0xcc, 0xbb, 0x7f, 0x0a,
+];
+const V2_SALT: [u8; 20] = [
+    0x0d, 0xed, 0xe3, 0xde, 0xf7, 0x00, 0xa6, 0xdb, 0x81, 0x93, 0x81, 0xbe, 0x6e, 0x26, 0x9d, 0xcb,
+    0xf9, 0xbd, 0x2e, 0xd9,
+];
 
 /// Keys protecting the client's Initial packets.
 #[derive(Debug, PartialEq, Eq)]
@@ -41,7 +47,10 @@ fn expand_label(secret: &[u8], label: &str, out: &mut [u8]) {
     info.push(full.len() as u8);
     info.extend_from_slice(full.as_bytes());
     info.push(0);
-    Hkdf::<Sha256>::from_prk(secret).expect("32-byte PRK").expand(&info, out).expect("valid length");
+    Hkdf::<Sha256>::from_prk(secret)
+        .expect("32-byte PRK")
+        .expand(&info, out)
+        .expect("valid length");
 }
 
 /// Derives the client Initial keys for a destination connection ID.
@@ -54,7 +63,11 @@ pub fn client_initial_keys(version: u32, dcid: &[u8]) -> Option<InitialKeys> {
     let (initial, _) = Hkdf::<Sha256>::extract(Some(salt), dcid);
     let mut client = [0u8; 32];
     expand_label(&initial, "client in", &mut client);
-    let mut keys = InitialKeys { key: [0; 16], iv: [0; 12], hp: [0; 16] };
+    let mut keys = InitialKeys {
+        key: [0; 16],
+        iv: [0; 12],
+        hp: [0; 16],
+    };
     expand_label(&client, &format!("{prefix} key"), &mut keys.key);
     expand_label(&client, &format!("{prefix} iv"), &mut keys.iv);
     expand_label(&client, &format!("{prefix} hp"), &mut keys.hp);
@@ -136,9 +149,18 @@ pub fn decrypt_client_initial(datagram: &[u8]) -> Option<Initial> {
     }
     let cipher = Aes128Gcm::new(GenericArray::from_slice(&keys.key));
     let plain = cipher
-        .decrypt(GenericArray::from_slice(&nonce), Payload { msg: &datagram[pn_offset + pn_len..end], aad: &header })
+        .decrypt(
+            GenericArray::from_slice(&nonce),
+            Payload {
+                msg: &datagram[pn_offset + pn_len..end],
+                aad: &header,
+            },
+        )
         .ok()?;
-    Some(Initial { dcid, crypto: crypto_frames(&plain) })
+    Some(Initial {
+        dcid,
+        crypto: crypto_frames(&plain),
+    })
 }
 
 /// CRYPTO frames in a decrypted Initial payload. Stops at the first frame it doesn't know,
@@ -147,21 +169,32 @@ fn crypto_frames(plain: &[u8]) -> Vec<(u64, Vec<u8>)> {
     let mut out = Vec::new();
     let mut pos = 0;
     while pos < plain.len() {
-        let Some(kind) = varint(plain, &mut pos) else { break };
+        let Some(kind) = varint(plain, &mut pos) else {
+            break;
+        };
         match kind {
             0x00 | 0x01 => {}
             0x02 | 0x03 => {
                 // ACK: largest, delay, range count, first range, then (gap, length) pairs [+ ECN counts].
                 let mut fields = || varint(plain, &mut pos);
-                let (Some(_), Some(_), Some(ranges), Some(_)) = (fields(), fields(), fields(), fields()) else { break };
+                let (Some(_), Some(_), Some(ranges), Some(_)) =
+                    (fields(), fields(), fields(), fields())
+                else {
+                    break;
+                };
                 let extra = ranges * 2 + if kind == 0x03 { 3 } else { 0 };
                 if (0..extra).any(|_| varint(plain, &mut pos).is_none()) {
                     break;
                 }
             }
             0x06 => {
-                let (Some(offset), Some(len)) = (varint(plain, &mut pos), varint(plain, &mut pos)) else { break };
-                let Some(data) = plain.get(pos..pos + len as usize) else { break };
+                let (Some(offset), Some(len)) = (varint(plain, &mut pos), varint(plain, &mut pos))
+                else {
+                    break;
+                };
+                let Some(data) = plain.get(pos..pos + len as usize) else {
+                    break;
+                };
                 out.push((offset, data.to_vec()));
                 pos += len as usize;
             }
@@ -219,7 +252,10 @@ pub(crate) mod tests {
     use super::*;
 
     fn hex(s: &str) -> Vec<u8> {
-        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
     }
 
     // RFC 9001 Appendix A.1 and A.2.
@@ -229,7 +265,10 @@ pub(crate) mod tests {
         assert_eq!(keys.key.to_vec(), hex("1f369613dd76d5467730efcbe3b1a22d"));
         assert_eq!(keys.iv.to_vec(), hex("fa044b2f42a3fd3b46fb255c"));
         assert_eq!(keys.hp.to_vec(), hex("9f50449e04a0e810283a1e9933adedd2"));
-        assert_eq!(hp_mask(&keys.hp, &hex("d1b1c98dd7689fb8ec11d242b123dc9b")).to_vec(), hex("437b9aec36"));
+        assert_eq!(
+            hp_mask(&keys.hp, &hex("d1b1c98dd7689fb8ec11d242b123dc9b")).to_vec(),
+            hex("437b9aec36")
+        );
     }
 
     /// Builds a protected client Initial the way a browser does, for the round-trip tests.
@@ -253,7 +292,15 @@ pub(crate) mod tests {
             nonce[4 + i] ^= b;
         }
         let cipher = Aes128Gcm::new(GenericArray::from_slice(&keys.key));
-        let sealed = cipher.encrypt(GenericArray::from_slice(&nonce), Payload { msg: &payload, aad: &header }).unwrap();
+        let sealed = cipher
+            .encrypt(
+                GenericArray::from_slice(&nonce),
+                Payload {
+                    msg: &payload,
+                    aad: &header,
+                },
+            )
+            .unwrap();
         let mut packet = header;
         packet.extend_from_slice(&sealed);
         let mask = hp_mask(&keys.hp, &packet[pn_offset + 4..pn_offset + 20]);
@@ -313,9 +360,15 @@ pub(crate) mod tests {
         let mut asm = HelloAssembler::default();
         let first = decrypt_client_initial(&protect(V1, &dcid, 0, &p1)).unwrap();
         assert_eq!(first.dcid, dcid);
-        assert!(asm.add(first.crypto).is_none(), "name is in the second packet");
+        assert!(
+            asm.add(first.crypto).is_none(),
+            "name is in the second packet"
+        );
         let second = decrypt_client_initial(&protect(V1, &dcid, 1, &p2)).unwrap();
-        assert_eq!(asm.add(second.crypto).unwrap().sni.as_deref(), Some("www.pornhub.com"));
+        assert_eq!(
+            asm.add(second.crypto).unwrap().sni.as_deref(),
+            Some("www.pornhub.com")
+        );
         assert!(asm.done);
     }
 
@@ -324,7 +377,14 @@ pub(crate) mod tests {
         let dcid = hex("a1a2a3a4a5a6a7a8");
         let packet = protect(V2, &dcid, 0, &crypto(0, &client_hello("example.org", 32)));
         let initial = decrypt_client_initial(&packet).unwrap();
-        assert_eq!(HelloAssembler::default().add(initial.crypto).unwrap().sni.as_deref(), Some("example.org"));
+        assert_eq!(
+            HelloAssembler::default()
+                .add(initial.crypto)
+                .unwrap()
+                .sni
+                .as_deref(),
+            Some("example.org")
+        );
     }
 
     #[test]

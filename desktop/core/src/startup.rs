@@ -64,15 +64,19 @@ pub fn list_startup_entries() -> Result<StartupReport, String> {
         return crate::macos::startup::list();
     }
     if std::env::consts::OS != "windows" {
-        return Ok(StartupReport { supported: false, is_admin: false, entries: vec![] });
+        return Ok(StartupReport {
+            supported: false,
+            is_admin: false,
+            entries: vec![],
+        });
     }
     let output = powershell::run_script(LIST_SCRIPT, &[], powershell::DEFAULT_TIMEOUT)?;
     parse_startup_report(&output)
 }
 
 pub fn parse_startup_report(json: &str) -> Result<StartupReport, String> {
-    let raw: RawStartup =
-        serde_json::from_str(json).map_err(|e| format!("Could not parse startup probe output: {e}"))?;
+    let raw: RawStartup = serde_json::from_str(json)
+        .map_err(|e| format!("Could not parse startup probe output: {e}"))?;
     let mut entries: Vec<StartupEntry> = raw
         .entries
         .into_iter()
@@ -84,7 +88,11 @@ pub fn parse_startup_report(json: &str) -> Result<StartupReport, String> {
         })
         .collect();
     entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    Ok(StartupReport { supported: true, is_admin: raw.is_admin, entries })
+    Ok(StartupReport {
+        supported: true,
+        is_admin: raw.is_admin,
+        entries,
+    })
 }
 
 pub fn set_startup_entry_enabled(id: &str, enabled: bool) -> Result<(), String> {
@@ -100,7 +108,9 @@ pub fn set_startup_entry_enabled(id: &str, enabled: bool) -> Result<(), String> 
         .find(|e| e.id == id)
         .ok_or_else(|| "Startup entry not found — rescan and try again".to_string())?;
     if !entry.can_toggle {
-        return Err("This entry applies to all users; restart the app as administrator to change it".into());
+        return Err(
+            "This entry applies to all users; restart the app as administrator to change it".into(),
+        );
     }
     let key = approved_key_for_source(&entry.source).ok_or("Unknown startup source")?;
 
@@ -108,13 +118,21 @@ pub fn set_startup_entry_enabled(id: &str, enabled: bool) -> Result<(), String> 
     // interpolation, so a malicious entry name can't inject PowerShell.
     let output = powershell::run_script(
         TOGGLE_SCRIPT,
-        &[("ENC_KEY", key.as_str()), ("ENC_NAME", entry.name.as_str()), ("ENC_ENABLE", if enabled { "1" } else { "0" })],
+        &[
+            ("ENC_KEY", key.as_str()),
+            ("ENC_NAME", entry.name.as_str()),
+            ("ENC_ENABLE", if enabled { "1" } else { "0" }),
+        ],
         powershell::DEFAULT_TIMEOUT,
     )?;
     if output.trim() == "ok" {
         Ok(())
     } else {
-        Err(if output.is_empty() { "Failed to update the startup entry".into() } else { output })
+        Err(if output.is_empty() {
+            "Failed to update the startup entry".into()
+        } else {
+            output
+        })
     }
 }
 
@@ -133,11 +151,19 @@ mod tests {
             {"source":"hkcu-run","name":"OneDrive","command":"y.exe","location":"Registry (current user)","scope":"user","enabled":false}]}"#;
         let report = parse_startup_report(json).unwrap();
         assert_eq!(report.entries.len(), 2);
-        let onedrive = report.entries.iter().find(|e| e.name == "OneDrive").unwrap();
+        let onedrive = report
+            .entries
+            .iter()
+            .find(|e| e.name == "OneDrive")
+            .unwrap();
         assert_eq!(onedrive.id, "hkcu-run|OneDrive");
         assert!(onedrive.can_toggle);
         assert!(!onedrive.enabled);
-        let health = report.entries.iter().find(|e| e.name == "SecurityHealth").unwrap();
+        let health = report
+            .entries
+            .iter()
+            .find(|e| e.name == "SecurityHealth")
+            .unwrap();
         assert!(!health.can_toggle, "machine-wide entries need admin");
     }
 
@@ -149,7 +175,9 @@ mod tests {
 
     #[test]
     fn approved_keys_only_exist_for_known_sources() {
-        assert!(approved_key_for_source("hkcu-run").unwrap().starts_with(r"HKCU:\SOFTWARE"));
+        assert!(approved_key_for_source("hkcu-run")
+            .unwrap()
+            .starts_with(r"HKCU:\SOFTWARE"));
         assert!(approved_key_for_source(r"..\..\Policies").is_none());
     }
 }

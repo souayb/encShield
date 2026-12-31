@@ -10,7 +10,16 @@ use super::blocking;
 pub struct AdminAccessState(Arc<Mutex<AdminAccessMonitor>>);
 
 #[tauri::command]
-pub async fn get_admin_access(state: State<'_, AdminAccessState>, hours: u32) -> Result<AdminAccessReport, String> {
+pub async fn get_admin_access(
+    state: State<'_, AdminAccessState>,
+    hours: u32,
+) -> Result<AdminAccessReport, String> {
     let monitor = state.0.clone();
-    blocking(move || monitor.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).report(hours)).await
+    blocking(move || {
+        monitor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .report(hours)
+    })
+    .await
 }
