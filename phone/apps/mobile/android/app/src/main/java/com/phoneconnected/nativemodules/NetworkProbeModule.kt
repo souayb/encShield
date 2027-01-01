@@ -6,6 +6,7 @@ import android.net.LinkProperties
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -38,6 +39,64 @@ class NetworkProbeModule(reactContext: ReactApplicationContext) :
             promise.resolve(findingsArray(findings))
         } catch (e: Exception) {
             promise.reject("NETWORK_PROBE_FAILED", e)
+        }
+    }
+
+    /** The current connection in detail, for the Network page (no scoring). */
+    @ReactMethod
+    fun details(promise: Promise) {
+        try {
+            val cm = reactApplicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = cm.activeNetwork
+            val caps = network?.let { cm.getNetworkCapabilities(it) }
+            val link = network?.let { cm.getLinkProperties(it) }
+            val m = Arguments.createMap()
+            m.putBoolean("connected", caps != null)
+            m.putString(
+                "type",
+                when {
+                    caps == null -> "none"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
+                    else -> "other"
+                },
+            )
+            m.putBoolean("vpn", caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true)
+            m.putBoolean("internet", caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true)
+            m.putBoolean("captivePortal", caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) == true)
+            m.putBoolean("metered", caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false)
+            caps?.let {
+                m.putInt("downKbps", it.linkDownstreamBandwidthKbps)
+                m.putInt("upKbps", it.linkUpstreamBandwidthKbps)
+            }
+            link?.interfaceName?.let { m.putString("interface", it) }
+            val addresses = Arguments.createArray()
+            // Link-local addresses (fe80::) only reach the same link: not useful to show.
+            link?.linkAddresses?.filterNot { it.address.isLinkLocalAddress }?.forEach { a ->
+                a.address.hostAddress?.let { addresses.pushString(it.substringBefore('%')) }
+            }
+            m.putArray("addresses", addresses)
+            val dns = Arguments.createArray()
+            link?.dnsServers?.forEach { d -> d.hostAddress?.let { dns.pushString(it.substringBefore('%')) } }
+            m.putArray("dnsServers", dns)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                m.putBoolean("privateDns", link?.isPrivateDnsActive == true)
+                link?.privateDnsServerName?.let { m.putString("privateDnsServer", it) }
+            }
+            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                val wifi = reactApplicationContext.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                @Suppress("DEPRECATION")
+                wifi.connectionInfo?.let { info ->
+                    m.putInt("wifiSignalDbm", info.rssi)
+                    m.putInt("wifiLinkMbps", info.linkSpeed)
+                    m.putInt("wifiFrequencyMhz", info.frequency)
+                }
+            }
+            promise.resolve(m)
+        } catch (e: Exception) {
+            promise.reject("NETWORK_DETAILS_FAILED", e)
         }
     }
 

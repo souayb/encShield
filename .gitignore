@@ -33,3 +33,7 @@ src-tauri/target/
 ruvector.db
 agentdb.rvf
 agentdb.rvf.lock
+
+# Locally installed agent skills
+.claude/skills/daisyui/
+skills-lock.json

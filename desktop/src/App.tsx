@@ -10,6 +10,7 @@ import ProcessAudit from "./components/ProcessAudit";
 import Privacy from "./components/Privacy";
 import CameraMic from "./components/CameraMic";
 import DiskAnalyzer from "./components/DiskAnalyzer";
+import FileRecovery from "./components/FileRecovery";
 import Cleaner from "./components/Cleaner";
 import StartupApps from "./components/StartupApps";
 import InstalledApps from "./components/InstalledApps";
@@ -33,7 +34,7 @@ import LiveDetection from "./components/LiveDetection";
 import Firewall from "./components/Firewall";
 import { AdminEvent, LiveIncident } from "./lib/tauri";
 
-type Tab = "monitor" | "security" | "firewall" | "admin" | "live" | "processes" | "network" | "privacy" | "sensors" | "disk" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai" | "servers" | "alert-configuration";
+type Tab = "monitor" | "security" | "firewall" | "admin" | "live" | "processes" | "network" | "privacy" | "sensors" | "disk" | "recovery" | "cleaner" | "startup" | "apps" | "drivers" | "power" | "bench" | "flight" | "facelock" | "ai" | "servers" | "alert-configuration";
 
 const TABS: { id: Tab; label: Message; icon: IconName; group: Message }[] = [
   { id: "monitor", label: "System Monitor", icon: "monitor", group: "Overview" },
@@ -45,6 +46,7 @@ const TABS: { id: Tab; label: Message; icon: IconName; group: Message }[] = [
   { id: "privacy", label: "Privacy", icon: "eye", group: "Protection" },
   { id: "sensors", label: "Camera & Mic", icon: "camera", group: "Protection" },
   { id: "disk", label: "Disk Analyzer", icon: "disk", group: "Maintenance" },
+  { id: "recovery", label: "File Recovery", icon: "restore", group: "Maintenance" },
   { id: "cleaner", label: "Disk Cleaner", icon: "broom", group: "Maintenance" },
   { id: "startup", label: "Startup Apps", icon: "power", group: "Maintenance" },
   { id: "apps", label: "Installed Apps", icon: "apps", group: "Advanced" },
@@ -138,6 +140,7 @@ export default function App() {
               {t.id === "privacy" && <Privacy active={tab === "privacy"} />}
               {t.id === "sensors" && <CameraMic active={tab === "sensors"} />}
               {t.id === "disk" && <DiskAnalyzer />}
+              {t.id === "recovery" && <FileRecovery />}
               {t.id === "cleaner" && <Cleaner />}
               {t.id === "startup" && <StartupApps />}
               {t.id === "apps" && <InstalledApps />}

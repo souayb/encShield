@@ -32,6 +32,7 @@ struct State {
     history: Mutex<desktop_core::browser_history::HistoryReader>,
     // Started on first use, so a preview that never opens the page doesn't run it.
     live: OnceLock<desktop_core::live_watch::LiveWatch>,
+    recovery: desktop_core::recovery::Recovery,
     project: Mutex<Option<project_cleaner::ProjectScanPlan>>,
     desktop: bool,
 }
@@ -63,6 +64,25 @@ fn run(state: &State, command: &str, args: &Value) -> Result<Value, String> {
         "scan_directory" => {
             let depth = args.get("maxDepth").and_then(Value::as_u64).unwrap_or(2) as usize;
             disk_analyzer::scan_directory(&text("path"), depth).and_then(to_json)
+        }
+        // Recovery only reads the drive. Saving is in `run_desktop`.
+        "recovery_volumes" => desktop_core::recovery::volumes::list().and_then(to_json),
+        "recovery_start" => {
+            let target = serde_json::from_value(args.get("target").cloned().unwrap_or(Value::Null)).map_err(|e| e.to_string())?;
+            let deep = args.get("deep").and_then(Value::as_bool).unwrap_or(true);
+            state.recovery.start(target, deep).map(|()| Value::Null)
+        }
+        "recovery_status" => {
+            let number = |key: &str| args.get(key).and_then(Value::as_u64).unwrap_or(0);
+            to_json(state.recovery.status(number("scan"), number("from") as usize))
+        }
+        "recovery_stop" => {
+            state.recovery.stop();
+            Ok(Value::Null)
+        }
+        "recovery_preview" => {
+            let id = args.get("id").and_then(Value::as_u64).unwrap_or(u64::MAX) as usize;
+            state.recovery.preview(id).and_then(to_json)
         }
         "get_privacy_info" => to_json(privacy::info()),
         "investigate_program" => threat::investigate(&text("path")).and_then(to_json),
@@ -100,6 +120,11 @@ fn run_desktop(state: &State, command: &str, args: &Value) -> Result<Value, Stri
             let pid = required(args, "pid")?;
             let system = state.system.get_or_init(|| Mutex::new(SystemMonitor::new()));
             system.lock().unwrap_or_else(|p| p.into_inner()).kill_process(pid).and_then(to_json)
+        }
+        "recovery_save" => {
+            let ids: Vec<usize> = required(args, "ids")?;
+            let dest = text("dest")?;
+            state.recovery.save(&ids, &dest, required(args, "keepFolders")?).and_then(to_json)
         }
         "clean_items" => to_json(cleaner::clean_items(required(args, "request")?)),
         "scan_project_artifacts" => {
@@ -151,6 +176,7 @@ fn main() {
         admin: Mutex::default(),
         history: Mutex::default(),
         live: OnceLock::new(),
+        recovery: Default::default(),
         project: Mutex::default(),
         desktop: std::env::args().skip(1).any(|arg| arg == "--desktop"),
     });

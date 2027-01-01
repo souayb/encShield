@@ -30,7 +30,14 @@ pub fn run_script(script: &str, env: &[(&str, &str)], timeout: Duration) -> Resu
     let encoded = probe_argument(script);
     run_hidden(
         "powershell.exe",
-        &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encoded],
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-EncodedCommand",
+            &encoded,
+        ],
         env,
         timeout,
     )
@@ -38,7 +45,12 @@ pub fn run_script(script: &str, env: &[(&str, &str)], timeout: Duration) -> Resu
 
 /// Runs a console program without showing a window and returns its stdout,
 /// killing it if it exceeds `timeout`. Windows only at runtime.
-pub fn run_hidden(program: &str, args: &[&str], env: &[(&str, &str)], timeout: Duration) -> Result<String, String> {
+pub fn run_hidden(
+    program: &str,
+    args: &[&str],
+    env: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<String, String> {
     match run_hidden_with_code(program, args, env, timeout)? {
         (0, output) => Ok(output),
         (code, _) => Err(format!("{program} exited with code {code}")),
@@ -60,7 +72,12 @@ pub fn run_hidden_with_code(
 }
 
 #[cfg(windows)]
-fn run_hidden_windows(program: &str, args: &[&str], env: &[(&str, &str)], timeout: Duration) -> Result<(i32, String), String> {
+fn run_hidden_windows(
+    program: &str,
+    args: &[&str],
+    env: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<(i32, String), String> {
     use std::io::Read;
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -80,7 +97,9 @@ fn run_hidden_windows(program: &str, args: &[&str], env: &[(&str, &str)], timeou
         command.env(key, value);
     }
 
-    let mut child = command.spawn().map_err(|e| format!("Failed to start {program}: {e}"))?;
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("Failed to start {program}: {e}"))?;
 
     // Drain stdout on a separate thread so a chatty script can't deadlock on
     // a full pipe while we're polling for exit.
@@ -105,19 +124,30 @@ fn run_hidden_windows(program: &str, args: &[&str], env: &[(&str, &str)], timeou
     };
 
     let output = reader.join().unwrap_or_default();
-    let text = String::from_utf8_lossy(&output).trim_start_matches('\u{feff}').trim().to_string();
+    let text = String::from_utf8_lossy(&output)
+        .trim_start_matches('\u{feff}')
+        .trim()
+        .to_string();
     Ok((status.code().unwrap_or(-1), text))
 }
 
 #[cfg(not(windows))]
-fn run_hidden_windows(_program: &str, _args: &[&str], _env: &[(&str, &str)], _timeout: Duration) -> Result<(i32, String), String> {
+fn run_hidden_windows(
+    _program: &str,
+    _args: &[&str],
+    _env: &[(&str, &str)],
+    _timeout: Duration,
+) -> Result<(i32, String), String> {
     unreachable!("guarded by the runtime OS check in run_hidden")
 }
 
 /// Encodes a script the way `powershell.exe -EncodedCommand` expects:
 /// base64 of the UTF-16LE bytes.
 pub fn encode_command(script: &str) -> String {
-    let bytes: Vec<u8> = script.encode_utf16().flat_map(|unit| unit.to_le_bytes()).collect();
+    let bytes: Vec<u8> = script
+        .encode_utf16()
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect();
     base64_encode(&bytes)
 }
 
@@ -125,12 +155,24 @@ fn base64_encode(input: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
         out.push(ALPHABET[(n >> 18) as usize & 63] as char);
         out.push(ALPHABET[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { ALPHABET[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { ALPHABET[n as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }

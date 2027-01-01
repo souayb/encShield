@@ -216,19 +216,26 @@ pub struct Aggregate {
 type FlowKey = (IpAddr, u16, IpAddr, u16);
 
 pub fn analyze(bytes: &[u8]) -> Result<Aggregate, String> {
-    Ok(analyze_grouped(bytes, |_, _| Some(()))?.remove(&()).unwrap_or_default())
+    Ok(analyze_grouped(bytes, |_, _| Some(()))?
+        .remove(&())
+        .unwrap_or_default())
 }
 
 /// Like `analyze`, with one aggregate per key; packets whose key is `None` are skipped.
 /// Used to split a VM bridge capture by the VM's address.
-pub fn analyze_grouped<K: std::hash::Hash + Eq>(bytes: &[u8], key: impl Fn(IpAddr, IpAddr) -> Option<K>) -> Result<HashMap<K, Aggregate>, String> {
+pub fn analyze_grouped<K: std::hash::Hash + Eq>(
+    bytes: &[u8],
+    key: impl Fn(IpAddr, IpAddr) -> Option<K>,
+) -> Result<HashMap<K, Aggregate>, String> {
     let mut groups: HashMap<K, Aggregate> = HashMap::new();
     let mut hellos: HashMap<FlowKey, HelloBuf> = HashMap::new();
     let mut quic_hellos: HashMap<FlowKey, quic::HelloAssembler> = HashMap::new();
 
     for_each_frame(bytes, |frame| {
         let Some(pkt) = decode(&frame) else { return };
-        let Some(group) = key(pkt.src, pkt.dst) else { return };
+        let Some(group) = key(pkt.src, pkt.dst) else {
+            return;
+        };
         let agg = groups.entry(group).or_default();
         let orig = u64::from(frame.orig_len);
 
@@ -275,7 +282,9 @@ pub fn analyze_grouped<K: std::hash::Hash + Eq>(bytes: &[u8], key: impl Fn(IpAdd
                     if quic_hellos.len() > 50_000 {
                         quic_hellos.retain(|_, a| !a.done);
                     }
-                    let assembler = quic_hellos.entry((pkt.src, pkt.src_port, pkt.dst, pkt.dst_port)).or_default();
+                    let assembler = quic_hellos
+                        .entry((pkt.src, pkt.src_port, pkt.dst, pkt.dst_port))
+                        .or_default();
                     if let Some(hello) = assembler.add(initial.crypto) {
                         match hello.sni {
                             Some(name) => {
@@ -297,7 +306,11 @@ pub fn analyze_grouped<K: std::hash::Hash + Eq>(bytes: &[u8], key: impl Fn(IpAdd
                 let buf = match hellos.get_mut(&key) {
                     Some(buf) => buf,
                     None if looks_like_tls_handshake(pkt.payload) => {
-                        hellos.entry(key).or_insert(HelloBuf { base: pkt.tcp_seq, data: Vec::new(), done: false })
+                        hellos.entry(key).or_insert(HelloBuf {
+                            base: pkt.tcp_seq,
+                            data: Vec::new(),
+                            done: false,
+                        })
                     }
                     None => return,
                 };
@@ -359,18 +372,41 @@ fn doh_provider(name: &str) -> Option<&'static str> {
         ("nextdns.io", "NextDNS"),
         ("dns.adguard-dns.com", "AdGuard"),
     ];
-    PROVIDERS.iter().find(|(host, _)| name == *host || name.ends_with(&format!(".{host}"))).map(|(_, label)| *label)
+    PROVIDERS
+        .iter()
+        .find(|(host, _)| name == *host || name.ends_with(&format!(".{host}")))
+        .map(|(_, label)| *label)
 }
 
 /// Turns raw counts into the report the UI shows.
-pub fn build_report(agg: &Aggregate, platform: &str, interface: Option<String>, duration_secs: u32) -> PrivacyReport {
-    let mut dns_queries: Vec<DnsName> =
-        agg.dns.iter().map(|(name, count)| DnsName { name: name.clone(), count: *count, category: category(name) }).collect();
+pub fn build_report(
+    agg: &Aggregate,
+    platform: &str,
+    interface: Option<String>,
+    duration_secs: u32,
+) -> PrivacyReport {
+    let mut dns_queries: Vec<DnsName> = agg
+        .dns
+        .iter()
+        .map(|(name, count)| DnsName {
+            name: name.clone(),
+            count: *count,
+            category: category(name),
+        })
+        .collect();
     dns_queries.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
     dns_queries.truncate(100);
 
-    let mut tls_names: Vec<TlsName> =
-        agg.tls.iter().map(|(name, (count, ech))| TlsName { name: name.clone(), count: *count, ech: *ech, category: category(name) }).collect();
+    let mut tls_names: Vec<TlsName> = agg
+        .tls
+        .iter()
+        .map(|(name, (count, ech))| TlsName {
+            name: name.clone(),
+            count: *count,
+            ech: *ech,
+            category: category(name),
+        })
+        .collect();
     tls_names.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
     tls_names.truncate(100);
 
@@ -378,7 +414,10 @@ pub fn build_report(agg: &Aggregate, platform: &str, interface: Option<String>, 
         .resolvers
         .iter()
         .map(|(ip, queries)| {
-            let label = KNOWN_RESOLVERS.iter().find(|(addr, _)| *addr == ip.to_string()).map(|(_, l)| (*l).to_string());
+            let label = KNOWN_RESOLVERS
+                .iter()
+                .find(|(addr, _)| *addr == ip.to_string())
+                .map(|(_, l)| (*l).to_string());
             let kind = if label.is_some() {
                 "public"
             } else if classify_ip(ip) == IpScope::Public {
@@ -386,25 +425,47 @@ pub fn build_report(agg: &Aggregate, platform: &str, interface: Option<String>, 
             } else {
                 "local"
             };
-            ResolverUse { address: ip.to_string(), queries: *queries, kind, label }
+            ResolverUse {
+                address: ip.to_string(),
+                queries: *queries,
+                kind,
+                label,
+            }
         })
         .collect();
-    resolvers.sort_by(|a, b| b.queries.cmp(&a.queries).then_with(|| a.address.cmp(&b.address)));
+    resolvers.sort_by(|a, b| {
+        b.queries
+            .cmp(&a.queries)
+            .then_with(|| a.address.cmp(&b.address))
+    });
 
     let destinations = destinations(agg, 25);
     let domains: HashSet<&String> = agg.dns.keys().chain(agg.tls.keys()).collect();
 
-    let mut providers: Vec<String> = agg.tls.keys().filter_map(|n| doh_provider(n)).map(String::from).collect();
+    let mut providers: Vec<String> = agg
+        .tls
+        .keys()
+        .filter_map(|n| doh_provider(n))
+        .map(String::from)
+        .collect();
     providers.sort();
     providers.dedup();
 
     let mut report = PrivacyReport {
         supported: true,
         platform: platform.to_string(),
-        tool: if platform == "windows" { "pktmon" } else { "tcpdump" }.to_string(),
+        tool: if platform == "windows" {
+            "pktmon"
+        } else {
+            "tcpdump"
+        }
+        .to_string(),
         interface,
         duration_secs,
-        captured_at_ms: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
+        captured_at_ms: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
         total_packets: agg.total_packets,
         total_bytes: agg.total_bytes,
         plaintext_dns_queries: agg.plaintext_dns,
@@ -436,7 +497,11 @@ fn destinations(agg: &Aggregate, limit: usize) -> Vec<Destination> {
         .dest
         .iter()
         .map(|(ip, (bytes, packets))| {
-            let name = agg.tls_names_by_ip.get(ip).or_else(|| agg.names.get(ip)).cloned();
+            let name = agg
+                .tls_names_by_ip
+                .get(ip)
+                .or_else(|| agg.names.get(ip))
+                .cloned();
             Destination {
                 address: ip.to_string(),
                 category: name.as_deref().and_then(category),
@@ -447,14 +512,24 @@ fn destinations(agg: &Aggregate, limit: usize) -> Vec<Destination> {
             }
         })
         .collect();
-    out.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.address.cmp(&b.address)));
+    out.sort_by(|a, b| {
+        b.bytes
+            .cmp(&a.bytes)
+            .then_with(|| a.address.cmp(&b.address))
+    });
     out.truncate(limit);
     out
 }
 
 /// Adult sites among every name seen (DNS and TLS), sorted.
 fn adult_domains(agg: &Aggregate) -> Vec<String> {
-    let mut out: Vec<String> = agg.dns.keys().chain(agg.tls.keys()).filter(|n| crate::content_filter::is_adult(n)).cloned().collect();
+    let mut out: Vec<String> = agg
+        .dns
+        .keys()
+        .chain(agg.tls.keys())
+        .filter(|n| crate::content_filter::is_adult(n))
+        .cloned()
+        .collect();
     out.sort();
     out.dedup();
     out
@@ -469,8 +544,21 @@ pub fn vm_activity(name: String, address: IpAddr, agg: &Aggregate) -> VmActivity
     for (n, (count, _)) in &agg.tls {
         *domains.entry(n).or_default() += count;
     }
-    let mut domains: Vec<DnsName> = domains.into_iter().map(|(n, count)| DnsName { name: n.clone(), count, category: category(n) }).collect();
-    domains.sort_by(|a, b| b.category.is_some().cmp(&a.category.is_some()).then(b.count.cmp(&a.count)).then_with(|| a.name.cmp(&b.name)));
+    let mut domains: Vec<DnsName> = domains
+        .into_iter()
+        .map(|(n, count)| DnsName {
+            name: n.clone(),
+            count,
+            category: category(n),
+        })
+        .collect();
+    domains.sort_by(|a, b| {
+        b.category
+            .is_some()
+            .cmp(&a.category.is_some())
+            .then(b.count.cmp(&a.count))
+            .then_with(|| a.name.cmp(&b.name))
+    });
     domains.truncate(100);
     VmActivity {
         name,
@@ -485,7 +573,10 @@ pub fn vm_activity(name: String, address: IpAddr, agg: &Aggregate) -> VmActivity
 
 /// Splits a VM bridge capture by VM. `vms` maps known VM addresses to names; another private
 /// address that isn't the bridge itself (`x.x.x.1`) is taken as an unnamed VM.
-pub fn vm_activities(bytes: &[u8], vms: &HashMap<IpAddr, String>) -> Result<Vec<VmActivity>, String> {
+pub fn vm_activities(
+    bytes: &[u8],
+    vms: &HashMap<IpAddr, String>,
+) -> Result<Vec<VmActivity>, String> {
     let is_vm = |ip: &IpAddr| {
         vms.contains_key(ip)
             || match ip {
@@ -493,10 +584,26 @@ pub fn vm_activities(bytes: &[u8], vms: &HashMap<IpAddr, String>) -> Result<Vec<
                 IpAddr::V6(_) => false,
             }
     };
-    let groups = analyze_grouped(bytes, |src, dst| if is_vm(&src) { Some(src) } else if is_vm(&dst) { Some(dst) } else { None })?;
+    let groups = analyze_grouped(bytes, |src, dst| {
+        if is_vm(&src) {
+            Some(src)
+        } else if is_vm(&dst) {
+            Some(dst)
+        } else {
+            None
+        }
+    })?;
     let mut out: Vec<VmActivity> = groups
         .iter()
-        .map(|(ip, agg)| vm_activity(vms.get(ip).cloned().unwrap_or_else(|| format!("Virtual machine {ip}")), *ip, agg))
+        .map(|(ip, agg)| {
+            vm_activity(
+                vms.get(ip)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Virtual machine {ip}")),
+                *ip,
+                agg,
+            )
+        })
         .collect();
     out.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
     Ok(out)
@@ -550,7 +657,11 @@ fn findings(r: &PrivacyReport) -> Vec<Finding> {
 
     let local: Vec<&ResolverUse> = r.resolvers.iter().filter(|x| x.kind == "local").collect();
     if !local.is_empty() {
-        let list = local.iter().map(|x| x.address.as_str()).collect::<Vec<_>>().join(", ");
+        let list = local
+            .iter()
+            .map(|x| x.address.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
         out.push(Finding {
             level: Level::Info,
             title: "DNS goes through your router".into(),
@@ -560,7 +671,11 @@ fn findings(r: &PrivacyReport) -> Vec<Finding> {
     }
 
     if !r.encrypted_dns_providers.is_empty() || r.dot_packets > 0 {
-        let via = if r.encrypted_dns_providers.is_empty() { "DNS over TLS".to_string() } else { r.encrypted_dns_providers.join(", ") };
+        let via = if r.encrypted_dns_providers.is_empty() {
+            "DNS over TLS".to_string()
+        } else {
+            r.encrypted_dns_providers.join(", ")
+        };
         out.push(Finding {
             level: Level::Good,
             title: "Encrypted DNS is in use".into(),
@@ -582,7 +697,9 @@ fn findings(r: &PrivacyReport) -> Vec<Finding> {
         out.push(Finding {
             level: Level::Good,
             title: "Some connections hide the site name (ECH)".into(),
-            detail: "These use Encrypted Client Hello, so only the provider's generic name is visible.".into(),
+            detail:
+                "These use Encrypted Client Hello, so only the provider's generic name is visible."
+                    .into(),
             remediation: None,
         });
     }
@@ -605,24 +722,64 @@ fn adult_findings(r: &PrivacyReport) -> Vec<Finding> {
     let list = |names: &[String]| {
         let shown: Vec<&str> = names.iter().take(5).map(String::as_str).collect();
         let more = names.len().saturating_sub(shown.len());
-        format!("{}{}", shown.join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })
+        format!(
+            "{}{}",
+            shown.join(", "),
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            }
+        )
     };
     let mut out = Vec::new();
-    for vm in r.virtual_machines.iter().filter(|vm| !vm.adult_domains.is_empty()) {
+    for vm in r
+        .virtual_machines
+        .iter()
+        .filter(|vm| !vm.adult_domains.is_empty())
+    {
         out.push(Finding {
             level: Level::Medium,
-            title: format!("Adult sites were visited in the virtual machine \"{}\"", vm.name),
-            detail: format!("{} ({}) contacted {}. Your ISP or network can see these names too.", vm.name, vm.address, list(&vm.adult_domains)),
+            title: format!(
+                "Adult sites were visited in the virtual machine \"{}\"",
+                vm.name
+            ),
+            detail: format!(
+                "{} ({}) contacted {}. Your ISP or network can see these names too.",
+                vm.name,
+                vm.address,
+                list(&vm.adult_domains)
+            ),
             remediation: None,
         });
     }
-    let by_vms: HashSet<&String> = r.virtual_machines.iter().flat_map(|vm| &vm.adult_domains).collect();
-    let own: Vec<String> = r.adult_domains.iter().filter(|d| !by_vms.contains(d)).cloned().collect();
+    let by_vms: HashSet<&String> = r
+        .virtual_machines
+        .iter()
+        .flat_map(|vm| &vm.adult_domains)
+        .collect();
+    let own: Vec<String> = r
+        .adult_domains
+        .iter()
+        .filter(|d| !by_vms.contains(d))
+        .cloned()
+        .collect();
     if !own.is_empty() {
         out.push(Finding {
             level: Level::Medium,
-            title: format!("{} adult {} contacted from this computer", own.len(), if own.len() == 1 { "site was" } else { "sites were" }),
-            detail: format!("Contacted: {}. Your ISP or network can see these names.", list(&own)),
+            title: format!(
+                "{} adult {} contacted from this computer",
+                own.len(),
+                if own.len() == 1 {
+                    "site was"
+                } else {
+                    "sites were"
+                }
+            ),
+            detail: format!(
+                "Contacted: {}. Your ISP or network can see these names.",
+                list(&own)
+            ),
             remediation: None,
         });
     }
@@ -636,7 +793,10 @@ static CAPTURING: AtomicBool = AtomicBool::new(false);
 struct CaptureGuard;
 impl CaptureGuard {
     fn acquire() -> Option<CaptureGuard> {
-        CAPTURING.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).ok().map(|_| CaptureGuard)
+        CAPTURING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| CaptureGuard)
     }
 }
 impl Drop for CaptureGuard {
@@ -650,9 +810,16 @@ impl Drop for CaptureGuard {
 struct TempDir(PathBuf);
 impl TempDir {
     fn create() -> Result<TempDir, String> {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!("desktop-analyser-capture-{}-{nanos}", std::process::id()));
-        std::fs::create_dir(&dir).map_err(|e| format!("Couldn't create a temporary folder: {e}"))?;
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "desktop-analyser-capture-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir)
+            .map_err(|e| format!("Couldn't create a temporary folder: {e}"))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -693,8 +860,10 @@ pub fn run_capture(seconds: u32) -> PrivacyReport {
 
     let captured = match platform {
         "macos" => mac::capture(dir.path(), seconds),
-        "linux" => linux::capture(dir.path(), seconds).map(|(file, interface)| (file, interface, Vec::new())),
-        "windows" => windows::capture(dir.path(), seconds).map(|(file, interface)| (file, interface, Vec::new())),
+        "linux" => linux::capture(dir.path(), seconds)
+            .map(|(file, interface)| (file, interface, Vec::new())),
+        "windows" => windows::capture(dir.path(), seconds)
+            .map(|(file, interface)| (file, interface, Vec::new())),
         _ => Err(info().note),
     };
     let (file, interface, vm_files) = match captured {
@@ -716,7 +885,10 @@ pub fn run_capture(seconds: u32) -> PrivacyReport {
                     .collect();
                 for vm_file in &vm_files {
                     // A VM capture that can't be read only loses the per-VM view.
-                    if let Ok(activities) = std::fs::read(vm_file).map_err(|e| e.to_string()).and_then(|b| vm_activities(&b, &names)) {
+                    if let Ok(activities) = std::fs::read(vm_file)
+                        .map_err(|e| e.to_string())
+                        .and_then(|b| vm_activities(&b, &names))
+                    {
                         report.virtual_machines.extend(activities);
                     }
                 }
@@ -742,7 +914,9 @@ pub fn run_capture(seconds: u32) -> PrivacyReport {
 }
 
 fn is_tunnel_interface(name: &str) -> bool {
-    ["utun", "ipsec", "ppp", "wg", "tun", "tap"].iter().any(|p| name.starts_with(p))
+    ["utun", "ipsec", "ppp", "wg", "tun", "tap"]
+        .iter()
+        .any(|p| name.starts_with(p))
 }
 
 #[cfg(test)]

@@ -13,12 +13,22 @@ use std::process::Command;
 fn extra_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(home) = dirs::home_dir() {
-        for d in [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin", ".cargo/bin", "Library/pnpm", ".deno/bin"] {
+        for d in [
+            ".local/bin",
+            ".claude/local",
+            ".npm-global/bin",
+            ".bun/bin",
+            ".volta/bin",
+            ".cargo/bin",
+            "Library/pnpm",
+            ".deno/bin",
+        ] {
             dirs.push(home.join(d));
         }
         // nvm: every installed Node version's bin, newest first.
         if let Ok(entries) = std::fs::read_dir(home.join(".nvm/versions/node")) {
-            let mut versions: Vec<PathBuf> = entries.flatten().map(|e| e.path().join("bin")).collect();
+            let mut versions: Vec<PathBuf> =
+                entries.flatten().map(|e| e.path().join("bin")).collect();
             versions.sort();
             dirs.extend(versions.into_iter().rev());
         }
@@ -29,7 +39,9 @@ fn extra_dirs() -> Vec<PathBuf> {
 
 /// PATH entries to search: the process's own first, then the usual install folders.
 pub fn search_path() -> Vec<PathBuf> {
-    let mut path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let mut path: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
     for dir in extra_dirs() {
         if !path.contains(&dir) {
             path.push(dir);
@@ -46,7 +58,8 @@ fn is_executable(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        path.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     }
     #[cfg(not(unix))]
     {
@@ -88,7 +101,8 @@ mod tests {
         assert_eq!(find_in(&dirs, "missing"), None);
 
         let path = search_path();
-        if let Some(first) = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).next()) {
+        if let Some(first) = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).next())
+        {
             assert_eq!(path.first(), Some(&first));
         }
         if !cfg!(windows) {

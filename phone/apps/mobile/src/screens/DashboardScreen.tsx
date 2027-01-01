@@ -1,7 +1,7 @@
 // Overview: the security score, what to fix first, and the admin access status at a glance.
 
 import React from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, StyleSheet, Text, View } from 'react-native';
 import { CompositeScreenProps } from '@react-navigation/native';
 import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -127,7 +127,15 @@ export default function DashboardScreen({ navigation }: Props): React.JSX.Elemen
       <SectionTitle>This phone</SectionTitle>
       <Card style={{ paddingVertical: space.sm }}>
         <Row icon="phone" title="Device" subtitle="Model, system, storage and protection" onPress={() => navigation.navigate('Device')} />
-        <Row icon="wifi" title="Network" subtitle="Connection, VPN and encrypted DNS" onPress={() => navigation.navigate('Network')} last />
+        <Row icon="wifi" title="Network" subtitle="Connection, addresses, VPN and encrypted DNS" onPress={() => navigation.navigate('Network')} />
+        <Row icon="disk" title="Storage & cleanup" subtitle="Free space, caches and apps you don’t use" onPress={() => navigation.navigate('Storage')} />
+        <Row
+          icon="apps"
+          title="Apps"
+          subtitle={Platform.OS === 'android' ? 'Installed apps by size and use; uninstall' : 'How iOS manages installed apps'}
+          onPress={() => navigation.navigate('Apps')}
+          last
+        />
       </Card>
     </Screen>
   );

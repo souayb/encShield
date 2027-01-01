@@ -49,11 +49,16 @@ pub fn ps_quote(value: &str) -> String {
 }
 
 pub fn build_capture_script(dir: &Path, seconds: u32) -> Result<String, String> {
-    let dir = dir.to_str().ok_or("The temporary folder path isn't valid text")?;
+    let dir = dir
+        .to_str()
+        .ok_or("The temporary folder path isn't valid text")?;
     if dir.chars().any(|c| c.is_control()) {
         return Err("The temporary folder path has control characters".into());
     }
-    let filters: String = CAPTURE_PORTS.iter().map(|p| format!("pktmon filter add -p {p} | Out-Null\n")).collect();
+    let filters: String = CAPTURE_PORTS
+        .iter()
+        .map(|p| format!("pktmon filter add -p {p} | Out-Null\n"))
+        .collect();
     Ok(format!(
         "$ErrorActionPreference = 'Stop'\n\
          $dir = {dir}\n\

@@ -15,6 +15,8 @@ pub enum AppError {
     Unauthorized,
     #[error("{0}")]
     Validation(String),
+    #[error("{0}")]
+    Conflict(String),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -30,6 +32,7 @@ impl IntoResponse for AppError {
             AppError::ConsentRequired => (StatusCode::FORBIDDEN, "consent_required".to_string()),
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized".to_string()),
             AppError::Validation(msg) => (StatusCode::BAD_REQUEST, msg.clone()),
+            AppError::Conflict(msg) => (StatusCode::CONFLICT, msg.clone()),
             AppError::Database(err) => {
                 tracing::error!(error = ?err, "database error");
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal_error".to_string())

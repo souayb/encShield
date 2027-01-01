@@ -16,10 +16,12 @@ import HistoryScreen from './screens/HistoryScreen';
 import DeviceScreen from './screens/DeviceScreen';
 import NetworkScreen from './screens/NetworkScreen';
 import ScanResultScreen from './screens/ScanResultScreen';
+import StorageScreen from './screens/StorageScreen';
+import AppsScreen from './screens/AppsScreen';
 
 export type { RootStackParamList } from './navigation';
 
-/** phoneconnected://admin, …/scan, …/history, …/device, …/network open those pages directly. */
+/** phoneconnected://admin, …/scan, …/history, …/device, …/network, …/storage, …/apps open those pages directly. */
 const linking: LinkingOptions<RootStackParamList> = {
   prefixes: ['phoneconnected://'],
   config: {
@@ -27,6 +29,8 @@ const linking: LinkingOptions<RootStackParamList> = {
       Tabs: { screens: { Overview: 'overview', Scan: 'scan', Admin: 'admin', History: 'history' } },
       Device: 'device',
       Network: 'network',
+      Storage: 'storage',
+      Apps: 'apps',
     },
   },
 };
@@ -96,6 +100,8 @@ export default function App(): React.JSX.Element {
           <Stack.Screen name="Tabs" component={Tabs} options={{ headerShown: false }} />
           <Stack.Screen name="Device" component={DeviceScreen} options={{ title: 'Device' }} />
           <Stack.Screen name="Network" component={NetworkScreen} options={{ title: 'Network' }} />
+          <Stack.Screen name="Storage" component={StorageScreen} options={{ title: 'Storage & cleanup' }} />
+          <Stack.Screen name="Apps" component={AppsScreen} options={{ title: 'Apps' }} />
           <Stack.Screen name="ScanResult" component={ScanResultScreen} options={{ title: 'Scan result' }} />
         </Stack.Navigator>
       </NavigationContainer>

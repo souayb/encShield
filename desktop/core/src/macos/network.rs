@@ -16,7 +16,11 @@ use crate::network::{SignatureInfo, Socket};
 const NETTOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub fn read_sockets() -> Result<Vec<Socket>, String> {
-    let out = run("/usr/bin/nettop", &["-L", "1", "-n", "-x", "-J", "state"], NETTOP_TIMEOUT)?;
+    let out = run(
+        "/usr/bin/nettop",
+        &["-L", "1", "-n", "-x", "-J", "state"],
+        NETTOP_TIMEOUT,
+    )?;
     if out.code != 0 {
         return Err(format!("nettop failed: {}", out.stderr.trim()));
     }
@@ -44,9 +48,14 @@ pub fn parse_nettop(text: &str) -> Vec<Socket> {
         };
         let Some(owner) = pid else { continue };
         let (endpoints, state) = rest.rsplit_once(',').unwrap_or((rest, ""));
-        let Some((local, remote)) = endpoints.split_once("<->") else { continue };
-        let Some((local_ip, local_port)) = parse_endpoint(local, version) else { continue };
-        let remote = parse_endpoint(remote, version).filter(|(ip, port)| !ip.is_unspecified() && *port != 0);
+        let Some((local, remote)) = endpoints.split_once("<->") else {
+            continue;
+        };
+        let Some((local_ip, local_port)) = parse_endpoint(local, version) else {
+            continue;
+        };
+        let remote =
+            parse_endpoint(remote, version).filter(|(ip, port)| !ip.is_unspecified() && *port != 0);
         let state = match state.trim() {
             "Established" => "ESTABLISHED",
             "Listen" => "LISTENING",
@@ -55,7 +64,14 @@ pub fn parse_nettop(text: &str) -> Vec<Socket> {
             "CloseWait" => "CLOSE_WAIT",
             other => other,
         };
-        sockets.push(Socket { protocol, local_ip, local_port, remote, state: state.to_string(), pid: owner });
+        sockets.push(Socket {
+            protocol,
+            local_ip,
+            local_port,
+            remote,
+            state: state.to_string(),
+            pid: owner,
+        });
     }
     sockets
 }
@@ -86,7 +102,10 @@ fn parse_endpoint(text: &str, version: u8) -> Option<(IpAddr, u16)> {
 /// Checks code signatures in parallel; `codesign --verify` takes ~0.2 s each.
 pub fn check_signatures(paths: &[String]) -> Vec<(String, SignatureInfo)> {
     std::thread::scope(|scope| {
-        let handles: Vec<_> = paths.iter().map(|p| scope.spawn(move || (p.clone(), code_signature(p)))).collect();
+        let handles: Vec<_> = paths
+            .iter()
+            .map(|p| scope.spawn(move || (p.clone(), code_signature(p))))
+            .collect();
         handles.into_iter().filter_map(|h| h.join().ok()).collect()
     })
 }

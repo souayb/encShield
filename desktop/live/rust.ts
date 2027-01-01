@@ -82,6 +82,8 @@ export function rustCall(command: string, args: unknown): Promise<unknown> {
     // The Windows event-log query has its own 90 s deadline.
     return samples.call(command, args, command === "get_admin_access" ? 100_000 : undefined);
   }
+  // Copying recovered files off a slow drive can take hours.
+  if (command === "recovery_save") return commands.call(command, args, 24 * 60 * 60_000);
   // On macOS, the network sampler and start/stop_site_watch share native state.
   return commands.call(command, args);
 }

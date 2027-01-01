@@ -44,7 +44,9 @@ pub fn dir_size_until(path: &Path, deadline: Instant) -> (u64, bool) {
         if Instant::now() >= deadline {
             return (total, false);
         }
-        let Ok(metadata) = fs::symlink_metadata(&current) else { continue };
+        let Ok(metadata) = fs::symlink_metadata(&current) else {
+            continue;
+        };
         if is_indirection(&metadata) {
             continue;
         }

@@ -47,7 +47,13 @@ pub async fn register(db: &PgPool, jwt_secret: &str, dto: RegisterDto) -> AppRes
     .bind(&dto.email)
     .bind(&password_hash)
     .fetch_one(db)
-    .await?;
+    .await
+    .map_err(|e| match &e {
+        sqlx::Error::Database(db_err) if db_err.is_unique_violation() => {
+            AppError::Conflict("an account with this email already exists".into())
+        }
+        _ => AppError::Database(e),
+    })?;
 
     issue_tokens(&row.id.to_string(), jwt_secret)
 }

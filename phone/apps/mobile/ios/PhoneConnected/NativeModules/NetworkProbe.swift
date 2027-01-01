@@ -52,19 +52,7 @@ class NetworkProbe: NSObject {
   }
 
   private func connectionTypeFinding() -> [String: Any] {
-    let monitor = NWPathMonitor()
-    let path = monitor.currentPath
-    let type: String
-    if path.usesInterfaceType(.wifi) {
-      type = "wifi"
-    } else if path.usesInterfaceType(.cellular) {
-      type = "cellular"
-    } else if path.usesInterfaceType(.wiredEthernet) {
-      type = "ethernet"
-    } else {
-      type = "unknown"
-    }
-
+    let type = Self.currentPath().map(Self.typeName) ?? "unknown"
     return finding(
       id: "network.connection_type",
       category: "network",
@@ -74,6 +62,78 @@ class NetworkProbe: NSObject {
       detail: "Current connection type: \(type)",
       recommendation: ""
     )
+  }
+
+  /// The current connection in detail, for the Network page (no scoring).
+  @objc
+  func details(_ resolve: @escaping RCTPromiseResolveBlock, rejecter reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      let path = Self.currentPath()
+      let interfaces = Self.interfaceAddresses()
+      let vpn = interfaces.keys.contains { $0.hasPrefix("utun") || $0.hasPrefix("ppp") || $0.hasPrefix("ipsec") || $0.hasPrefix("tap") }
+      // The interface carrying traffic: Wi-Fi en0, cellular pdp_ip0, wired en1+.
+      let primary = path?.availableInterfaces.first?.name
+      var result: [String: Any] = [
+        "connected": path?.status == .satisfied,
+        "type": path.map(Self.typeName) ?? "none",
+        "vpn": vpn,
+        "internet": path?.status == .satisfied,
+        "metered": path?.isExpensive ?? false,
+        "lowDataMode": path?.isConstrained ?? false,
+        "addresses": primary.flatMap { interfaces[$0] } ?? [],
+        "dnsServers": [String](),
+      ]
+      if let primary { result["interface"] = primary }
+      resolve(result)
+    }
+  }
+
+  /// NWPathMonitor has no path until it is started: wait briefly for its first update.
+  private static func currentPath() -> NWPath? {
+    let monitor = NWPathMonitor()
+    let done = DispatchSemaphore(value: 0)
+    var path: NWPath?
+    monitor.pathUpdateHandler = { p in
+      if path == nil {
+        path = p
+        done.signal()
+      }
+    }
+    monitor.start(queue: DispatchQueue(label: "phoneconnected.network.path"))
+    _ = done.wait(timeout: .now() + 2)
+    monitor.cancel()
+    return path
+  }
+
+  private static func typeName(_ path: NWPath) -> String {
+    if path.status != .satisfied { return "none" }
+    if path.usesInterfaceType(.wifi) { return "wifi" }
+    if path.usesInterfaceType(.cellular) { return "cellular" }
+    if path.usesInterfaceType(.wiredEthernet) { return "ethernet" }
+    if path.usesInterfaceType(.other) { return "other" }
+    return "unknown"
+  }
+
+  /// IPv4/IPv6 addresses per interface name (link-local IPv6 left out).
+  private static func interfaceAddresses() -> [String: [String]] {
+    var out: [String: [String]] = [:]
+    var head: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&head) == 0 else { return out }
+    defer { freeifaddrs(head) }
+    var p = head
+    while let cur = p {
+      defer { p = cur.pointee.ifa_next }
+      guard let sa = cur.pointee.ifa_addr else { continue }
+      let family = sa.pointee.sa_family
+      guard family == UInt8(AF_INET) || family == UInt8(AF_INET6) else { continue }
+      var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+      let len = socklen_t(family == UInt8(AF_INET) ? MemoryLayout<sockaddr_in>.size : MemoryLayout<sockaddr_in6>.size)
+      guard getnameinfo(sa, len, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+      let addr = String(cString: host).components(separatedBy: "%")[0]
+      if addr.hasPrefix("fe80") { continue }
+      out[String(cString: cur.pointee.ifa_name), default: []].append(addr)
+    }
+    return out
   }
 
   private func finding(

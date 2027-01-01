@@ -32,13 +32,21 @@ pub fn parse_dns(data: &[u8]) -> Option<DnsMessage> {
     let mut addresses = Vec::new();
     if is_response {
         for _ in 0..answers {
-            let Some((_, after)) = read_name(data, pos) else { break };
-            let Some(header) = data.get(after..after + 10) else { break };
+            let Some((_, after)) = read_name(data, pos) else {
+                break;
+            };
+            let Some(header) = data.get(after..after + 10) else {
+                break;
+            };
             let rtype = u16::from_be_bytes([header[0], header[1]]);
             let rdlen = usize::from(u16::from_be_bytes([header[8], header[9]]));
-            let Some(rdata) = data.get(after + 10..after + 10 + rdlen) else { break };
+            let Some(rdata) = data.get(after + 10..after + 10 + rdlen) else {
+                break;
+            };
             match (rtype, rdlen) {
-                (1, 4) => addresses.push(IpAddr::V4(Ipv4Addr::new(rdata[0], rdata[1], rdata[2], rdata[3]))),
+                (1, 4) => addresses.push(IpAddr::V4(Ipv4Addr::new(
+                    rdata[0], rdata[1], rdata[2], rdata[3],
+                ))),
                 (28, 16) => {
                     let mut octets = [0u8; 16];
                     octets.copy_from_slice(rdata);
@@ -49,7 +57,12 @@ pub fn parse_dns(data: &[u8]) -> Option<DnsMessage> {
             pos = after + 10 + rdlen;
         }
     }
-    Some(DnsMessage { is_response, name, qtype, addresses })
+    Some(DnsMessage {
+        is_response,
+        name,
+        qtype,
+        addresses,
+    })
 }
 
 /// Reads a (possibly compressed) domain name; returns it and the offset just
@@ -106,7 +119,11 @@ pub fn parse_client_hello(data: &[u8]) -> Option<ClientHello> {
     let ext_end = r.pos + ext_len;
     let complete = ext_end <= data.len();
 
-    let mut hello = ClientHello { sni: None, ech: false, complete };
+    let mut hello = ClientHello {
+        sni: None,
+        ech: false,
+        complete,
+    };
     while r.pos + 4 <= data.len().min(ext_end) {
         let kind = r.u16()?;
         let len = usize::from(r.u16()?);

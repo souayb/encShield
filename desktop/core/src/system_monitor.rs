@@ -88,8 +88,12 @@ impl SystemMonitor {
             return Err("Refusing to end a core operating system process".into());
         }
         let target = Pid::from_u32(pid);
-        self.sys.refresh_processes(ProcessesToUpdate::Some(&[target]), true);
-        let process = self.sys.process(target).ok_or_else(|| format!("No running process with PID {pid}"))?;
+        self.sys
+            .refresh_processes(ProcessesToUpdate::Some(&[target]), true);
+        let process = self
+            .sys
+            .process(target)
+            .ok_or_else(|| format!("No running process with PID {pid}"))?;
         if process.kill() {
             Ok(())
         } else {
@@ -129,7 +133,11 @@ fn build_snapshot(sys: &System) -> SystemSnapshot {
         host_name: System::host_name(),
         os_version: System::long_os_version(),
         uptime_seconds: System::uptime(),
-        cpu_brand: sys.cpus().first().map(|c| c.brand().trim().to_string()).unwrap_or_default(),
+        cpu_brand: sys
+            .cpus()
+            .first()
+            .map(|c| c.brand().trim().to_string())
+            .unwrap_or_default(),
         cpu_usage_percent: sys.global_cpu_usage(),
         per_core_usage_percent: sys.cpus().iter().map(|c| c.cpu_usage()).collect(),
         total_memory_bytes: sys.total_memory(),
@@ -181,7 +189,10 @@ mod tests {
         let mut monitor = SystemMonitor::new();
         let first = monitor.snapshot();
         let second = monitor.snapshot();
-        assert_eq!(first.per_core_usage_percent.len(), second.per_core_usage_percent.len());
+        assert_eq!(
+            first.per_core_usage_percent.len(),
+            second.per_core_usage_percent.len()
+        );
     }
 
     #[test]

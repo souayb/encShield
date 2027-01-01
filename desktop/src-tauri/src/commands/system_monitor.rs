@@ -15,7 +15,9 @@ impl MonitorState {
     fn with<T>(&self, f: impl FnOnce(&mut SystemMonitor) -> T) -> T {
         let monitor = self.0.get_or_init(|| Mutex::new(SystemMonitor::new()));
         // A panic mid-refresh leaves sysinfo's state usable; don't poison the app.
-        let mut guard = monitor.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = monitor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         f(&mut *guard)
     }
 }

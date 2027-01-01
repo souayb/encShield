@@ -94,7 +94,7 @@ function Trend({ records }: { records: ScanRecord[] }) {
         ))}
       </Svg>
       <View style={styles.trendFoot}>
-        <Text style={[type.caption, { color: p.muted }]}>Last {records.length} scans</Text>
+        <Text style={[type.caption, { color: p.muted }]}>{records.length === 1 ? 'Last scan' : `Last ${records.length} scans`}</Text>
         <Text style={[type.caption, { color: p.muted }]}>Latest {last.overallScore}</Text>
       </View>
     </View>

@@ -106,7 +106,10 @@ mod tests {
 
         assert_eq!(tree.size_bytes, 10);
         let sub_node_materialized = tree.children.iter().any(|c| c.name == "sub");
-        assert!(!sub_node_materialized, "children beyond max_depth should not be materialized");
+        assert!(
+            !sub_node_materialized,
+            "children beyond max_depth should not be materialized"
+        );
     }
 
     #[test]

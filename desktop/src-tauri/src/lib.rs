@@ -12,6 +12,7 @@ pub fn run() {
         .manage(commands::sensors::SensorState::default())
         .manage(commands::admin_access::AdminAccessState::default())
         .manage(commands::cleaner::ProjectCleanerState::default())
+        .manage(desktop_core::recovery::Recovery::default())
         .invoke_handler(tauri::generate_handler![
             commands::system_monitor::get_system_snapshot,
             commands::system_monitor::kill_process,
@@ -20,6 +21,13 @@ pub fn run() {
             commands::server_monitoring::fleet_setup_hub,
             commands::disk_analyzer::scan_directory,
             commands::disk_analyzer::reveal_in_file_manager,
+            commands::recovery::recovery_volumes,
+            commands::recovery::recovery_start,
+            commands::recovery::recovery_status,
+            commands::recovery::recovery_stop,
+            commands::recovery::recovery_preview,
+            commands::recovery::recovery_save,
+            commands::recovery::recovery_restart_as_admin,
             commands::network::get_network_snapshot,
             commands::live_watch::get_live_report,
             commands::live_watch::run_live_self_test,

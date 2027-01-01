@@ -67,17 +67,35 @@ pub fn read_launch_plist(path: &Path) -> Option<LaunchItem> {
     let args: Vec<String> = dict
         .get("ProgramArguments")
         .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|v| v.as_string()).map(str::to_string).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_string())
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default();
-    let program = dict.get("Program").and_then(|v| v.as_string()).map(str::to_string);
+    let program = dict
+        .get("Program")
+        .and_then(|v| v.as_string())
+        .map(str::to_string);
     let command = match (program, args.is_empty()) {
         (Some(p), true) => p,
-        (Some(p), false) => std::iter::once(quote(&p)).chain(args.iter().skip(1).map(|a| quote(a))).collect::<Vec<_>>().join(" "),
+        (Some(p), false) => std::iter::once(quote(&p))
+            .chain(args.iter().skip(1).map(|a| quote(a)))
+            .collect::<Vec<_>>()
+            .join(" "),
         (None, true) => "(no program set: this item launches nothing)".to_string(),
         (None, false) => args.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" "),
     };
-    let disabled_in_plist = dict.get("Disabled").and_then(|v| v.as_boolean()).unwrap_or(false);
-    Some(LaunchItem { label, command, disabled_in_plist })
+    let disabled_in_plist = dict
+        .get("Disabled")
+        .and_then(|v| v.as_boolean())
+        .unwrap_or(false);
+    Some(LaunchItem {
+        label,
+        command,
+        disabled_in_plist,
+    })
 }
 
 fn quote(arg: &str) -> String {
@@ -106,7 +124,9 @@ pub fn parse_print_disabled(text: &str) -> HashMap<String, bool> {
 }
 
 fn overrides(domain: &str) -> HashMap<String, bool> {
-    run("/bin/launchctl", &["print-disabled", domain], PROBE_TIMEOUT).map(|o| parse_print_disabled(&o.stdout)).unwrap_or_default()
+    run("/bin/launchctl", &["print-disabled", domain], PROBE_TIMEOUT)
+        .map(|o| parse_print_disabled(&o.stdout))
+        .unwrap_or_default()
 }
 
 pub fn list() -> Result<StartupReport, String> {
@@ -117,15 +137,22 @@ pub fn list() -> Result<StartupReport, String> {
 
     let mut entries = Vec::new();
     for source in sources() {
-        let Ok(dir) = std::fs::read_dir(&source.dir) else { continue };
+        let Ok(dir) = std::fs::read_dir(&source.dir) else {
+            continue;
+        };
         for file in dir.flatten() {
             let path = file.path();
             if path.extension().and_then(|e| e.to_str()) != Some("plist") {
                 continue;
             }
-            let Some(item) = read_launch_plist(&path) else { continue };
+            let Some(item) = read_launch_plist(&path) else {
+                continue;
+            };
             let override_map = if source.system_domain { &system } else { &gui };
-            let enabled = override_map.get(&item.label).map(|disabled| !disabled).unwrap_or(!item.disabled_in_plist);
+            let enabled = override_map
+                .get(&item.label)
+                .map(|disabled| !disabled)
+                .unwrap_or(!item.disabled_in_plist);
             entries.push(StartupEntry {
                 id: format!("{}|{}", source.id, item.label),
                 source: source.id.into(),
@@ -141,24 +168,39 @@ pub fn list() -> Result<StartupReport, String> {
         }
     }
     entries.sort_by_key(|e| e.name.to_lowercase());
-    Ok(StartupReport { supported: true, is_admin, entries })
+    Ok(StartupReport {
+        supported: true,
+        is_admin,
+        entries,
+    })
 }
 
 /// launchd labels are reverse-DNS style; anything else is refused before it
 /// reaches a (possibly privileged) command.
 pub fn valid_label(label: &str) -> bool {
-    !label.is_empty() && label.len() <= 255 && label.chars().all(|c| c.is_ascii_alphanumeric() || "._-@".contains(c))
+    !label.is_empty()
+        && label.len() <= 255
+        && label
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-@".contains(c))
 }
 
 pub fn set_enabled(id: &str, enabled: bool) -> Result<(), String> {
     // Re-list rather than trusting the id: only an item that exists right now can be changed.
     let report = list()?;
-    let entry = report.entries.iter().find(|e| e.id == id).ok_or("Startup entry not found — rescan and try again")?;
+    let entry = report
+        .entries
+        .iter()
+        .find(|e| e.id == id)
+        .ok_or("Startup entry not found — rescan and try again")?;
     if !entry.can_toggle {
         return Err("Changing system-wide launch daemons needs an administrator account".into());
     }
     if !valid_label(&entry.name) {
-        return Err(format!("Refusing to change an item with an unusual label: {}", entry.name));
+        return Err(format!(
+            "Refusing to change an item with an unusual label: {}",
+            entry.name
+        ));
     }
     let verb = if enabled { "enable" } else { "disable" };
 
@@ -168,10 +210,16 @@ pub fn set_enabled(id: &str, enabled: bool) -> Result<(), String> {
             "do shell script \"{shell}\" with prompt \"EncShield wants to {verb} the startup item {}.\" with administrator privileges",
             entry.name
         );
-        let out = run("/usr/bin/osascript", &["-e", &script], std::time::Duration::from_secs(300))?;
+        let out = run(
+            "/usr/bin/osascript",
+            &["-e", &script],
+            std::time::Duration::from_secs(300),
+        )?;
         return match out.code {
             0 => Ok(()),
-            _ if out.stderr.contains("-128") => Err("Permission was declined, so nothing was changed.".into()),
+            _ if out.stderr.contains("-128") => {
+                Err("Permission was declined, so nothing was changed.".into())
+            }
             _ => Err(format!("launchctl failed: {}", out.stderr.trim())),
         };
     }
@@ -182,6 +230,9 @@ pub fn set_enabled(id: &str, enabled: bool) -> Result<(), String> {
     if out.code == 0 {
         Ok(())
     } else {
-        Err(format!("launchctl {verb} failed: {}", format!("{}{}", out.stdout, out.stderr).trim()))
+        Err(format!(
+            "launchctl {verb} failed: {}",
+            format!("{}{}", out.stdout, out.stderr).trim()
+        ))
     }
 }

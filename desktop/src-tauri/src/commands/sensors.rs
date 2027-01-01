@@ -10,9 +10,18 @@ use super::blocking;
 pub struct SensorState(Arc<Mutex<SensorMonitor>>);
 
 #[tauri::command]
-pub async fn get_sensor_report(state: State<'_, SensorState>, hours: u32) -> Result<SensorReport, String> {
+pub async fn get_sensor_report(
+    state: State<'_, SensorState>,
+    hours: u32,
+) -> Result<SensorReport, String> {
     let monitor = state.0.clone();
-    blocking(move || monitor.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).report(hours)).await
+    blocking(move || {
+        monitor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .report(hours)
+    })
+    .await
 }
 
 #[tauri::command]

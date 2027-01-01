@@ -12,6 +12,8 @@ export type RootStackParamList = {
   Tabs: NavigatorScreenParams<TabParamList>;
   Device: undefined;
   Network: undefined;
+  Storage: undefined;
+  Apps: undefined;
   ScanResult: { id: string };
 };
 

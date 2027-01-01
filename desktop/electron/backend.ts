@@ -28,6 +28,7 @@ const nativeCommands = new Set([
   "disable_program_task", "quarantine_program", "list_quarantine", "restore_quarantined",
   "delete_quarantined", "run_privacy_capture", "uninstall_app", "reset_sensor_access", "open_privacy_pane",
   "start_site_watch", "stop_site_watch",
+  "recovery_volumes", "recovery_start", "recovery_status", "recovery_stop", "recovery_preview", "recovery_save",
 ]);
 
 function fleetPort(port: unknown): number {

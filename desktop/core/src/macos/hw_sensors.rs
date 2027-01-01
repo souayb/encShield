@@ -68,7 +68,9 @@ fn is_idle_state(name: &str) -> bool {
 /// Residency-weighted clock of the active states, and the share of time active (0-100).
 /// The active states are listed in the same order as the frequency table.
 pub fn weighted_speed(res: &Residencies, freqs_mhz: &[u32]) -> (u32, f32) {
-    let Some(offset) = res.iter().position(|(n, _)| !is_idle_state(n)) else { return (0, 0.0) };
+    let Some(offset) = res.iter().position(|(n, _)| !is_idle_state(n)) else {
+        return (0, 0.0);
+    };
     let total: f64 = res.iter().map(|(_, t)| *t as f64).sum();
     let active: f64 = res[offset..].iter().map(|(_, t)| *t as f64).sum();
     if total <= 0.0 || active <= 0.0 {
@@ -89,16 +91,37 @@ pub fn parse_freq_table(bytes: &[u8]) -> Vec<u32> {
         .chunks_exact(8)
         .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .filter(|&v| v > 0)
-        .map(|v| if v > 10_000_000 { v / 1_000_000 } else { v / 1_000 })
+        .map(|v| {
+            if v > 10_000_000 {
+                v / 1_000_000
+            } else {
+                v / 1_000
+            }
+        })
         .collect()
 }
 
 /// A readable name for a raw sensor name (`PMU tdie3` -> `CPU die 3`).
 pub fn sensor_label(raw: &str) -> String {
     let lower = raw.to_lowercase();
-    let num: String = raw.chars().rev().take_while(|c| c.is_ascii_digit()).collect::<Vec<_>>().into_iter().rev().collect();
-    let n = if num.is_empty() { String::new() } else { format!(" {num}") };
-    let second = if lower.starts_with("pmu2") { " (die 2)" } else { "" };
+    let num: String = raw
+        .chars()
+        .rev()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let n = if num.is_empty() {
+        String::new()
+    } else {
+        format!(" {num}")
+    };
+    let second = if lower.starts_with("pmu2") {
+        " (die 2)"
+    } else {
+        ""
+    };
     if lower.contains("tdie") {
         format!("CPU die{n}{second}")
     } else if lower.contains("tdev") {
@@ -124,7 +147,10 @@ pub fn cpu_celsius(sensors: &[Sensor]) -> Option<f64> {
         .iter()
         .filter(|s| {
             let n = s.name.to_lowercase();
-            n.contains("tdie") || n.starts_with("pacc") || n.starts_with("eacc") || n.contains("cpu")
+            n.contains("tdie")
+                || n.starts_with("pacc")
+                || n.starts_with("eacc")
+                || n.contains("cpu")
         })
         .map(|s| s.celsius)
         .collect();
@@ -193,10 +219,25 @@ mod ffi {
         static kCFTypeDictionaryKeyCallBacks: CFDictionaryCallBacks;
         static kCFTypeDictionaryValueCallBacks: CFDictionaryCallBacks;
         fn CFRelease(cf: CFTypeRef);
-        fn CFStringCreateWithCString(alloc: CFAllocatorRef, s: *const c_char, enc: u32) -> CFStringRef;
+        fn CFStringCreateWithCString(
+            alloc: CFAllocatorRef,
+            s: *const c_char,
+            enc: u32,
+        ) -> CFStringRef;
         fn CFStringGetCString(s: CFStringRef, buf: *mut c_char, size: CFIndex, enc: u32) -> u8;
-        fn CFDictionaryCreate(alloc: CFAllocatorRef, keys: *const CFTypeRef, values: *const CFTypeRef, n: CFIndex, kcb: *const CFDictionaryCallBacks, vcb: *const CFDictionaryCallBacks) -> CFDictionaryRef;
-        fn CFDictionaryCreateMutableCopy(alloc: CFAllocatorRef, cap: CFIndex, dict: CFDictionaryRef) -> CFMutableDictionaryRef;
+        fn CFDictionaryCreate(
+            alloc: CFAllocatorRef,
+            keys: *const CFTypeRef,
+            values: *const CFTypeRef,
+            n: CFIndex,
+            kcb: *const CFDictionaryCallBacks,
+            vcb: *const CFDictionaryCallBacks,
+        ) -> CFDictionaryRef;
+        fn CFDictionaryCreateMutableCopy(
+            alloc: CFAllocatorRef,
+            cap: CFIndex,
+            dict: CFDictionaryRef,
+        ) -> CFMutableDictionaryRef;
         fn CFDictionaryGetCount(dict: CFDictionaryRef) -> CFIndex;
         fn CFDictionaryGetValue(dict: CFDictionaryRef, key: CFTypeRef) -> CFTypeRef;
         fn CFArrayGetCount(a: CFArrayRef) -> CFIndex;
@@ -214,28 +255,62 @@ mod ffi {
     #[link(name = "IOKit", kind = "framework")]
     extern "C" {
         fn IOServiceMatching(name: *const c_char) -> CFMutableDictionaryRef;
-        fn IOServiceGetMatchingServices(port: u32, matching: CFDictionaryRef, it: *mut io_object_t) -> kern_return_t;
+        fn IOServiceGetMatchingServices(
+            port: u32,
+            matching: CFDictionaryRef,
+            it: *mut io_object_t,
+        ) -> kern_return_t;
         fn IOServiceGetMatchingService(port: u32, matching: CFDictionaryRef) -> io_object_t;
         fn IOIteratorNext(it: io_object_t) -> io_object_t;
         fn IORegistryEntryGetName(entry: io_object_t, name: *mut c_char) -> kern_return_t;
-        fn IORegistryEntryCreateCFProperty(entry: io_object_t, key: CFStringRef, alloc: CFAllocatorRef, options: u32) -> CFTypeRef;
+        fn IORegistryEntryCreateCFProperty(
+            entry: io_object_t,
+            key: CFStringRef,
+            alloc: CFAllocatorRef,
+            options: u32,
+        ) -> CFTypeRef;
         fn IOObjectRelease(o: io_object_t) -> kern_return_t;
 
         fn IOHIDEventSystemClientCreate(alloc: CFAllocatorRef) -> CFTypeRef;
         fn IOHIDEventSystemClientSetMatching(client: CFTypeRef, matching: CFDictionaryRef) -> i32;
         fn IOHIDEventSystemClientCopyServices(client: CFTypeRef) -> CFArrayRef;
         fn IOHIDServiceClientCopyProperty(service: CFTypeRef, key: CFStringRef) -> CFTypeRef;
-        fn IOHIDServiceClientCopyEvent(service: CFTypeRef, kind: i64, options: i32, timestamp: i64) -> CFTypeRef;
+        fn IOHIDServiceClientCopyEvent(
+            service: CFTypeRef,
+            kind: i64,
+            options: i32,
+            timestamp: i64,
+        ) -> CFTypeRef;
         fn IOHIDEventGetFloatValue(event: CFTypeRef, field: i64) -> f64;
     }
 
     #[link(name = "IOReport", kind = "dylib")]
     extern "C" {
-        fn IOReportCopyChannelsInGroup(group: CFStringRef, subgroup: CFStringRef, a: u64, b: u64, c: u64) -> CFDictionaryRef;
+        fn IOReportCopyChannelsInGroup(
+            group: CFStringRef,
+            subgroup: CFStringRef,
+            a: u64,
+            b: u64,
+            c: u64,
+        ) -> CFDictionaryRef;
         fn IOReportMergeChannels(a: CFDictionaryRef, b: CFDictionaryRef, nil: CFTypeRef);
-        fn IOReportCreateSubscription(a: *const c_void, desired: CFMutableDictionaryRef, subbed: *mut CFMutableDictionaryRef, id: u64, b: CFTypeRef) -> CFTypeRef;
-        fn IOReportCreateSamples(sub: CFTypeRef, channels: CFMutableDictionaryRef, a: CFTypeRef) -> CFDictionaryRef;
-        fn IOReportCreateSamplesDelta(a: CFDictionaryRef, b: CFDictionaryRef, c: CFTypeRef) -> CFDictionaryRef;
+        fn IOReportCreateSubscription(
+            a: *const c_void,
+            desired: CFMutableDictionaryRef,
+            subbed: *mut CFMutableDictionaryRef,
+            id: u64,
+            b: CFTypeRef,
+        ) -> CFTypeRef;
+        fn IOReportCreateSamples(
+            sub: CFTypeRef,
+            channels: CFMutableDictionaryRef,
+            a: CFTypeRef,
+        ) -> CFDictionaryRef;
+        fn IOReportCreateSamplesDelta(
+            a: CFDictionaryRef,
+            b: CFDictionaryRef,
+            c: CFTypeRef,
+        ) -> CFDictionaryRef;
         fn IOReportChannelGetGroup(ch: CFDictionaryRef) -> CFStringRef;
         fn IOReportChannelGetSubGroup(ch: CFDictionaryRef) -> CFStringRef;
         fn IOReportChannelGetUnitLabel(ch: CFDictionaryRef) -> CFStringRef;
@@ -270,7 +345,13 @@ mod ffi {
         let mut buf = [0 as c_char; 256];
         // SAFETY: buffer size passed; the string is NUL-terminated on success.
         unsafe {
-            if CFStringGetCString(s, buf.as_mut_ptr(), buf.len() as CFIndex, kCFStringEncodingUTF8) == 0 {
+            if CFStringGetCString(
+                s,
+                buf.as_mut_ptr(),
+                buf.len() as CFIndex,
+                kCFStringEncodingUTF8,
+            ) == 0
+            {
                 return String::new();
             }
             CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned()
@@ -301,7 +382,10 @@ mod ffi {
                         if data.0.is_null() || CFGetTypeID(data.0) != CFDataGetTypeID() {
                             return Vec::new();
                         }
-                        let bytes = std::slice::from_raw_parts(CFDataGetBytePtr(data.0), CFDataGetLength(data.0) as usize);
+                        let bytes = std::slice::from_raw_parts(
+                            CFDataGetBytePtr(data.0),
+                            CFDataGetLength(data.0) as usize,
+                        );
                         parse_freq_table(bytes)
                     };
                     out = (read("voltage-states1-sram"), read("voltage-states5-sram"));
@@ -329,28 +413,64 @@ mod ffi {
         // SAFETY: IOReport calls as used by macmon; every Create/Copy result is wrapped in Owned.
         unsafe {
             let group = cfstr("CPU Stats");
-            let cores = Owned(IOReportCopyChannelsInGroup(group.0, cfstr("CPU Core Performance States").0, 0, 0, 0));
-            let complexes = Owned(IOReportCopyChannelsInGroup(group.0, cfstr("CPU Complex Performance States").0, 0, 0, 0));
+            let cores = Owned(IOReportCopyChannelsInGroup(
+                group.0,
+                cfstr("CPU Core Performance States").0,
+                0,
+                0,
+                0,
+            ));
+            let complexes = Owned(IOReportCopyChannelsInGroup(
+                group.0,
+                cfstr("CPU Complex Performance States").0,
+                0,
+                0,
+                0,
+            ));
             if cores.0.is_null() || complexes.0.is_null() {
                 return out;
             }
             IOReportMergeChannels(cores.0, complexes.0, null());
             // Energy per component; absent on Intel Macs and in some VMs, which only lose power.
-            let energy = Owned(IOReportCopyChannelsInGroup(cfstr("Energy Model").0, null(), 0, 0, 0));
+            let energy = Owned(IOReportCopyChannelsInGroup(
+                cfstr("Energy Model").0,
+                null(),
+                0,
+                0,
+                0,
+            ));
             if !energy.0.is_null() {
                 IOReportMergeChannels(cores.0, energy.0, null());
             }
-            let channels = Owned(CFDictionaryCreateMutableCopy(null(), CFDictionaryGetCount(cores.0), cores.0));
+            let channels = Owned(CFDictionaryCreateMutableCopy(
+                null(),
+                CFDictionaryGetCount(cores.0),
+                cores.0,
+            ));
             let mut subbed: CFMutableDictionaryRef = std::ptr::null_mut();
-            let sub = Owned(IOReportCreateSubscription(null(), channels.0 as CFMutableDictionaryRef, &mut subbed, 0, null()));
+            let sub = Owned(IOReportCreateSubscription(
+                null(),
+                channels.0 as CFMutableDictionaryRef,
+                &mut subbed,
+                0,
+                null(),
+            ));
             let _subbed = Owned(subbed as CFTypeRef);
             if sub.0.is_null() {
                 return out;
             }
-            let a = Owned(IOReportCreateSamples(sub.0, channels.0 as CFMutableDictionaryRef, null()));
+            let a = Owned(IOReportCreateSamples(
+                sub.0,
+                channels.0 as CFMutableDictionaryRef,
+                null(),
+            ));
             let started = std::time::Instant::now();
             std::thread::sleep(window);
-            let b = Owned(IOReportCreateSamples(sub.0, channels.0 as CFMutableDictionaryRef, null()));
+            let b = Owned(IOReportCreateSamples(
+                sub.0,
+                channels.0 as CFMutableDictionaryRef,
+                null(),
+            ));
             out.seconds = started.elapsed().as_secs_f64();
             if a.0.is_null() || b.0.is_null() {
                 return out;
@@ -369,11 +489,22 @@ mod ffi {
                 let name = to_string(IOReportChannelGetChannelName(ch));
                 if to_string(IOReportChannelGetGroup(ch)) == "Energy Model" {
                     let unit = to_string(IOReportChannelGetUnitLabel(ch));
-                    out.energies.push((name, unit, IOReportSimpleGetIntegerValue(ch, std::ptr::null_mut())));
+                    out.energies.push((
+                        name,
+                        unit,
+                        IOReportSimpleGetIntegerValue(ch, std::ptr::null_mut()),
+                    ));
                     continue;
                 }
                 let subgroup = to_string(IOReportChannelGetSubGroup(ch));
-                let res: Residencies = (0..IOReportStateGetCount(ch)).map(|s| (to_string(IOReportStateGetNameForIndex(ch, s)), IOReportStateGetResidency(ch, s))).collect();
+                let res: Residencies = (0..IOReportStateGetCount(ch))
+                    .map(|s| {
+                        (
+                            to_string(IOReportStateGetNameForIndex(ch, s)),
+                            IOReportStateGetResidency(ch, s),
+                        )
+                    })
+                    .collect();
                 out.residencies.push((subgroup, name, res));
             }
         }
@@ -387,12 +518,27 @@ mod ffi {
             let (page, usage) = (0xff00i32, 5i32);
             let keys = [cfstr("PrimaryUsagePage"), cfstr("PrimaryUsage")];
             let vals = [
-                Owned(CFNumberCreate(null(), kCFNumberSInt32Type, &page as *const i32 as *const c_void)),
-                Owned(CFNumberCreate(null(), kCFNumberSInt32Type, &usage as *const i32 as *const c_void)),
+                Owned(CFNumberCreate(
+                    null(),
+                    kCFNumberSInt32Type,
+                    &page as *const i32 as *const c_void,
+                )),
+                Owned(CFNumberCreate(
+                    null(),
+                    kCFNumberSInt32Type,
+                    &usage as *const i32 as *const c_void,
+                )),
             ];
             let k: Vec<CFTypeRef> = keys.iter().map(|o| o.0).collect();
             let v: Vec<CFTypeRef> = vals.iter().map(|o| o.0).collect();
-            let matching = Owned(CFDictionaryCreate(null(), k.as_ptr(), v.as_ptr(), 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
+            let matching = Owned(CFDictionaryCreate(
+                null(),
+                k.as_ptr(),
+                v.as_ptr(),
+                2,
+                &kCFTypeDictionaryKeyCallBacks,
+                &kCFTypeDictionaryValueCallBacks,
+            ));
             let client = Owned(IOHIDEventSystemClientCreate(null()));
             if client.0.is_null() {
                 return out;
@@ -406,14 +552,22 @@ mod ffi {
             for i in 0..CFArrayGetCount(services.0) {
                 let service = CFArrayGetValueAtIndex(services.0, i);
                 let name = Owned(IOHIDServiceClientCopyProperty(service, product.0));
-                let event = Owned(IOHIDServiceClientCopyEvent(service, kIOHIDEventTypeTemperature, 0, 0));
+                let event = Owned(IOHIDServiceClientCopyEvent(
+                    service,
+                    kIOHIDEventTypeTemperature,
+                    0,
+                    0,
+                ));
                 if name.0.is_null() || event.0.is_null() {
                     continue;
                 }
                 let celsius = IOHIDEventGetFloatValue(event.0, kIOHIDEventTypeTemperature << 16);
                 // Unplugged or idle sensors report 0 or nonsense.
                 if celsius > 1.0 && celsius < 150.0 {
-                    out.push(Sensor { name: to_string(name.0), celsius: (celsius * 10.0).round() / 10.0 });
+                    out.push(Sensor {
+                        name: to_string(name.0),
+                        celsius: (celsius * 10.0).round() / 10.0,
+                    });
                 }
             }
         }
@@ -430,13 +584,19 @@ mod ffi {
             return None;
         }
         let mut out: i64 = 0;
-        (CFNumberGetValue(value, kCFNumberSInt64Type, &mut out as *mut i64 as *mut c_void) != 0).then_some(out)
+        (CFNumberGetValue(
+            value,
+            kCFNumberSInt64Type,
+            &mut out as *mut i64 as *mut c_void,
+        ) != 0)
+            .then_some(out)
     }
 
     pub fn battery_telemetry(on_ac: bool) -> crate::power_draw::PowerDraw {
         // SAFETY: one matching service, released; the property is an owned copy.
         unsafe {
-            let service = IOServiceGetMatchingService(0, IOServiceMatching(c"AppleSmartBattery".as_ptr()));
+            let service =
+                IOServiceGetMatchingService(0, IOServiceMatching(c"AppleSmartBattery".as_ptr()));
             if service == 0 {
                 return Default::default();
             }
@@ -457,18 +617,37 @@ mod ffi {
 
     pub fn read(window: std::time::Duration) -> Option<HwReading> {
         let (e_freqs, p_freqs) = freq_tables();
-        let mut reading = HwReading { sensors: temperatures(), ..Default::default() };
+        let mut reading = HwReading {
+            sensors: temperatures(),
+            ..Default::default()
+        };
         let sample = sample(window);
         reading.power = crate::power_draw::apple_components(&sample.energies, sample.seconds);
         if !e_freqs.is_empty() && !p_freqs.is_empty() {
             let (mut e_clusters, mut p_clusters) = (0, 0);
             for (subgroup, name, res) in sample.residencies {
-                let Some(kind) = channel_kind(&name) else { continue };
-                let freqs = if kind == "efficiency" { &e_freqs } else { &p_freqs };
+                let Some(kind) = channel_kind(&name) else {
+                    continue;
+                };
+                let freqs = if kind == "efficiency" {
+                    &e_freqs
+                } else {
+                    &p_freqs
+                };
                 let (mhz, active_pct) = weighted_speed(&res, freqs);
                 if subgroup == "CPU Complex Performance States" {
-                    let n = if kind == "efficiency" { e_clusters += 1; e_clusters } else { p_clusters += 1; p_clusters };
-                    let label = if kind == "efficiency" { "Efficiency cluster" } else { "Performance cluster" };
+                    let n = if kind == "efficiency" {
+                        e_clusters += 1;
+                        e_clusters
+                    } else {
+                        p_clusters += 1;
+                        p_clusters
+                    };
+                    let label = if kind == "efficiency" {
+                        "Efficiency cluster"
+                    } else {
+                        "Performance cluster"
+                    };
                     reading.clusters.push(ClusterSpeed {
                         name: format!("{label} {n}"),
                         kind: kind.into(),
@@ -477,25 +656,43 @@ mod ffi {
                         active_pct,
                     });
                 } else if subgroup == "CPU Core Performance States" {
-                    reading.cores.push(CoreSpeed { name: name.clone(), kind: kind.into(), mhz, active_pct });
+                    reading.cores.push(CoreSpeed {
+                        name: name.clone(),
+                        kind: kind.into(),
+                        mhz,
+                        active_pct,
+                    });
                 }
             }
             // Short core names in a stable order: E1..En, then P1..Pn.
-            reading.cores.sort_by(|a, b| a.kind.cmp(&b.kind).then(a.name.cmp(&b.name)));
+            reading
+                .cores
+                .sort_by(|a, b| a.kind.cmp(&b.kind).then(a.name.cmp(&b.name)));
             let (mut e, mut p) = (0, 0);
             for c in reading.cores.iter_mut() {
-                c.name = if c.kind == "efficiency" { e += 1; format!("E{e}") } else { p += 1; format!("P{p}") };
+                c.name = if c.kind == "efficiency" {
+                    e += 1;
+                    format!("E{e}")
+                } else {
+                    p += 1;
+                    format!("P{p}")
+                };
             }
             // Single-cluster chips: drop the number.
             for kind in ["efficiency", "performance"] {
                 if reading.clusters.iter().filter(|c| c.kind == kind).count() == 1 {
                     if let Some(c) = reading.clusters.iter_mut().find(|c| c.kind == kind) {
-                        c.name = if kind == "efficiency" { "Efficiency cores".into() } else { "Performance cores".into() };
+                        c.name = if kind == "efficiency" {
+                            "Efficiency cores".into()
+                        } else {
+                            "Performance cores".into()
+                        };
                     }
                 }
             }
         }
-        (!reading.clusters.is_empty() || !reading.sensors.is_empty() || !reading.power.is_empty()).then_some(reading)
+        (!reading.clusters.is_empty() || !reading.sensors.is_empty() || !reading.power.is_empty())
+            .then_some(reading)
     }
 }
 
@@ -505,11 +702,18 @@ mod tests {
 
     #[test]
     fn weighted_speed_uses_active_states_only() {
-        let res: Residencies = vec![("IDLE".into(), 500), ("V0P5".into(), 250), ("V1P0".into(), 250)];
+        let res: Residencies = vec![
+            ("IDLE".into(), 500),
+            ("V0P5".into(), 250),
+            ("V1P0".into(), 250),
+        ];
         let (mhz, active) = weighted_speed(&res, &[1000, 2000]);
         assert_eq!(mhz, 1500);
         assert!((active - 50.0).abs() < 0.01);
-        assert_eq!(weighted_speed(&vec![("IDLE".into(), 10)], &[1000]), (0, 0.0));
+        assert_eq!(
+            weighted_speed(&vec![("IDLE".into(), 10)], &[1000]),
+            (0, 0.0)
+        );
     }
 
     #[test]
@@ -537,8 +741,18 @@ mod tests {
 
     #[test]
     fn cpu_temperature_averages_die_sensors() {
-        let s = |n: &str, c: f64| Sensor { name: n.into(), celsius: c };
-        assert_eq!(cpu_celsius(&[s("PMU tdie1", 40.0), s("PMU tdie2", 50.0), s("NAND CH0 temp", 30.0)]), Some(45.0));
+        let s = |n: &str, c: f64| Sensor {
+            name: n.into(),
+            celsius: c,
+        };
+        assert_eq!(
+            cpu_celsius(&[
+                s("PMU tdie1", 40.0),
+                s("PMU tdie2", 50.0),
+                s("NAND CH0 temp", 30.0)
+            ]),
+            Some(45.0)
+        );
         assert_eq!(cpu_celsius(&[s("gas gauge battery", 30.0)]), None);
     }
 
@@ -558,7 +772,11 @@ mod tests {
             assert!(!r.clusters.is_empty(), "no clusters");
             assert!(!r.sensors.is_empty(), "no sensors");
             eprintln!("CPU {:?} °C", cpu_celsius(&r.sensors));
-            assert!(r.power.iter().any(|c| c.name == "CPU"), "no CPU power: {:?}", r.power);
+            assert!(
+                r.power.iter().any(|c| c.name == "CPU"),
+                "no CPU power: {:?}",
+                r.power
+            );
         }
         eprintln!("{:#?}", battery_telemetry(true));
     }

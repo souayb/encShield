@@ -12,8 +12,7 @@ use crate::sensors::{SensorApp, SensorGrant, SensorReport, SensorSession};
 /// How much history the first refresh reads. A week takes ~13 s; three days ~5 s.
 const INITIAL_HOURS: u32 = 72;
 const LOG_TIMEOUT: Duration = Duration::from_secs(90);
-const PREDICATE: &str =
-    r#"subsystem == "com.apple.controlcenter" AND category == "sensor-indicators" AND composedMessage CONTAINS "Active activity attributions changed to""#;
+const PREDICATE: &str = r#"subsystem == "com.apple.controlcenter" AND category == "sensor-indicators" AND composedMessage CONTAINS "Active activity attributions changed to""#;
 
 /// One "attributions changed" event: when, and the full set active from then on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +36,11 @@ impl Monitor {
         let now = now_ms();
         let window_start = now.saturating_sub(u64::from(hours.max(1)) * 3_600_000);
         let mut sessions = sessions_from(&self.changes);
-        let mut active: Vec<SensorSession> = sessions.iter().filter(|s| s.end_ms.is_none()).cloned().collect();
+        let mut active: Vec<SensorSession> = sessions
+            .iter()
+            .filter(|s| s.end_ms.is_none())
+            .cloned()
+            .collect();
         sessions.retain(|s| s.end_ms.is_none_or(|end| end >= window_start));
         sessions.sort_by_key(|s| std::cmp::Reverse(s.start_ms));
         active.sort_by_key(|s| std::cmp::Reverse(s.start_ms));
@@ -48,7 +51,12 @@ impl Monitor {
             Ok(raw) => {
                 let grants = raw
                     .into_iter()
-                    .map(|(kind, id, access, changed)| SensorGrant { kind, app: self.app(&id), access, changed_ms: changed })
+                    .map(|(kind, id, access, changed)| SensorGrant {
+                        kind,
+                        app: self.app(&id),
+                        access,
+                        changed_ms: changed,
+                    })
                     .collect();
                 (Some(grants), None)
             }
@@ -69,7 +77,8 @@ impl Monitor {
     fn refresh(&mut self) -> Result<(), String> {
         let args: Vec<String> = match &self.cursor {
             None => {
-                self.loaded_since_ms = now_ms().saturating_sub(u64::from(INITIAL_HOURS) * 3_600_000);
+                self.loaded_since_ms =
+                    now_ms().saturating_sub(u64::from(INITIAL_HOURS) * 3_600_000);
                 vec!["show".into(), "--last".into(), format!("{INITIAL_HOURS}h")]
             }
             Some(cursor) => vec!["show".into(), "--start".into(), cursor.clone()],
@@ -116,8 +125,17 @@ pub fn parse_log(text: &str) -> Vec<(String, Change)> {
         .filter_map(|line| serde_json::from_str::<LogLine>(line.trim()).ok())
         .filter_map(|l| {
             let list = &l.event_message[l.event_message.find('[')?..];
-            let active: BTreeSet<String> = serde_json::from_str::<Vec<String>>(list).ok()?.into_iter().collect();
-            Some((l.timestamp.get(..19)?.to_string(), Change { ms: parse_timestamp(&l.timestamp)?, active }))
+            let active: BTreeSet<String> = serde_json::from_str::<Vec<String>>(list)
+                .ok()?
+                .into_iter()
+                .collect();
+            Some((
+                l.timestamp.get(..19)?.to_string(),
+                Change {
+                    ms: parse_timestamp(&l.timestamp)?,
+                    active,
+                },
+            ))
         })
         .collect()
 }
@@ -133,7 +151,11 @@ pub fn parse_timestamp(text: &str) -> Option<u64> {
         Some(i) => (&rest[..i], &rest[i..]),
         None => (rest, "+0000"),
     };
-    let millis: i64 = frac.trim_start_matches('.').get(..3).and_then(|f| f.parse().ok()).unwrap_or(0);
+    let millis: i64 = frac
+        .trim_start_matches('.')
+        .get(..3)
+        .and_then(|f| f.parse().ok())
+        .unwrap_or(0);
     let sign = if offset.starts_with('-') { -1 } else { 1 };
     let oh: i64 = offset.get(1..3)?.parse().ok()?;
     let om: i64 = offset.get(3..5).and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -148,7 +170,11 @@ pub fn sessions_from(changes: &[Change]) -> Vec<SensorSession> {
     let mut open: HashMap<String, u64> = HashMap::new();
     let mut done = Vec::new();
     for change in changes {
-        let ended: Vec<String> = open.keys().filter(|k| !change.active.contains(*k)).cloned().collect();
+        let ended: Vec<String> = open
+            .keys()
+            .filter(|k| !change.active.contains(*k))
+            .cloned()
+            .collect();
         for key in ended {
             let start = open.remove(&key).unwrap_or(change.ms);
             if let Some(s) = session(&key, start, Some(change.ms)) {
@@ -159,7 +185,10 @@ pub fn sessions_from(changes: &[Change]) -> Vec<SensorSession> {
             open.entry(key.clone()).or_insert(change.ms);
         }
     }
-    done.extend(open.into_iter().filter_map(|(key, start)| session(&key, start, None)));
+    done.extend(
+        open.into_iter()
+            .filter_map(|(key, start)| session(&key, start, None)),
+    );
     done
 }
 
@@ -172,16 +201,30 @@ fn session(key: &str, start_ms: u64, end_ms: Option<u64>) -> Option<SensorSessio
         "loc" => "location",
         _ => return None,
     };
-    Some(SensorSession { kind: kind.into(), app: placeholder(bundle_id), start_ms, end_ms })
+    Some(SensorSession {
+        kind: kind.into(),
+        app: placeholder(bundle_id),
+        start_ms,
+        end_ms,
+    })
 }
 
 fn placeholder(bundle_id: &str) -> SensorApp {
-    SensorApp { bundle_id: bundle_id.into(), name: bundle_id.into(), path: None, system: bundle_id.starts_with("com.apple.") }
+    SensorApp {
+        bundle_id: bundle_id.into(),
+        name: bundle_id.into(),
+        path: None,
+        system: bundle_id.starts_with("com.apple."),
+    }
 }
 
 /// Bundle ids from logs and the privacy database are passed to tools only after this check.
 pub fn valid_bundle_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 255 && id.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c))
+    !id.is_empty()
+        && id.len() <= 255
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c))
 }
 
 /// Finds the app for a bundle id with Spotlight and reads its display name.
@@ -189,7 +232,10 @@ fn resolve_app(bundle_id: &str) -> SensorApp {
     let mut app = placeholder(bundle_id);
     if bundle_id.starts_with('/') {
         // The privacy database names some command-line tools by path.
-        app.name = Path::new(bundle_id).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        app.name = Path::new(bundle_id)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
         app.path = Some(bundle_id.to_string());
         return app;
     }
@@ -201,10 +247,22 @@ fn resolve_app(bundle_id: &str) -> SensorApp {
         if let Some(path) = out.stdout.lines().find(|l| l.ends_with(".app")) {
             app.path = Some(path.to_string());
             let plist = plist::Value::from_file(Path::new(path).join("Contents/Info.plist")).ok();
-            let field = |k: &str| plist.as_ref().and_then(|p| p.as_dictionary()).and_then(|d| d.get(k)).and_then(|v| v.as_string()).map(str::to_string);
+            let field = |k: &str| {
+                plist
+                    .as_ref()
+                    .and_then(|p| p.as_dictionary())
+                    .and_then(|d| d.get(k))
+                    .and_then(|v| v.as_string())
+                    .map(str::to_string)
+            };
             app.name = field("CFBundleDisplayName")
                 .or_else(|| field("CFBundleName"))
-                .unwrap_or_else(|| Path::new(path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
+                .unwrap_or_else(|| {
+                    Path::new(path)
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                });
             return app;
         }
     }
@@ -216,7 +274,11 @@ fn resolve_app(bundle_id: &str) -> SensorApp {
 /// `com.apple.systemuiserver` → `systemuiserver`; `com.google.Chrome.helper` → `Chrome.helper`.
 pub fn friendly_name(bundle_id: &str) -> String {
     let parts: Vec<&str> = bundle_id.split('.').collect();
-    if parts.len() > 2 { parts[2..].join(".") } else { bundle_id.to_string() }
+    if parts.len() > 2 {
+        parts[2..].join(".")
+    } else {
+        bundle_id.to_string()
+    }
 }
 
 type RawGrant = (String, String, String, Option<u64>);
@@ -229,7 +291,10 @@ fn read_grants() -> Result<Vec<RawGrant>, String> {
     let mut grants = query_tcc(&user_db, &["kTCCServiceCamera", "kTCCServiceMicrophone"])?;
     // The system database holds screen recording; it needs the same permission, so a failure
     // here after the user one worked is unexpected but not fatal.
-    if let Ok(more) = query_tcc(Path::new("/Library/Application Support/com.apple.TCC/TCC.db"), &["kTCCServiceScreenCapture"]) {
+    if let Ok(more) = query_tcc(
+        Path::new("/Library/Application Support/com.apple.TCC/TCC.db"),
+        &["kTCCServiceScreenCapture"],
+    ) {
         grants.extend(more);
     }
     Ok(grants)
@@ -244,17 +309,27 @@ struct TccRow {
 }
 
 fn query_tcc(db: &Path, services: &[&str]) -> Result<Vec<RawGrant>, String> {
-    let list = services.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(",");
+    let list = services
+        .iter()
+        .map(|s| format!("'{s}'"))
+        .collect::<Vec<_>>()
+        .join(",");
     let sql = format!("SELECT service, client, auth_value, last_modified FROM access WHERE service IN ({list}) ORDER BY client");
     let db = db.to_str().ok_or("Bad database path")?;
-    let out = run("/usr/bin/sqlite3", &["-readonly", "-json", db, &sql], Duration::from_secs(10))?;
+    let out = run(
+        "/usr/bin/sqlite3",
+        &["-readonly", "-json", db, &sql],
+        Duration::from_secs(10),
+    )?;
     if out.code != 0 {
         let err = out.stderr.to_lowercase();
-        return Err(if err.contains("authorization denied") || err.contains("unable to open") {
-            "full-disk-access".into()
-        } else {
-            format!("Couldn't read the privacy database: {}", out.stderr.trim())
-        });
+        return Err(
+            if err.contains("authorization denied") || err.contains("unable to open") {
+                "full-disk-access".into()
+            } else {
+                format!("Couldn't read the privacy database: {}", out.stderr.trim())
+            },
+        );
     }
     parse_tcc_json(&out.stdout)
 }
@@ -264,7 +339,8 @@ pub fn parse_tcc_json(text: &str) -> Result<Vec<RawGrant>, String> {
     if text.trim().is_empty() {
         return Ok(vec![]);
     }
-    let rows: Vec<TccRow> = serde_json::from_str(text).map_err(|e| format!("Couldn't read the privacy database: {e}"))?;
+    let rows: Vec<TccRow> = serde_json::from_str(text)
+        .map_err(|e| format!("Couldn't read the privacy database: {e}"))?;
     Ok(rows
         .into_iter()
         .filter_map(|r| {
@@ -280,7 +356,14 @@ pub fn parse_tcc_json(text: &str) -> Result<Vec<RawGrant>, String> {
                 3 => "limited",
                 _ => return None,
             };
-            Some((kind.into(), r.client, access.into(), r.last_modified.and_then(|t| u64::try_from(t).ok()).map(|t| t * 1000)))
+            Some((
+                kind.into(),
+                r.client,
+                access.into(),
+                r.last_modified
+                    .and_then(|t| u64::try_from(t).ok())
+                    .map(|t| t * 1000),
+            ))
         })
         .collect())
 }
@@ -296,21 +379,33 @@ pub fn reset_access(kind: &str, bundle_id: &str) -> Result<(), String> {
     if !valid_bundle_id(bundle_id) {
         return Err("Unexpected app identifier".into());
     }
-    let out = run("/usr/bin/tccutil", &["reset", service, bundle_id], Duration::from_secs(15))?;
+    let out = run(
+        "/usr/bin/tccutil",
+        &["reset", service, bundle_id],
+        Duration::from_secs(15),
+    )?;
     if out.code == 0 {
         Ok(())
     } else {
-        Err(format!("tccutil failed: {}", format!("{}{}", out.stdout, out.stderr).trim()))
+        Err(format!(
+            "tccutil failed: {}",
+            format!("{}{}", out.stdout, out.stderr).trim()
+        ))
     }
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// Local wall-clock time for `log show --start`, from `date` (no time-zone library here).
 fn local_stamp_now() -> String {
-    run("/bin/date", &["+%Y-%m-%d %H:%M:%S"], Duration::from_secs(5)).map(|o| o.stdout.trim().to_string()).unwrap_or_default()
+    run("/bin/date", &["+%Y-%m-%d %H:%M:%S"], Duration::from_secs(5))
+        .map(|o| o.stdout.trim().to_string())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -326,8 +421,13 @@ not json
     #[test]
     fn reads_timestamps_with_offsets() {
         // 2026-11-20 22:34:07.989 UTC
-        let utc = (days_from_iso("2026-11-20").unwrap() * 86_400 + 22 * 3600 + 34 * 60 + 7) as u64 * 1000 + 989;
-        assert_eq!(parse_timestamp("2026-11-20 23:34:07.989111+0100"), Some(utc));
+        let utc = (days_from_iso("2026-11-20").unwrap() * 86_400 + 22 * 3600 + 34 * 60 + 7) as u64
+            * 1000
+            + 989;
+        assert_eq!(
+            parse_timestamp("2026-11-20 23:34:07.989111+0100"),
+            Some(utc)
+        );
         assert_eq!(parse_timestamp("2026-11-20 17:34:07.989-0500"), Some(utc));
         assert_eq!(parse_timestamp("garbage"), None);
     }
@@ -344,7 +444,11 @@ not json
         assert_eq!(cam.start_ms, changes[0].ms);
         assert_eq!(cam.end_ms, Some(changes[2].ms));
         let mic = sessions.iter().find(|s| s.kind == "microphone").unwrap();
-        assert_eq!((mic.start_ms, mic.end_ms), (changes[1].ms, None), "still in use");
+        assert_eq!(
+            (mic.start_ms, mic.end_ms),
+            (changes[1].ms, None),
+            "still in use"
+        );
     }
 
     #[test]
@@ -355,7 +459,15 @@ not json
             {"service":"kTCCServiceCamera","client":"x","auth_value":1,"last_modified":1}]"#;
         let rows = parse_tcc_json(json).unwrap();
         assert_eq!(rows.len(), 3, "unknown auth values are skipped");
-        assert_eq!(rows[0], ("camera".into(), "us.zoom.xos".into(), "allowed".into(), Some(1_795_000_000_000)));
+        assert_eq!(
+            rows[0],
+            (
+                "camera".into(),
+                "us.zoom.xos".into(),
+                "allowed".into(),
+                Some(1_795_000_000_000)
+            )
+        );
         assert_eq!(rows[1].2, "denied");
         assert_eq!(rows[2].0, "screen");
         assert!(parse_tcc_json("").unwrap().is_empty());
@@ -377,7 +489,11 @@ not json
             return;
         }
         let report = Monitor::default().report(72);
-        assert!(report.supported && report.error.is_none(), "{:?}", report.error);
+        assert!(
+            report.supported && report.error.is_none(),
+            "{:?}",
+            report.error
+        );
         assert!(report.grants.is_some() || report.grants_error.is_some());
     }
 }

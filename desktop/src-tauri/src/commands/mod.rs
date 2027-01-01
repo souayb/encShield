@@ -8,6 +8,7 @@ pub mod live_watch;
 pub mod network;
 pub mod privacy;
 pub mod processes;
+pub mod recovery;
 pub mod security;
 pub mod sensors;
 pub mod server_monitoring;

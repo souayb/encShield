@@ -20,8 +20,7 @@ use crate::admin_access::{merge, now_ms, AdminEvent, INITIAL_HOURS};
 
 const LOG_TIMEOUT: Duration = Duration::from_secs(90);
 const AUTHD: &str = r#"subsystem == "com.apple.Authorization" AND category == "authd""#;
-const SHELL_TOOLS: &str =
-    r#"senderImagePath == "/usr/bin/sudo" OR senderImagePath == "/usr/bin/su" OR senderImagePath == "/usr/libexec/sshd-session" OR senderImagePath == "/usr/sbin/sshd""#;
+const SHELL_TOOLS: &str = r#"senderImagePath == "/usr/bin/sudo" OR senderImagePath == "/usr/bin/su" OR senderImagePath == "/usr/libexec/sshd-session" OR senderImagePath == "/usr/sbin/sshd""#;
 /// A "Succeeded" line this soon after a password belongs to that password's dialog.
 const PAIR_MS: u64 = 3_000;
 /// macOS keeps an entered admin credential usable this long; use within it isn't "no prompt".
@@ -62,14 +61,20 @@ impl Monitor {
         let before = local_stamp_now();
         let window: Vec<String> = match self.cursors.get(key) {
             None => vec!["--last".into(), format!("{INITIAL_HOURS}h")],
-            Some(stamp) => vec!["--start".into(), stamp.get(..19).unwrap_or(stamp).to_string()],
+            Some(stamp) => vec![
+                "--start".into(),
+                stamp.get(..19).unwrap_or(stamp).to_string(),
+            ],
         };
         let mut args: Vec<&str> = vec!["show"];
         args.extend(window.iter().map(String::as_str));
         args.extend(["--style", "ndjson", "--predicate", predicate]);
         let out = run("/usr/bin/log", &args, LOG_TIMEOUT)?;
         let seen = self.cursors.get(key).cloned();
-        let lines: Vec<LogLine> = parse_lines(&out.stdout).into_iter().filter(|l| seen.as_ref().is_none_or(|s| l.stamp > *s)).collect();
+        let lines: Vec<LogLine> = parse_lines(&out.stdout)
+            .into_iter()
+            .filter(|l| seen.as_ref().is_none_or(|s| l.stamp > *s))
+            .collect();
         match lines.last() {
             Some(last) => {
                 self.cursors.insert(key, last.stamp.clone());
@@ -78,7 +83,11 @@ impl Monitor {
                 self.cursors.entry(key).or_insert(before);
             }
         }
-        Ok(if key == "authd" { self.parser.feed(&lines) } else { lines.iter().filter_map(tool_event).collect() })
+        Ok(if key == "authd" {
+            self.parser.feed(&lines)
+        } else {
+            lines.iter().filter_map(tool_event).collect()
+        })
     }
 }
 
@@ -103,7 +112,14 @@ struct RawLine {
 pub fn parse_lines(text: &str) -> Vec<LogLine> {
     text.lines()
         .filter_map(|l| serde_json::from_str::<RawLine>(l.trim()).ok())
-        .filter_map(|r| Some(LogLine { ms: parse_timestamp(&r.timestamp)?, stamp: r.timestamp, sender: r.sender_image_path, message: r.event_message }))
+        .filter_map(|r| {
+            Some(LogLine {
+                ms: parse_timestamp(&r.timestamp)?,
+                stamp: r.timestamp,
+                sender: r.sender_image_path,
+                message: r.event_message,
+            })
+        })
         .collect()
 }
 
@@ -135,12 +151,22 @@ impl AuthdParser {
                 if right.starts_with("system.login.") {
                     continue; // signing in or unlocking the screen
                 }
-                let mut e = base(l.ms, "prompt", true, "info", "Administrator password entered", &right);
+                let mut e = base(
+                    l.ms,
+                    "prompt",
+                    true,
+                    "info",
+                    "Administrator password entered",
+                    &right,
+                );
                 e.user = Some(user);
                 out.push(e);
                 waiting = Some(out.len() - 1);
             } else if let Some(g) = parse_grant(m) {
-                if let Some(i) = waiting.filter(|&i| out[i].raw.as_deref() == Some(g.right.as_str()) && l.ms.saturating_sub(out[i].at_ms) <= PAIR_MS) {
+                if let Some(i) = waiting.filter(|&i| {
+                    out[i].raw.as_deref() == Some(g.right.as_str())
+                        && l.ms.saturating_sub(out[i].at_ms) <= PAIR_MS
+                }) {
                     set_app(&mut out[i], &g.creator);
                     self.recent_prompts.push((l.ms, g.creator.clone()));
                     waiting = None;
@@ -150,20 +176,40 @@ impl AuthdParser {
                     let age = l.ms.saturating_sub(*t);
                     age <= FOLLOW_ON_MS || (*app == g.creator && age <= REUSE_MS)
                 });
-                if g.success && needs_admin(&g.right) && !is_apple(&g.creator) && !recently_prompted {
-                    let mut e = base(l.ms, "no-prompt", true, "medium", "Admin right used without a password prompt", &g.right);
+                if g.success && needs_admin(&g.right) && !is_apple(&g.creator) && !recently_prompted
+                {
+                    let mut e = base(
+                        l.ms,
+                        "no-prompt",
+                        true,
+                        "medium",
+                        "Admin right used without a password prompt",
+                        &g.right,
+                    );
                     set_app(&mut e, &g.creator);
                     out.push(e);
                 } else if !g.success && !g.right.starts_with("system.login.") {
                     match g.code {
                         -60006 => {
-                            let mut e = base(l.ms, "prompt", false, "info", "Administrator prompt cancelled", &g.right);
+                            let mut e = base(
+                                l.ms,
+                                "prompt",
+                                false,
+                                "info",
+                                "Administrator prompt cancelled",
+                                &g.right,
+                            );
                             set_app(&mut e, &g.creator);
                             out.push(e);
                         }
                         -60005 => {
                             // Attach to the wrong-password event just logged, if any.
-                            if let Some(e) = out.iter_mut().rev().find(|e| e.kind == "prompt" && !e.success && e.app.is_none() && l.ms.saturating_sub(e.at_ms) <= 120_000) {
+                            if let Some(e) = out.iter_mut().rev().find(|e| {
+                                e.kind == "prompt"
+                                    && !e.success
+                                    && e.app.is_none()
+                                    && l.ms.saturating_sub(e.at_ms) <= 120_000
+                            }) {
                                 e.detail = action(&g.right);
                                 e.raw = Some(g.right.clone());
                                 set_app(e, &g.creator);
@@ -173,7 +219,14 @@ impl AuthdParser {
                     }
                 }
             } else if let Some(user) = parse_checkpw_failure(m) {
-                let mut e = base(l.ms, "prompt", false, "medium", "Wrong administrator password", "");
+                let mut e = base(
+                    l.ms,
+                    "prompt",
+                    false,
+                    "medium",
+                    "Wrong administrator password",
+                    "",
+                );
                 e.detail = "A password dialog was answered with the wrong password".into();
                 e.raw = None;
                 e.user = Some(user);
@@ -181,12 +234,20 @@ impl AuthdParser {
             }
         }
         let newest = lines.last().map_or(0, |l| l.ms);
-        self.recent_prompts.retain(|(t, _)| newest.saturating_sub(*t) <= REUSE_MS);
+        self.recent_prompts
+            .retain(|(t, _)| newest.saturating_sub(*t) <= REUSE_MS);
         out
     }
 }
 
-fn base(ms: u64, kind: &str, success: bool, severity: &str, title: &str, right: &str) -> AdminEvent {
+fn base(
+    ms: u64,
+    kind: &str,
+    success: bool,
+    severity: &str,
+    title: &str,
+    right: &str,
+) -> AdminEvent {
     AdminEvent {
         at_ms: ms,
         kind: kind.into(),
@@ -212,7 +273,10 @@ fn set_app(e: &mut AdminEvent, path: &str) {
 /// `/Applications/Foo.app/Contents/MacOS/Foo` → `Foo`; `/usr/bin/osascript` → `osascript`;
 /// `/System/Library/…/SecurityPrivacyExtension.appex` → `System Settings`.
 pub fn app_name(path: &str) -> String {
-    if path.contains("SecurityPrivacyExtension") || path.contains("/System Settings.app") || path.contains("writeconfig.xpc") {
+    if path.contains("SecurityPrivacyExtension")
+        || path.contains("/System Settings.app")
+        || path.contains("writeconfig.xpc")
+    {
         return "System Settings".into();
     }
     if let Some(bundle) = path.split('/').find(|p| p.ends_with(".app")) {
@@ -223,7 +287,9 @@ pub fn app_name(path: &str) -> String {
 
 /// Ships with macOS: these ask for rights all day on their own (MDM, updates, installers).
 fn is_apple(path: &str) -> bool {
-    ["/System/", "/usr/", "/bin/", "/sbin/", "/Library/Apple/"].iter().any(|p| path.starts_with(p))
+    ["/System/", "/usr/", "/bin/", "/sbin/", "/Library/Apple/"]
+        .iter()
+        .any(|p| path.starts_with(p))
 }
 
 /// Rights that normally need an administrator's password.
@@ -246,23 +312,39 @@ pub fn action(right: &str) -> String {
         "system.privilege.admin" => "Run a program with administrator privileges",
         "system.preferences.security" => "Change Privacy & Security settings",
         "system.preferences.accounts" => "Change Users & Groups settings",
-        "system.preferences.network" | "system.services.systemconfiguration.network" => "Change network settings",
+        "system.preferences.network" | "system.services.systemconfiguration.network" => {
+            "Change network settings"
+        }
         "system.preferences.sharing" => "Change Sharing settings",
         "system.preferences.datetime" => "Change date and time settings",
         "system.preferences.printing" => "Change printer settings",
         "system.preferences.startupdisk" => "Change the startup disk",
         "system.preferences.energysaver" => "Change energy settings",
-        "system.preferences.softwareupdate" | "com.apple.SoftwareUpdate.modify-settings" => "Change Software Update settings",
-        "system.services.directory.configure" => "Change users, groups or directory settings",
-        "config.modify.system.privilege.taskport.debug" | "system.privilege.taskport" | "system.privilege.taskport.debug" => {
-            "Allow developer tools to inspect other apps"
+        "system.preferences.softwareupdate" | "com.apple.SoftwareUpdate.modify-settings" => {
+            "Change Software Update settings"
         }
-        "com.apple.ServiceManagement.daemons.modify" | "com.apple.ServiceManagement.blesshelper" => "Install or change a background system service",
-        "system.install.apple-software" | "system.install.apple-software.standard-user" => "Install Apple software",
-        "system.install.app-store-software" | "system.install.app-store-software.standard-user" => "Install an App Store app",
+        "system.services.directory.configure" => "Change users, groups or directory settings",
+        "config.modify.system.privilege.taskport.debug"
+        | "system.privilege.taskport"
+        | "system.privilege.taskport.debug" => "Allow developer tools to inspect other apps",
+        "com.apple.ServiceManagement.daemons.modify"
+        | "com.apple.ServiceManagement.blesshelper" => {
+            "Install or change a background system service"
+        }
+        "system.install.apple-software" | "system.install.apple-software.standard-user" => {
+            "Install Apple software"
+        }
+        "system.install.app-store-software" | "system.install.app-store-software.standard-user" => {
+            "Install an App Store app"
+        }
         "system.install.apple-config-data" => "Install Apple configuration data",
-        "system.install.software" | "system.install.root.admin" | "system.install.software.iap" | "system.install.software.mdm-provided" => "Install software",
-        "system.csfde.requestpassword" | "com.apple.DiskManagement.reserveKEK" => "Change FileVault",
+        "system.install.software"
+        | "system.install.root.admin"
+        | "system.install.software.iap"
+        | "system.install.software.mdm-provided" => "Install software",
+        "system.csfde.requestpassword" | "com.apple.DiskManagement.reserveKEK" => {
+            "Change FileVault"
+        }
         r if r.starts_with("com.apple.DiskManagement") => "Change disks or volumes",
         r if r.starts_with("system.preferences") => "Unlock System Settings",
         r if r.starts_with("config.modify.") => "Change a system security rule",
@@ -276,7 +358,12 @@ pub fn parse_authenticated(m: &str) -> Option<(String, String)> {
     let rest = m.strip_prefix("UID ")?;
     let (_, rest) = rest.split_once(" authenticated as user ")?;
     let user = rest.split(" (UID").next()?.trim().to_string();
-    let right = rest.split("for right '").nth(1)?.split('\'').next()?.to_string();
+    let right = rest
+        .split("for right '")
+        .nth(1)?
+        .split('\'')
+        .next()?
+        .to_string();
     Some((user, right))
 }
 
@@ -297,15 +384,30 @@ pub fn parse_grant(m: &str) -> Option<Grant> {
         (false, m.strip_prefix("Failed to authorize right '")?)
     };
     let (right, rest) = rest.split_once('\'')?;
-    let creator = rest.split("created by '").nth(1)?.split('\'').next()?.to_string();
+    let creator = rest
+        .split("created by '")
+        .nth(1)?
+        .split('\'')
+        .next()?
+        .to_string();
     let code = if success {
         0
     } else {
         // The status is the last "(...)" before "(engine".
         let before = rest.split(" (engine").next()?;
-        before.rsplit('(').next()?.trim_end_matches(')').parse().ok()?
+        before
+            .rsplit('(')
+            .next()?
+            .trim_end_matches(')')
+            .parse()
+            .ok()?
     };
-    Some(Grant { success, right: right.to_string(), creator, code })
+    Some(Grant {
+        success,
+        right: right.to_string(),
+        creator,
+        code,
+    })
 }
 
 /// `engine 9: checkpw() returned -2; failed to authenticate user alice (uid 501).` → user.
@@ -316,7 +418,9 @@ pub fn parse_checkpw_failure(m: &str) -> Option<String> {
 
 /// Local wall-clock time for `log show --start`, from `date` (no time-zone library here).
 fn local_stamp_now() -> String {
-    run("/bin/date", &["+%Y-%m-%d %H:%M:%S"], Duration::from_secs(5)).map(|o| o.stdout.trim().to_string()).unwrap_or_default()
+    run("/bin/date", &["+%Y-%m-%d %H:%M:%S"], Duration::from_secs(5))
+        .map(|o| o.stdout.trim().to_string())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -344,12 +448,17 @@ mod tests {
         assert_eq!(e.user.as_deref(), Some("alice"));
         assert_eq!(e.app.as_deref(), Some("osascript"));
         assert_eq!(e.detail, "Run a program with administrator privileges");
-        assert_eq!(e.at_ms, parse_timestamp("2026-11-28 00:41:07.100000+0100").unwrap());
+        assert_eq!(
+            e.at_ms,
+            parse_timestamp("2026-11-28 00:41:07.100000+0100").unwrap()
+        );
     }
 
     #[test]
     fn third_party_use_without_a_prompt_is_flagged_unless_just_prompted() {
-        let grant = |stamp: &str| line(stamp, "Succeeded authorizing right 'system.privilege.admin' by client '/Applications/Tool.app/Contents/MacOS/Tool' [5] for authorization created by '/Applications/Tool.app/Contents/MacOS/Tool' [5] (13,0) (engine 1)");
+        let grant = |stamp: &str| {
+            line(stamp, "Succeeded authorizing right 'system.privilege.admin' by client '/Applications/Tool.app/Contents/MacOS/Tool' [5] for authorization created by '/Applications/Tool.app/Contents/MacOS/Tool' [5] (13,0) (engine 1)")
+        };
         let text = [
             grant("2026-11-28 10:00:00.000000+0100"),
             line("2026-11-28 11:00:00.000000+0100", "UID 501 authenticated as user alice (UID 501) for right 'system.privilege.admin'"),
@@ -388,8 +497,17 @@ mod tests {
     #[test]
     fn grant_parsing() {
         let g = parse_grant("Failed to authorize right 'a.b' by client '/c' [1] for authorization created by '/d e/f' [2] (13,0) (-60006) (engine 4)").unwrap();
-        assert_eq!((g.success, g.right.as_str(), g.creator.as_str(), g.code), (false, "a.b", "/d e/f", -60006));
-        assert!(parse_grant("Validating shared credential alice (501) for system.install.software (engine 1)").is_none());
-        assert_eq!(action("com.example.custom"), "Use \u{201c}com.example.custom\u{201d}");
+        assert_eq!(
+            (g.success, g.right.as_str(), g.creator.as_str(), g.code),
+            (false, "a.b", "/d e/f", -60006)
+        );
+        assert!(parse_grant(
+            "Validating shared credential alice (501) for system.install.software (engine 1)"
+        )
+        .is_none());
+        assert_eq!(
+            action("com.example.custom"),
+            "Use \u{201c}com.example.custom\u{201d}"
+        );
     }
 }

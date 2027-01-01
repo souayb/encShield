@@ -20,7 +20,7 @@ const runFile = promisify(execFile);
 let window;
 let requestingElevation = false;
 
-async function reopenProcessAuditAsAdministrator() {
+async function reopenAsAdministrator(view) {
   if (!canRequestElevation || requestingElevation) return;
   requestingElevation = true;
   try {
@@ -28,7 +28,7 @@ async function reopenProcessAuditAsAdministrator() {
     // All launch inputs come from Electron. The renderer cannot pass paths or arguments.
     const command = [
       "$ErrorActionPreference = 'Stop'",
-      "$arguments = '--view=processes --admin-process-audit'",
+      `$arguments = '--view=${view} --admin-process-audit'`,
       "if ($env:ENCSHIELD_DEV_APP) { $arguments = [char]34 + $env:ENCSHIELD_DEV_APP + [char]34 + ' ' + $arguments }",
       "Start-Process -FilePath $env:ENCSHIELD_EXECUTABLE -Verb RunAs -ArgumentList $arguments",
     ].join("\n");
@@ -142,7 +142,8 @@ async function start() {
     desktopCommand.commandWatch?.stop();
   });
   onDesktop("can-elevate-process-audit", () => canRequestElevation);
-  onDesktop("elevate-process-audit", reopenProcessAuditAsAdministrator);
+  onDesktop("elevate-process-audit", () => reopenAsAdministrator("processes"));
+  onDesktop("elevate-recovery", () => reopenAsAdministrator("recovery"));
   onDesktop("confirm", async (message, title, labels) => {
     if (typeof message !== "string" || typeof title !== "string") throw new Error("Invalid confirmation");
     const buttons = [labels?.cancel, labels?.accept];
